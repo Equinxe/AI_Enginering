@@ -136,7 +136,7 @@ With the stack decided, generate the baseline repository content:
 
 **Actor:** DevOps Engineer
 
-Before item 1, run `git config core.hooksPath` from the project root. It must print nothing. A path means git hooks of the project's own already run from there, and item 1 points that setting at the framework's hooks without looking at them (issue #280), so they would stop running with no message: bring it to the Director first.
+Before item 1, run `git config --get core.hooksPath` from the project root. It must print nothing. Keep `--get`: where the framework's Claude Code hooks are already installed, they refuse the read without it when the command also holds a quoted path. A path means git hooks of the project's own already run from there, and item 1 points that setting at the framework's hooks without looking at them (issue #280), so they would stop running with no message: bring it to the Director first.
 
 1. Run `Adapters/scripts/setup-project-bootstrap.sh <stack>`, found in your imported framework directory, with the stack decided in Step 2. One command installs the git hooks (via `core.hooksPath`), `.github/workflows/pr-validation.yml`, `.github/workflows/framework-validation.yml`, `.github/workflows/data-policy.yml`, `.github/workflows/control-path-guard.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/ISSUE_TEMPLATE/` (Step 6 below), the `.gitattributes` LF rules (exact paths, including the files the hooks and CI parse), `.github/workflows/ci-build-test.yml`, `.github/workflows/ghcr-publish.yml` (Step 5 below), a stack-appropriate `Dockerfile`, the committed `.ia-engineering/stack` declaration that CI reads, a starter `.ia-engineering/risk-map.yml` (see the Coverage Checklist), and a starter, empty `Registry/work-units.yml` — the project's own Work Unit registry, which the required `Work Unit Exists` check reads and never the framework's (register each Work Unit in the commit that performs it). It is idempotent, supports `--dry-run`, and verifies the installed `commit-msg` hook actually rejects an invalid Employee trailer rather than assuming the copy worked. **The Control Path Guard has prerequisites the script cannot create.** It is a `pull_request_target` workflow, which GitHub takes from the default branch, so it does not run on a Pull Request to `develop` until the file has reached `main`. When it does run, it fails a Pull Request that touches the files defining the checks (`Adapters/scripts/check-control-paths.sh` holds the list) unless the Director's login has just applied the label `control-change/approved`. The Director therefore creates that label and sets the repository variable `IAENG_DIRECTOR_LOGIN` to their login; while the variable is unset, the guard fails closed on such a Pull Request. It is not a required check unless the Director adds it through `setup-branch-protection.sh`.
 2. Apply branch protection using `Adapters/scripts/setup-branch-protection.sh`. This is deliberately **not** part of the script above: it mutates settings every collaborator sees and needs an authenticated `gh` and `jq` (Git for Windows does not include `jq`: `winget install jqlang.jq`), so it is run once per repository as its own decision.
@@ -277,7 +277,7 @@ This workflow is complete when:
 
 Owner: IA Engineering
 
-Version: 0.0.17
+Version: 0.0.18
 
 Status: Draft
 
