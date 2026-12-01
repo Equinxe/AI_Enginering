@@ -4,7 +4,7 @@
 
 IA Engineering is an AI-agnostic Software Engineering Framework that transforms AI assistants into professional engineering teammates.
 
-Instead of optimizing code generation, IA Engineering optimizes the entire software engineering process through standards, workflows, specialized AI employees, and collaborative engineering practices.
+IA Engineering does not stop at code generation: its AI Employees write the code, and the framework governs everything around it — standards, workflows, reviews and releases.
 
 ---
 
@@ -89,17 +89,20 @@ First, two checks, from the repository's root. Run them on their own and read
 both results before anything else:
 
 ```bash
-git config core.hooksPath             # must print nothing
+git config --get core.hooksPath       # must print nothing
 git ls-remote --symref origin HEAD    # first line must be: ref: refs/heads/main (or develop)
 ```
 
-- If `git config core.hooksPath` prints a path, the project already runs git
+- If `git config --get core.hooksPath` prints a path, the project already runs git
   hooks of its own from there (husky, for example, sets `.husky/_`).
   `install.sh`, which the bootstrap runs, points that setting at the
   framework's hooks without looking at the project's (issue #280), and the
   project's hooks then stop running with no message. Stop: go on only once
   the Director has decided how both sets of hooks will run.
-  `git config --show-origin core.hooksPath` names the file that sets it.
+  `git config --show-origin --get core.hooksPath` names the file that sets it.
+  Keep `--get` in both reads: where the framework's Claude Code hooks are
+  already installed, they refuse the read without it when the command also
+  holds a quoted path.
 - If `git ls-remote` names another default branch, `master` for example,
   stop. The hooks, the checks and `Workflows/RELEASE.md` name `main` (a
   default of `develop` is part of the same model), and renaming the default
@@ -131,6 +134,28 @@ git add ia-engineering                   # records the pinned commit
 # turn the 42 Employee definitions into agents your runtime can dispatch to
 ./ia-engineering/Adapters/ai-runtimes/generate-agents.sh
 ```
+
+**A project's own agent at an Employee's name.** `generate-agents.sh` writes
+each Employee's agent in `.claude/agents/`, for example `code-reviewer.md` for
+the Code Reviewer. An existing project may already have an agent of its own at
+one of those paths. The run then leaves that file as it is, writes the other
+agents and exits 1. It names the file on a line that starts with `!` and says
+`not a generated agent`, and that Employee has no agent. To see this before
+anything is written, run `generate-agents.sh --dry-run` first: it writes
+nothing and names the same files.
+
+- Renaming the project's agent is the project's change. It renames an agent the
+  team already uses, so the Director decides it, and the new name.
+- Rename the file with `git mv`, and change the `name:` in its frontmatter if
+  it has one. Then run `generate-agents.sh` again. It now writes that
+  Employee's agent.
+- The installed pre-commit hook then refuses the renamed file: agents in
+  `.claude/agents/` are generated in each clone and never committed. Add an
+  anchored rule for that one file to `.ia-engineering/data-policy.allow`, as
+  one line such as `^\.claude/agents/acme-code-reviewer\.md$`, and commit it
+  with the rename in the adoption commit. Every later commit that changes that
+  agent needs the same rule (`Adapters/ai-runtimes/README.md`, "In an adopting
+  project the agents are per clone").
 
 **Which ref to pin.** A submodule records one exact commit, and the framework
 promises nothing across versions yet: `VERSION.md` Status is Active Development
@@ -185,12 +210,12 @@ reaches Frontier with the Director's approval each time
 map turns each tier into a model. On a real project, choose the model per task
 (Director decision, 28 Oct 2026):
 
-| Tier | The task | Claude Code alias | On the Anthropic API, 29 Oct 2026 |
+| Tier | The task | Claude Code alias | On the Anthropic API, 1 Dec 2026 |
 |---|---|---|---|
 | Lightweight Execution | a lookup, a status check, a mechanical edit with a pass/fail result | `haiku` | Haiku 5.5 |
 | Standard Execution | implementation against an existing contract, documentation, a test plan, review of a non-sensitive change | `sonnet` | Sonnet 5.5 |
 | Strategic Judgment | a tradeoff with no precedent, cross-cutting work, security, compliance or financial risk | `opus` | Opus 5.5 |
-| Frontier | Strategic work that has fallen short, with the Director's approval each time | `fable` | Fable 5.1 |
+| Frontier | Strategic work that has fallen short, with the Director's approval each time | `fable` | Fable 5.2 |
 
 Record that choice in `.ia-engineering/tier-map`, regenerate the agents, check
 the result, and commit the file:
@@ -338,15 +363,40 @@ Compliance, Work Unit Exists, Employee Trailer, Shellcheck Adapters, Validate
 Workflow YAML, Hook Tests, Script Tests, PR Size, Framework Validation and Data
 Policy. Who merges is `Workflows/FEATURE_DEVELOPMENT.md` Step 8. Merge with a
 merge commit, never a squash, which would fold the two signed commits into one
-(`Standards/COMMIT_STANDARD.md`). Then `git switch develop` and
-`git pull --ff-only`. The switch prints `warning: unable to rmdir
-'ia-engineering': Directory not empty`, because the local `develop` has no
-submodule until the pull brings in the merge. Nothing needs doing. On a
-private repository on
+(`Standards/COMMIT_STANDARD.md`). On a private repository on
 GitHub Free, GitHub offers no branch protection, so nothing can make a check
 required: only the local git hooks and the CI checks enforce the rules there,
 a red check does not block the merge, and whoever merges reads the checks
 first.
+
+Then `git switch develop` and `git pull --ff-only`. The switch prints
+`warning: unable to rmdir 'ia-engineering': Directory not empty`, because the
+local `develop` has no submodule until the pull brings in the merge. That
+warning needs nothing done.
+
+If the project had its own agent at an Employee's name (above), run
+`./ia-engineering/Adapters/ai-runtimes/generate-agents.sh` again after the
+pull. The switch checks out the `develop` from before the adoption, which
+still tracks the project's file at that path. Git writes a tracked file over
+an ignored one without asking, so the switch replaces the generated agent with
+the project's file, with no message. The pull then brings in the rename and
+deletes the file at that path. That Employee has no agent until the agents are
+generated again, and session start says one is missing.
+
+Then delete the adoption branch, locally and on the remote.
+`Workflows/FEATURE_DEVELOPMENT.md` Step 8 (items 5 and 6) does this for every
+merged branch, and names who runs it. Both checks must print `merged` first:
+
+```bash
+git merge-base --is-ancestor chore/adopt-ia-engineering origin/develop && echo merged          # prints merged
+git merge-base --is-ancestor origin/chore/adopt-ia-engineering origin/develop && echo merged   # prints merged
+git branch -d chore/adopt-ia-engineering
+git push origin --delete chore/adopt-ia-engineering
+```
+
+A check that prints nothing means commits of the branch that never reached
+`develop`. Then delete nothing, locally or on the remote, and bring the branch
+to the Director.
 
 Then create
 `.ia-engineering/SESSION_STATE.md`, and copy into its Governance Deviations in
@@ -435,8 +485,10 @@ change to the framework is proposed, reviewed, and landed.
 - **Not a prompt library.** There are no prompts to paste. The content is
   standards, workflows and role definitions that an AI reads as its operating
   rules.
-- **Not a code generator.** It changes how work is decomposed, reviewed and
-  released. Your model still writes the code.
+- **Not only a code generator.** Its Employees do write code: the Backend
+  Engineer, the Frontend Engineer and the others implement, test and commit.
+  What the framework adds is how that work is decomposed, reviewed and
+  released.
 - **Not tied to one AI.** The framework content names no vendor. Everything
   runtime-specific lives under `Adapters/ai-runtimes/`, and today only the
   Claude Code adapter has been executed end to end.
