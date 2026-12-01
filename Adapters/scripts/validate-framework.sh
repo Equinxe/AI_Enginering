@@ -2648,21 +2648,34 @@ section "24. A grep pattern taken from a variable follows -- (or -e)"
 #
 # What it reads. grep_operand_check lexes each line that holds the word
 # grep as the shell would split it: quotes, backslashes, $'...', $(...),
-# <(...), backticks, redirections and comments, with a line that ends in a
-# backslash joined to the next. A command word grep, egrep or fgrep is a
-# call. Its words are read as grep reads them: --, -e, -f, --regexp and
-# --file hand the pattern over safely; -A, -B, -C, -D, -d and -m take the
-# next word, or the rest of their cluster. The first other word is the
-# pattern, and it comes from a variable when it holds an expansion ($name,
-# ${...}, $(...), backticks) outside single quotes; $'...' and \$ are
-# literals. A word from a variable followed directly by -- holds options, as
-# in the escape-hatch test whose flags are a variable; the check cannot tell
-# it from a pattern written before the --, and accepts both. Text inside
-# quotes, outside a substitution in them, and a comment, is never a call.
+# <(...), backticks, redirections and comments, with a line that ends in an
+# odd run of backslashes joined to the next (not a line that holds only a
+# comment, and after the carriage return of a CRLF line is removed). Every
+# word spelled grep, egrep or fgrep outside quotes is a call, wherever it
+# stands: grep run by a test helper (check "label" grep ...) is read, and so
+# is an argument spelled grep (echo grep "$x" is refused). Its words are read
+# as grep reads them: --, -e, -f, --regexp and --file hand the pattern over
+# safely; -A, -B, -C, -D, -d and -m take the next word, or the rest of their
+# cluster, and so do the long options whose value is written as the next
+# word (--max-count, --after-context, --before-context, --context, --label,
+# --include, --exclude, --exclude-dir, --exclude-from, --devices,
+# --directories, --binary-files, --group-separator). The first other word is
+# the pattern, and it comes from a variable when it holds an expansion
+# ($name, $0 to $9, $@, $*, $#, $?, $!, ${...}, $(...), backticks) outside
+# single quotes; $'...' and \$ are literals. A word from a variable followed
+# directly by -- holds options, as in the escape-hatch test whose flags are a
+# variable; the check cannot tell it from a pattern written before the --,
+# and accepts both. Text inside quotes, outside a substitution in them, and a
+# comment, is never a call.
 #
-# What it does not read: grep named by a path or a variable, and grep run by
-# a string handed to bash -c or eval. A heredoc body is read as code, which
-# it is in these files when it writes a script.
+# What it does not read: grep named by a path or a variable; grep run by a
+# string handed to bash -c or eval; a call inside ${...} (${v:-$(grep ...)});
+# a quote that spans lines, since each line is lexed afresh: the string's
+# later lines are read as code, so text in it can be read as a call, and a
+# call after its closing quote can be missed; the line after a comment that
+# follows code and ends in a backslash, since that line is joined to the
+# comment; and the last line of a file when it ends in a backslash. A heredoc
+# body is read as code, which it is in these files when it writes a script.
 #
 # Exceptions are named in GREP_OPERAND_ALLOW (convention rule 2), one line
 # per call, path TAB the call as printed; an entry that matches no call
@@ -2905,50 +2918,63 @@ grep_operand_check() {
   return 2
 }
 
+# grep_operand_section <allow-list> <root>... — the section's verdict on the
+# shell files under the roots, reported through pass, fail and cannot: a
+# finding per fail record; not evaluated for a root that does not exist, per
+# error record, for a record it cannot read, and for a run with no verdict;
+# the passing line, with its denominator, only when none of these occurred.
+# It needs those three and the two functions above, and nothing else, because
+# Adapters/scripts/tests/run.sh extracts and runs it.
+grep_operand_section() {
+  local allow="$1" root f out status total="" fails=0 missing=""
+  local verdict message detail protected allowed
+  local -a present=() files=()
+  shift
+  for root in "$@"; do
+    if [ -d "$root" ]; then present+=("$root"); else missing="$missing$root; "; fi
+  done
+  if [ -n "$missing" ]; then
+    fails=$((fails + 1))
+    cannot "grep operand scan roots do not exist: $missing" "The scan cannot report a clean result for a directory it never read. If these paths moved, update GREP_OPERAND_ROOTS; if they were removed, remove them from it deliberately."
+  fi
+  if [ "${#present[@]}" -gt 0 ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] && files+=("$f")
+    done < <(grep_operand_files "${present[@]}")
+  fi
+  if [ "${#files[@]}" -eq 0 ]; then
+    out="$(grep_operand_check "$allow")"
+  else
+    out="$(grep_operand_check "$allow" "${files[@]}")"
+  fi
+  status=$?
+  while IFS=$'\t' read -r verdict message detail protected allowed; do
+    case "$verdict" in
+      "") ;;
+      fail) fails=$((fails + 1)); fail "$message" "$detail" ;;
+      error) fails=$((fails + 1)); cannot "$message" "$detail" ;;
+      total) total="$detail grep calls in $message shell files, $protected after -- or -e, $allowed named in GREP_OPERAND_ALLOW" ;;
+      *) fails=$((fails + 1)); cannot "grep_operand_check printed a record this section cannot read" "$verdict $message" ;;
+    esac
+  done <<< "$out"
+  if [ "$fails" -eq 0 ] && [ "$status" -eq 0 ] && [ -n "$total" ]; then
+    pass "every grep pattern taken from a variable follows -- or -e: $total"
+  elif [ "$fails" -eq 0 ]; then
+    cannot "the grep operand check produced no verdict" "grep_operand_check exited $status without a finding or its closing 'total' record. Nothing was checked, which is not a pass."
+  fi
+}
+
 # The calls whose pattern word holds an expansion and cannot be read as an
 # option, one per line: path TAB the call as grep_operand_check prints it.
 #   block-inline-suppression.sh: FAST_RE holds "-e <pattern>" pairs, built
 #   on the line above the call, so every pattern there follows -e.
 # The call is written in double quotes with its dollar escaped: it is text.
 GREP_OPERAND_ALLOW="Adapters/ai-runtimes/claude-code/hooks/block-inline-suppression.sh"$'\t'"grep -qiE \"\${FAST_RE[@]}\""
+# The roots the section reads, the test suites under the last two included.
+# Adapters/scripts/tests/run.sh reads this line, and runs the validator on a
+# copy of these roots.
 GREP_OPERAND_ROOTS=(Adapters/git-hooks Adapters/scripts Adapters/ai-runtimes)
-
-go_missing=""
-go_present=()
-for root in "${GREP_OPERAND_ROOTS[@]}"; do
-  if [ -d "$root" ]; then go_present+=("$root"); else go_missing="$go_missing$root; "; fi
-done
-go_files=()
-if [ "${#go_present[@]}" -gt 0 ]; then
-  while IFS= read -r f; do
-    [ -n "$f" ] && go_files+=("$f")
-  done < <(grep_operand_files "${go_present[@]}")
-fi
-if [ -n "$go_missing" ]; then
-  cannot "grep operand scan roots do not exist: $go_missing" "The scan cannot report a clean result for a directory it never read. If these paths moved, update GREP_OPERAND_ROOTS; if they were removed, remove them from it deliberately."
-fi
-if [ "${#go_files[@]}" -eq 0 ]; then
-  go_out="$(grep_operand_check "$GREP_OPERAND_ALLOW")"
-else
-  go_out="$(grep_operand_check "$GREP_OPERAND_ALLOW" "${go_files[@]}")"
-fi
-go_status=$?
-go_total=""
-go_fails=0
-while IFS=$'\t' read -r verdict message detail go_protected go_allowed; do
-  case "$verdict" in
-    "") ;;
-    fail) go_fails=$((go_fails + 1)); fail "$message" "$detail" ;;
-    error) go_fails=$((go_fails + 1)); cannot "$message" "$detail" ;;
-    total) go_total="$detail grep calls in $message shell files, $go_protected after -- or -e, $go_allowed named in GREP_OPERAND_ALLOW" ;;
-    *) go_fails=$((go_fails + 1)); cannot "grep_operand_check printed a record this section cannot read" "$verdict $message" ;;
-  esac
-done <<< "$go_out"
-if [ "$go_fails" -eq 0 ] && [ "$go_status" -eq 0 ] && [ -n "$go_total" ]; then
-  pass "every grep pattern taken from a variable follows -- or -e: $go_total"
-elif [ "$go_fails" -eq 0 ]; then
-  cannot "the grep operand check produced no verdict" "grep_operand_check exited $go_status without a finding or its closing 'total' record. Nothing was checked, which is not a pass."
-fi
+grep_operand_section "$GREP_OPERAND_ALLOW" "${GREP_OPERAND_ROOTS[@]}"
 
 # ==========================================================================
 # validation_result <checks> <failures> <unevaluated> — prints the result

@@ -11871,11 +11871,16 @@ expect_output "is empty or not a Work Unit id"
 # hand, and nothing kept it so: test code written later called grep without
 # it (issue #482). validate-framework.sh section 24 now refuses such a call
 # in the shipped shell code and in both test suites. These cases run its
-# REAL grep_operand_files and grep_operand_check, extracted as the section 22
-# and 23 functions are above, on fixture files written with printf (a
-# heredoc body here would be read as code by the very check under test).
-# Each red case is a call a test file could hold; each green case a form
-# that hands the pattern over safely, or is no call at all. The last cases
+# REAL grep_operand_files, grep_operand_check and grep_operand_section, and
+# its GREP_OPERAND_ROOTS line, extracted as the section 22 and 23 functions
+# are above, on fixture files written with printf (a heredoc body here would
+# be read as code by the very check under test). Each red case is a call a
+# test file could hold; each green case a form that hands the pattern over
+# safely, or is no call at all. grep_operand_section runs with pass, fail
+# and cannot stubbed, so that each record it reads and each guard it holds
+# is seen, and the reader's wrapper runs with an awk that stops early. The
+# validator itself then runs on a checkout of its roots: a call without -- in
+# each root is refused, and a missing root is not evaluated. The last cases
 # copy the real script and hook test suites, which pass, then add one call
 # without -- to each: the copy fails at that line.
 
@@ -11884,26 +11889,43 @@ section "validate-framework.sh — a grep pattern taken from a variable follows 
 GO461_HARNESS="$WORK/grep-operand-harness.sh"
 {
   echo 'set -uo pipefail'
+  # The validator runs these under LC_ALL=C, exported on its first lines.
+  echo 'export LC_ALL=C'
   sed -n '/^grep_operand_files() {/,/^}/p' "$SCRIPTS/validate-framework.sh"
   sed -n '/^grep_operand_check() {/,/^}/p' "$SCRIPTS/validate-framework.sh"
+  sed -n '/^grep_operand_section() {/,/^}/p' "$SCRIPTS/validate-framework.sh"
+  sed -n '/^GREP_OPERAND_ROOTS=(/p' "$SCRIPTS/validate-framework.sh"
   cat <<'HARNESS'
+pass() { printf 'pass: %s\n' "$1"; }
+fail() { printf 'fail: %s\n' "$1"; [ -z "${2:-}" ] || printf '  %s\n' "$2"; }
+cannot() { printf 'not evaluated: %s\n' "$1"; [ -z "${2:-}" ] || printf '  %s\n' "$2"; }
 case "$1" in
   files) cd "$2" || exit 2; shift 2; grep_operand_files "$@" ;;
+  roots) cd "$2" || exit 2; grep_operand_files "${GREP_OPERAND_ROOTS[@]}" ;;
   check) shift; grep_operand_check "${GO_ALLOW-}" "$@" ;;
+  section) cd "$2" || exit 2; shift 2; grep_operand_section "${GO_ALLOW-}" "$@" ;;
+  records)
+    shift
+    grep_operand_check() { printf '%s' "$GO_RECORDS"; return "$GO_STATUS"; }
+    grep_operand_section "" "$@" ;;
 esac
 HARNESS
 } > "$GO461_HARNESS"
 GO461_REAL="$(cd "$SCRIPTS/../.." && pwd)"
 GO461_DIR="$WORK/go461"
 T461=$'\t'
+N461=$'\n'
+CR461=$'\r'
 SQ461="'"
 rm -rf "$GO461_DIR"
 mkdir -p "$GO461_DIR"
 
-expect 0 "grep operand check: grep_operand_files is extracted from the validator" -- \
-  grep -q '^grep_operand_files() {' "$GO461_HARNESS"
-expect 0 "grep operand check: grep_operand_check is extracted from the validator" -- \
-  grep -q '^grep_operand_check() {' "$GO461_HARNESS"
+for go461_fn in grep_operand_files grep_operand_check grep_operand_section; do
+  expect 0 "grep operand check: $go461_fn is extracted from the validator" -- \
+    grep -q -- "^$go461_fn() {" "$GO461_HARNESS"
+done
+expect 0 "grep operand check: GREP_OPERAND_ROOTS is read from the validator" -- \
+  grep -qx 'GREP_OPERAND_ROOTS=(.*)' "$GO461_HARNESS"
 
 # go461 <exit> <what> <line>... — writes the lines to case.sh and checks it,
 # with $GO_ALLOW as the allow-list.
@@ -11954,6 +11976,68 @@ go461_total 3 1 0
 go461 1 "a tab in the call is printed as \\t, so the record keeps its fields" "grep -qF \"a${T461}\$x\" \"\$f\""
 go461_fail case.sh:1 "grep -qF \"a\\t\$x\""
 go461_total 1 0 0
+# Each form of expansion the section names, one case each: ${...}, the
+# positional and special parameters, and backticks outside and inside
+# double quotes.
+go461 1 "an expansion in braces is refused" "grep -c \"^\${x}\" \"\$f\""
+go461_fail case.sh:1 "grep -c \"^\${x}\""
+GO461_LINES=()
+for go461_p in 0 1 9 @ '*' '#' '?' '!'; do
+  GO461_LINES+=("grep -q \"\$$go461_p\" \"\$f\"")
+done
+go461 1 "\$0 to \$9, \$@, \$*, \$#, \$? and \$! are refused" "${GO461_LINES[@]}"
+go461_total 8 0 0
+go461_n=0
+for go461_p in 0 1 9 @ '*' '#' '?' '!'; do
+  go461_n=$((go461_n + 1))
+  go461_fail "case.sh:$go461_n" "grep -q \"\$$go461_p\""
+done
+go461 1 "backticks as the pattern are refused" "grep -q \`printf x\` \"\$f\""
+go461_fail case.sh:1 "grep -q \`printf x\`"
+go461 1 "backticks inside double quotes are refused" "grep -q \"\`printf x\`\" \"\$f\""
+go461_fail case.sh:1 "grep -q \"\`printf x\`\""
+go461 1 "egrep and fgrep are calls" "egrep -q \"\$x\" \"\$f\"" "fgrep -q \"\$x\" \"\$f\""
+go461_fail case.sh:1 "egrep -q \"\$x\""
+go461_fail case.sh:2 "fgrep -q \"\$x\""
+go461 1 "any word spelled grep is a call, an argument too" "echo grep \"\$x\""
+go461_fail case.sh:1 "grep \"\$x\""
+# Each option the section says takes the next word, short and long: the word
+# after that one is the pattern. The value is a literal, so an option read as
+# taking none leaves a literal pattern, and the call passes.
+GO461_OPTS=(-A -B -C -D -d -m --max-count --after-context --before-context --context --label
+  --include --exclude --exclude-dir --exclude-from --devices --directories --binary-files --group-separator)
+GO461_LINES=()
+for go461_o in "${GO461_OPTS[@]}"; do
+  GO461_LINES+=("grep $go461_o v \"\$x\" \"\$f\"")
+done
+go461 1 "each option that takes a value takes the next word, and the pattern follows it" "${GO461_LINES[@]}"
+go461_total 19 0 0
+go461_n=0
+for go461_o in "${GO461_OPTS[@]}"; do
+  go461_n=$((go461_n + 1))
+  go461_fail "case.sh:$go461_n" "grep $go461_o v \"\$x\""
+done
+go461 1 "-m takes the next word only at the end of its cluster" \
+  "grep -qm 1 \"\$x\" \"\$f\"" "grep -m1 \"\$x\" file.txt"
+go461_fail case.sh:1 "grep -qm 1 \"\$x\""
+go461_fail case.sh:2 "grep -m1 \"\$x\""
+go461 1 "an option with no value, or its value after =, leaves the next word the pattern" \
+  "grep --ignore-case \"\$x\" file.txt" "grep --max-count=1 \"\$x\" file.txt" "grep -i \"\$x\" file.txt"
+go461_fail case.sh:1 "grep --ignore-case \"\$x\""
+go461_fail case.sh:2 "grep --max-count=1 \"\$x\""
+go461_fail case.sh:3 "grep -i \"\$x\""
+# Continued lines: an odd run of trailing backslashes continues a line, an
+# even run does not, a line that holds only a comment never does, and the
+# carriage return of a CRLF line is removed before the test.
+go461 1 "a line that ends in an even run of backslashes is not continued" \
+  "x=a\\\\" "grep -q \"\$x\" \"\$f\""
+go461_fail case.sh:2 "grep -q \"\$x\""
+go461 1 "a comment line that ends in a backslash is not joined to the next" \
+  "# a note \\" "grep -q \"\$x\" \"\$f\""
+go461_fail case.sh:2 "grep -q \"\$x\""
+go461 1 "a CRLF line that ends in a backslash is continued" \
+  "if grep -qF \\${CR461}" "    \"\$x\" \"\$f\"; then :; fi${CR461}"
+go461_fail case.sh:1 "grep -qF \"\$x\""
 
 # --- Green: the pattern is handed over safely, is a literal, or is no call.
 go461 0 "a pattern after -- passes" "grep -qF -- \"\$x\" \"\$f\""
@@ -11987,13 +12071,132 @@ expect 2 "grep operand check: a file that cannot be read is not evaluated" -- \
   bash "$GO461_HARNESS" check case.sh absent.sh
 expect_output "absent.sh could not be read"
 
-# --- The test suites are in the set the validator reads, and a call added
-# to one without -- is refused there.
+# --- The files read: every .sh file and every git hook under the roots, in
+# byte order, and nothing else. B.sh comes before a.sh in byte order only.
+mkdir -p sel/Adapters/git-hooks sel/Adapters/scripts/hooks
+for go461_f in git-hooks/pre-commit git-hooks/lib.sh git-hooks/README.md git-hooks/Pre_Commit \
+  scripts/a.sh scripts/B.sh scripts/notes.txt scripts/hooks/pre-push; do
+  printf '%s\n' ':' > "sel/Adapters/$go461_f"
+done
+expect 0 "grep operand check: the file list of a fixture is read" -- \
+  bash "$GO461_HARNESS" files sel Adapters/git-hooks Adapters/scripts
+GO461_OUT="$LAST_OUTPUT"
+GO461_WANT="Adapters/git-hooks/lib.sh${N461}Adapters/git-hooks/pre-commit${N461}Adapters/scripts/B.sh${N461}Adapters/scripts/a.sh"
+expect 0 "grep operand check: the file list is the .sh files and the git hooks, in byte order (got: ${GO461_OUT//"$N461"/, })" -- \
+  test "$GO461_OUT" = "$GO461_WANT"
+# The validator's own roots (its GREP_OPERAND_ROOTS line) list both test
+# suites and the git hooks of this repository.
 expect 0 "grep operand check: the validator's roots list their shell files" -- \
-  bash "$GO461_HARNESS" files "$GO461_REAL" Adapters/git-hooks Adapters/scripts Adapters/ai-runtimes
+  bash "$GO461_HARNESS" roots "$GO461_REAL"
 for go461_f in "$GO461_REAL"/Adapters/ai-runtimes/claude-code/hooks/tests/*.sh "$GO461_REAL/Adapters/scripts/tests/run.sh"; do
   expect_line "${go461_f#"$GO461_REAL"/}"
 done
+for go461_f in commit-msg pre-commit pre-push; do
+  expect_line "Adapters/git-hooks/$go461_f"
+done
+
+# --- The section's verdict: grep_operand_section, with pass, fail and cannot
+# stubbed, on roots under sec/: a pass carries its denominator, and a finding,
+# a missing root, no call and no file each leave no pass.
+mkdir -p sec/clean sec/found sec/nocall sec/empty
+printf '%s\n' "grep -qF -- \"\$x\" \"\$f\"" > sec/clean/a.sh
+printf '%s\n' "grep -qF \"\$x\" \"\$f\"" > sec/found/b.sh
+printf '%s\n' 'echo none' > sec/nocall/c.sh
+expect 0 "grep operand section: a clean root runs" -- bash "$GO461_HARNESS" section sec clean
+expect_line "pass: every grep pattern taken from a variable follows -- or -e: 1 grep calls in 1 shell files, 1 after -- or -e, 0 named in GREP_OPERAND_ALLOW"
+expect 0 "grep operand section: a root with a finding runs" -- bash "$GO461_HARNESS" section sec clean found
+expect_line "fail: found/b.sh:1: grep -qF \"\$x\""
+expect_output_absent "pass: "
+expect 0 "grep operand section: a root that does not exist runs" -- bash "$GO461_HARNESS" section sec clean absent
+expect_line "not evaluated: grep operand scan roots do not exist: absent; "
+expect_output_absent "pass: "
+expect 0 "grep operand section: a root with no grep call runs" -- bash "$GO461_HARNESS" section sec nocall
+expect_line "not evaluated: no grep call was found in 1 shell file(s)"
+expect_output_absent "pass: "
+expect 0 "grep operand section: a root with no shell file runs" -- bash "$GO461_HARNESS" section sec empty
+expect_line "not evaluated: no shell file was given to read"
+expect_output_absent "pass: "
+# Then on records a stub reader prints, with the status it returns: each arm
+# of the record loop, and the guard for a run that ends with no verdict.
+# go461_records <what> <records> <status>
+go461_records() {
+  expect 0 "grep operand section: $1" -- env GO_RECORDS="$2" GO_STATUS="$3" bash "$GO461_HARNESS" records sec/clean
+}
+GO461_TOTAL="total${T461}2${T461}7${T461}5${T461}1${N461}"
+go461_records "a total, status 0, passes with its fields in place" "$GO461_TOTAL" 0
+expect_line "pass: every grep pattern taken from a variable follows -- or -e: 7 grep calls in 2 shell files, 5 after -- or -e, 1 named in GREP_OPERAND_ALLOW"
+go461_records "a fail record is a finding, whatever the status" "fail${T461}m${T461}d${N461}$GO461_TOTAL" 0
+expect_line "fail: m"
+expect_output_absent "pass: "
+go461_records "an error record is not evaluated, whatever the status" "error${T461}e${T461}d${N461}$GO461_TOTAL" 0
+expect_line "not evaluated: e"
+expect_output_absent "pass: "
+go461_records "a record it cannot read is not evaluated" "bogus${T461}x${N461}$GO461_TOTAL" 0
+expect_line "not evaluated: grep_operand_check printed a record this section cannot read"
+expect_line "  bogus x"
+expect_output_absent "pass: "
+go461_records "a total with a non-zero status is no verdict" "$GO461_TOTAL" 1
+expect_line "not evaluated: the grep operand check produced no verdict"
+expect_output_absent "pass: "
+go461_records "no record at all is no verdict" "" 0
+expect_line "not evaluated: the grep operand check produced no verdict"
+expect_output_absent "pass: "
+
+# --- The reader's wrapper, with an awk that prints what it is given and
+# stops: no closing total is not evaluated, whatever awk's status, and an
+# error record awk printed is kept, not doubled.
+GO461_AWK="$WORK/go461-awk"
+mkdir -p "$GO461_AWK"
+printf '%s\n' '#!/usr/bin/env bash' "printf '%s' \"\${GO_AWK_OUT-}\"" "exit \"\${GO_AWK_STATUS:-0}\"" > "$GO461_AWK/awk"
+chmod +x "$GO461_AWK/awk"
+# go461_awk <what> <output> <status>
+go461_awk() {
+  expect 2 "grep operand check: $1" -- \
+    env PATH="$GO461_AWK:$PATH" GO_AWK_OUT="$2" GO_AWK_STATUS="$3" bash "$GO461_HARNESS" check case.sh
+}
+go461_awk "an awk that exits 0 with no closing total is not evaluated" "" 0
+expect_output "the grep operand reader stopped (exit 0) before its closing total"
+go461_awk "an awk that exits 1 on a finding, with no closing total, is not evaluated" "fail${T461}m${T461}d${N461}" 1
+expect_output "the grep operand reader stopped (exit 1) before its closing total"
+go461_awk "an error record awk printed is kept, and not doubled" "error${T461}e${T461}d${N461}" 2
+expect_line "error${T461}e${T461}d"
+expect_output_absent "the grep operand reader stopped"
+
+# --- The validator itself, on a checkout of its three roots and nothing
+# else: its other sections have no input, so each run exits 2, and only
+# section 24's lines are read. A call without -- in each root is refused,
+# the clean checkout passes over its 5 files (the validator, the allow-list's
+# hook and the three seeded files), and a missing root is not evaluated.
+new_repo go461-validator
+mkdir -p Adapters/scripts/tests Adapters/git-hooks Adapters/ai-runtimes/claude-code/hooks/tests
+cp "$SCRIPTS/validate-framework.sh" Adapters/scripts/
+printf '%s\n' "grep -qiE \"\${FAST_RE[@]}\" \"\$f\"" > Adapters/ai-runtimes/claude-code/hooks/block-inline-suppression.sh
+GO461_SEEDED=(Adapters/git-hooks/pre-commit Adapters/scripts/tests/run.sh Adapters/ai-runtimes/claude-code/hooks/tests/drift.sh)
+for go461_f in "${GO461_SEEDED[@]}"; do
+  printf '%s\n' '#!/usr/bin/env bash' "grep -qF \"\$want\" \"\$out\"" > "$go461_f"
+done
+expect 2 "grep operand check: the validator runs on a checkout of its roots" -- \
+  bash Adapters/scripts/validate-framework.sh --verbose
+for go461_f in "${GO461_SEEDED[@]}"; do
+  expect_line "   FAIL  $go461_f:2: grep -qF \"\$want\""
+done
+expect_output_absent "every grep pattern taken from a variable follows -- or -e:"
+for go461_f in "${GO461_SEEDED[@]}"; do
+  printf '%s\n' '#!/usr/bin/env bash' "grep -qF -- \"\$want\" \"\$out\"" > "$go461_f"
+done
+expect 2 "grep operand check: the validator runs on a clean checkout of its roots" -- \
+  bash Adapters/scripts/validate-framework.sh --verbose
+expect_output "   ok    every grep pattern taken from a variable follows -- or -e: "
+expect_output " grep calls in 5 shell files, "
+mv Adapters/git-hooks moved-git-hooks
+expect 2 "grep operand check: the validator runs on a checkout with a root missing" -- \
+  bash Adapters/scripts/validate-framework.sh --verbose
+expect_line "   FAIL  not evaluated: grep operand scan roots do not exist: Adapters/git-hooks; "
+expect_output_absent "every grep pattern taken from a variable follows -- or -e:"
+cd "$GO461_DIR" || exit 1
+
+# --- The test suites are in the set the validator reads, and a call added
+# to one without -- is refused there.
 mkdir -p Adapters/scripts/tests Adapters/ai-runtimes/claude-code/hooks/tests
 cp "$GO461_REAL/Adapters/scripts/tests/run.sh" Adapters/scripts/tests/run.sh
 cp "$GO461_REAL/Adapters/ai-runtimes/claude-code/hooks/tests/drift.sh" Adapters/ai-runtimes/claude-code/hooks/tests/drift.sh
