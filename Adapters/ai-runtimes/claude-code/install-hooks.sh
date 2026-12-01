@@ -82,6 +82,15 @@
 # core.autocrlf=true checks the file out as it was written; nothing else in
 # .gitattributes is touched.
 #
+# A LINK IS NEVER WRITTEN THROUGH (WU-IAENG-457, issues #282 and #255). When
+# the project's .claude is a symbolic link or a junction, or its
+# .gitattributes is a symbolic link, a run writes nothing (no directory, no
+# temporary file, no .gitattributes line) and exits 1, naming where the link
+# leads and the remedy: replace the link with a directory, or a file, of the
+# project's own. A .gitattributes that is a symbolic link never counts as
+# holding the rule, whatever it holds, since git does not read it. --check
+# reports each such link as a fault. The rule is set out where it is decided.
+#
 # Usage, from the project root:
 #   ./ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh [--print] [--force]
 #   ./ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh --check [--quiet]
@@ -102,7 +111,8 @@
 #                  (current: the template rendered for this project, line
 #                  endings aside; customized: the project's own settings
 #                  beside the framework's entries; disabled: that file sets
-#                  "disableAllHooks": true)
+#                  "disableAllHooks": true; a fault on path .claude: it is
+#                  a link, and nothing behind it is read)
 #   hook           present | absent | near-miss | unchecked   (detail: the
 #                  template entry, or the near-miss command; from the same jq
 #                  computation a merge uses, so "present" has one definition)
@@ -113,7 +123,9 @@
 #   permission     present | absent | near-miss   (detail: the template's
 #                  deny rule, or the project's allow or ask rule for a tool
 #                  the template denies; WU-IAENG-458)
-#   gitattributes  present | missing          (detail: the LF rule)
+#   gitattributes  present | missing | fault  (detail: the LF rule; fault:
+#                  .gitattributes is a symbolic link, which git does not
+#                  read, whatever it holds)
 #   framework      fault                      (the framework copy is unusable)
 #
 # Actionable: absent, missing, disabled, fault. A near miss is information:
@@ -122,7 +134,8 @@
 # 0 nothing to act on, 3 drift, 1 a fault (something could not be evaluated:
 # no jq for an existing file, a symbolic link to no file or to one that is not
 # current, a path that is not a regular file, a file that is not one strict
-# JSON object in that shape), 2 usage
+# JSON object in that shape, a .claude that is a link, a .gitattributes that
+# is a symbolic link), 2 usage
 # (--check with --print or --force; --quiet without
 # --check). settings.json is parsed with jq and never evaluated; a run
 # under --check writes no file and runs no git command.
@@ -225,7 +238,7 @@ check_report() {
         line = line "; " part("hook", "hook entries", "present absent near-miss unchecked fault")
         line = line "; " part("statusline", "statusLine(s)", "present absent near-miss shadowed")
         line = line "; " part("permission", "permission rule(s)", "present absent near-miss")
-        line = line "; " part("gitattributes", ".gitattributes rule(s)", "present missing")
+        line = line "; " part("gitattributes", ".gitattributes rule(s)", "present missing fault")
         line = line "; " (f + 0) " fault(s)."
         if (s["settings" FS "absent"] || s["hook" FS "absent"] || s["statusline" FS "absent"] || s["permission" FS "absent"] || s["gitattributes" FS "missing"])
           line = line " absent/missing: re-run " ENVIRON["IAENG_ME"] " without --force; it adds them and keeps every entry already there, except an earlier framework entry, which it updates in place (its matcher, or the fields the framework added since)."
@@ -394,6 +407,70 @@ lf_rule_present() {
   content="$(sed $'s/\r$//' "$PROJECT/.gitattributes")"
   [[ $'\n'"$content"$'\n' == *$'\n'"$LF_RULE"$'\n'* ]]
 }
+# A .gitattributes that is a symbolic link is never appended to (WU-IAENG-457,
+# issue #255): >> would write the rule into the file it leads to, or create
+# one where a dangling link points, and git 2.32 and newer does not read an
+# in-tree .gitattributes that is a symbolic link anyway. A link to a file
+# that holds the rule holds it for no one, so the link is decided before
+# lf_rule_present, which reads through it: below, with a linked .claude.
+# attr_link_to prints where the link leads, flattened.
+attr_link_to() {
+  local to
+  to="$(readlink "$PROJECT/.gitattributes" 2>/dev/null)"
+  flat "${to:-a path that cannot be read}"
+  printf '%s' "$FLAT"
+}
+
+# A LINK IS NEVER WRITTEN THROUGH (WU-IAENG-457, issues #282 and #255).
+# mkdir -p, mktemp and mv all follow a link, so a project whose .claude is a
+# symbolic link or a junction would get settings.json in the directory the
+# link leads to, shared by whatever else uses it. A committed relative link
+# can lead anywhere, Claude Code's user settings directory included, where
+# the framework's hooks, which name $CLAUDE_PROJECT_DIR, would run, and
+# block, in every project. So a linked .claude is refused wherever it leads,
+# and so is a .gitattributes that is a symbolic link (above). Decided here,
+# after --print and before --check and every write (no mkdir, no temporary
+# file, no .gitattributes line): a run names each link, where it leads and
+# the remedy, writes nothing and exits 1; --check records a fault for each,
+# so it exits 1, and reads nothing behind a linked .claude.
+#
+# >>> dir_link — byte-identical in install-hooks.sh and install-skills.sh:
+# neither sources the other, and hooks/tests/claude-link.sh compares the two
+# (WU-IAENG-457).
+# dir_link <path> — 0 when <path> is a link as -L reports it (Git Bash
+# reports a junction so too), LINK_TO then set to where it leads, flattened
+# for the terminal: its physical path or, when it leads to no directory, the
+# link's own text. 1 otherwise: a missing path is not a link.
+dir_link() {
+  LINK_TO=""
+  [ -L "$1" ] || return 1
+  LINK_TO="$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P)" || LINK_TO="$(readlink "$1" 2>/dev/null)"
+  flat "${LINK_TO:-a path that cannot be read}"; LINK_TO="$FLAT"
+  return 0
+}
+# <<< dir_link
+CLAUDE_LINK=0
+REFUSE=0
+if dir_link "$PROJECT/.claude"; then
+  CLAUDE_LINK=1
+  if [ "$CHECK" -eq 0 ]; then
+    {
+      echo "! .claude is a link to $LINK_TO, not a directory of this project's own. Not changed."
+      echo "  Writing settings.json there would change the settings of everything that uses $LINK_TO."
+      echo "  Replace the link with a directory of this project's own, and re-run."
+    } >&2
+    REFUSE=1
+  fi
+fi
+if [ "$CHECK" -eq 0 ] && [ -L "$PROJECT/.gitattributes" ]; then
+  {
+    echo "! .gitattributes is a link to $(attr_link_to). Not changed: git does not read a .gitattributes that is a symbolic link."
+    echo "  Replace the link with a file of this project's own, and re-run, which adds this line to it: $LF_RULE"
+  } >&2
+  REFUSE=1
+fi
+[ "$REFUSE" -eq 0 ] || exit 1
+
 ensure_lf_rule() {
   local rule="$LF_RULE" attr="$PROJECT/.gitattributes" sep=""
   if lf_rule_present; then
@@ -721,7 +798,11 @@ statusline_shadowed() {
 if [ "$CHECK" -eq 1 ]; then
   REL_DEST=".claude/settings.json"
   MERGED=""
-  if [ -L "$DEST" ] && [ ! -f "$DEST" ]; then
+  # A linked .claude (above) is the one record about it: what lies behind the
+  # link is not read, since a run writes nothing there.
+  if [ "$CLAUDE_LINK" -eq 1 ]; then
+    check_fault settings .claude "it is a link to $LINK_TO; a run refuses to write through it: replace the link with a directory of this project's own"
+  elif [ -L "$DEST" ] && [ ! -f "$DEST" ]; then
     check_fault settings "$REL_DEST" "it is a symbolic link; a run refuses to write through it"
   elif [ -e "$DEST" ] && [ ! -f "$DEST" ]; then
     check_fault settings "$REL_DEST" "it exists and is not a regular file; a run refuses to replace it"
@@ -770,14 +851,18 @@ if [ "$CHECK" -eq 1 ]; then
                (.pw[]? | "near-miss\t" + flat)' 2>/dev/null \
       | sed $'s/\r$//')
   fi
-  while IFS= read -r _c; do
-    [ -n "$_c" ] && record statusline shadowed .claude/settings.local.json \
-      "$_c: Claude Code runs this one instead of the project statusLine, so the context % is not recorded for this developer"
-  done <<< "$(statusline_shadowed)"
-  while IFS= read -r _f; do
-    [ -n "$_f" ] && record settings disabled "$_f" '"disableAllHooks": true'
-  done <<< "$(hooks_disabled_in)"
-  if lf_rule_present; then
+  if [ "$CLAUDE_LINK" -eq 0 ]; then
+    while IFS= read -r _c; do
+      [ -n "$_c" ] && record statusline shadowed .claude/settings.local.json \
+        "$_c: Claude Code runs this one instead of the project statusLine, so the context % is not recorded for this developer"
+    done <<< "$(statusline_shadowed)"
+    while IFS= read -r _f; do
+      [ -n "$_f" ] && record settings disabled "$_f" '"disableAllHooks": true'
+    done <<< "$(hooks_disabled_in)"
+  fi
+  if [ -L "$PROJECT/.gitattributes" ]; then
+    check_fault gitattributes .gitattributes "it is a link to $(attr_link_to), and git does not read a .gitattributes that is a symbolic link; a run refuses to append to it: replace the link with a file of this project's own holding $LF_RULE"
+  elif lf_rule_present; then
     record gitattributes present .gitattributes "$LF_RULE"
   else
     record gitattributes missing .gitattributes "$LF_RULE"
