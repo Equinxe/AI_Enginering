@@ -12096,19 +12096,29 @@ for go461_f in commit-msg pre-commit pre-push; do
 done
 
 # --- The section's verdict: grep_operand_section, with pass, fail and cannot
-# stubbed, on roots under sec/: a pass carries its denominator, and a finding,
-# a missing root, no call and no file each leave no pass.
-mkdir -p sec/clean sec/found sec/nocall sec/empty
+# stubbed, on roots under sec/: a pass carries its denominator, a finding is
+# a finding and not also not evaluated (the validator would exit 2, not 1),
+# and a missing root, no call and no file each leave no pass. With every
+# root missing, no directory is read: find given no root walks the current
+# directory, here sec/stray, whose stray.sh holds a call without --.
+mkdir -p sec/clean sec/found sec/nocall sec/empty sec/stray
 printf '%s\n' "grep -qF -- \"\$x\" \"\$f\"" > sec/clean/a.sh
 printf '%s\n' "grep -qF \"\$x\" \"\$f\"" > sec/found/b.sh
 printf '%s\n' 'echo none' > sec/nocall/c.sh
+printf '%s\n' "grep -qF \"\$x\" \"\$f\"" > sec/stray/stray.sh
 expect 0 "grep operand section: a clean root runs" -- bash "$GO461_HARNESS" section sec clean
 expect_line "pass: every grep pattern taken from a variable follows -- or -e: 1 grep calls in 1 shell files, 1 after -- or -e, 0 named in GREP_OPERAND_ALLOW"
 expect 0 "grep operand section: a root with a finding runs" -- bash "$GO461_HARNESS" section sec clean found
 expect_line "fail: found/b.sh:1: grep -qF \"\$x\""
 expect_output_absent "pass: "
+expect_output_absent "not evaluated"
 expect 0 "grep operand section: a root that does not exist runs" -- bash "$GO461_HARNESS" section sec clean absent
 expect_line "not evaluated: grep operand scan roots do not exist: absent; "
+expect_output_absent "pass: "
+expect 0 "grep operand section: every root missing runs" -- bash "$GO461_HARNESS" section sec/stray absent other
+expect_line "not evaluated: grep operand scan roots do not exist: absent; other; "
+expect_line "not evaluated: no shell file was given to read"
+expect_output_absent "stray.sh"
 expect_output_absent "pass: "
 expect 0 "grep operand section: a root with no grep call runs" -- bash "$GO461_HARNESS" section sec nocall
 expect_line "not evaluated: no grep call was found in 1 shell file(s)"
@@ -12128,6 +12138,7 @@ expect_line "pass: every grep pattern taken from a variable follows -- or -e: 7 
 go461_records "a fail record is a finding, whatever the status" "fail${T461}m${T461}d${N461}$GO461_TOTAL" 0
 expect_line "fail: m"
 expect_output_absent "pass: "
+expect_output_absent "not evaluated"
 go461_records "an error record is not evaluated, whatever the status" "error${T461}e${T461}d${N461}$GO461_TOTAL" 0
 expect_line "not evaluated: e"
 expect_output_absent "pass: "
@@ -12165,8 +12176,9 @@ expect_output_absent "the grep operand reader stopped"
 # --- The validator itself, on a checkout of its three roots and nothing
 # else: its other sections have no input, so each run exits 2, and only
 # section 24's lines are read. A call without -- in each root is refused,
-# the clean checkout passes over its 5 files (the validator, the allow-list's
-# hook and the three seeded files), and a missing root is not evaluated.
+# with no "no verdict" line beside the findings, the clean checkout passes
+# over its 5 files (the validator, the allow-list's hook and the three seeded
+# files), and a missing root is not evaluated.
 new_repo go461-validator
 mkdir -p Adapters/scripts/tests Adapters/git-hooks Adapters/ai-runtimes/claude-code/hooks/tests
 cp "$SCRIPTS/validate-framework.sh" Adapters/scripts/
@@ -12181,6 +12193,7 @@ for go461_f in "${GO461_SEEDED[@]}"; do
   expect_line "   FAIL  $go461_f:2: grep -qF \"\$want\""
 done
 expect_output_absent "every grep pattern taken from a variable follows -- or -e:"
+expect_output_absent "the grep operand check produced no verdict"
 for go461_f in "${GO461_SEEDED[@]}"; do
   printf '%s\n' '#!/usr/bin/env bash' "grep -qF -- \"\$want\" \"\$out\"" > "$go461_f"
 done
