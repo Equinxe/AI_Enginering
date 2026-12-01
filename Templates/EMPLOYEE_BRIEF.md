@@ -94,7 +94,7 @@ You are done when ALL of the following are true:
 
 Write it as your final action, in the form of `Templates/WORK_UNIT_REPORT.md`:
 
-**Destination:** [the Pull Request description, or a file path — say which. `Core/AGENT_CONDUCT.md`'s Reporting Contract requires a durable location; a message in a conversation is not one.]
+**Destination:** [the Pull Request description, or a file path — say which. `Core/AGENT_CONDUCT.md`'s Reporting Contract requires a durable location; a message in a conversation is not one. For an Employee dispatched into a worktree of its own, name the Pull Request description, never a path in the main checkout: see "A report from a worktree", below this template.]
 
 It carries a one-word verdict, what was done, **what was not done**, the gate evidence pasted rather than described, any deviation from this brief, your risk records, and this brief's Definition of Done item by item. A bare "Done" is a failed Work Unit: the Main Agent has nothing to verify against, and Step 5 of `Core/ORCHESTRATION.md` will return it.
 
@@ -163,6 +163,8 @@ Example: `feat(auth): add POST /auth/login with JWT response`
 
 A brief names a framework document by its path from the framework root (`Standards/TESTING_STANDARD.md`), as this template does, never by a path under the Employee's working directory. In an adopting project an Employee often works in a git worktree, where the framework submodule is an empty directory. Its generated definition (`Adapters/ai-runtimes/generate-agents.sh`) names the main checkout's framework root as an absolute path, under "Where the Framework Is", and the Employee reads every framework path under that root (issue #449).
 
+**A report from a worktree.** An Employee dispatched into a git worktree of its own can write only inside that worktree when its runtime isolates it there. Claude Code does: in the rehearsal of WU-IAENG-459 (`Governance/DISPATCH_IN_PRACTICE.md`), it refused the worktree Employee's write of its report to the main checkout (`Adapters/ai-runtimes/claude-code/DAILY_USE.md`, Step 4). A path in the main checkout is then a destination the Employee cannot reach. Name the Pull Request description instead. A Work Unit whose report must be a file in the main checkout needs an Employee dispatched without a worktree of its own.
+
 A brief never prescribes which model authors the commit. If the runtime adds an optional attribution trailer, it names whichever model actually ran — see `Standards/COMMIT_STANDARD.md`, Runtime attribution trailer.
 
 The test-run limits exist because every Employee shares one machine: on 28 Oct 2026, about ten agents running test suites at once ran the editor out of memory, and a peer framework lost its environment on 26 Oct to three parallel flows running six suites. The required CI checks, not a local full run, are the evidence that every suite passes (`Workflows/FEATURE_DEVELOPMENT.md`, Step 3).
@@ -202,7 +204,7 @@ A brief that is too long is as harmful as one that is too short. The Main Agent'
 
 Owner: IA Engineering
 
-Version: 0.0.13
+Version: 0.0.14
 
 Status: Draft
 

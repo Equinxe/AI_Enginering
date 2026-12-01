@@ -30,8 +30,8 @@ This page sets no rule. The rules are in `Core/ORCHESTRATION.md` (the Main Agent
 | Step | Who acts | Where | Your part |
 |---|---|---|---|
 | 1. Start a Work Unit | You, then the Main Agent | Claude Code, started at the root of the main checkout, on `develop` | Say what you want |
-| 2. Approve the plan | You | The Claude Code session | Approve it, or ask for changes |
-| 3. Dispatch | The Main Agent, then the Employee | The Employee's worktree, under `.claude/worktrees/` | Nothing: wait for the Work Unit Report |
+| 2. Approve the plan | You | The Claude Code session | Approve it, or ask for changes. Ask there for a worktree if you want one (Step 3) |
+| 3. Dispatch | The Main Agent, then the Employee | The Employee's worktree, under `.claude/worktrees/`, or the main checkout (Step 3) | Nothing: wait for the Work Unit Report |
 | 4. Pull Request | The Employee | Its worktree, then GitHub | Nothing |
 | 5. Review | The Code Reviewer, and QA or a specialist when a rule calls one | Comments on the Pull Request | Read the decision, and apply the labels only you may apply |
 | 6. Merge | The Main Agent, or the Engineering Manager or Technical Lead | `gh pr merge`, from the main checkout | Answer Claude Code if it asks permission |
@@ -61,7 +61,7 @@ The plan lists each Work Unit with its objective, its Employee, its inputs and o
 
 A plan that carries an action classified Medium or higher reaches you only after the Technical Lead's Plan Review, with its record attached (`Core/ORCHESTRATION.md`, Step 3).
 
-**Approve it in the session.** Write your answer in the Claude Code session: approve the plan, or say what to change. Nothing is dispatched before you approve (`Core/ORCHESTRATION.md`, Step 3). Silence is not an approval, and neither is a confirmation you gave for something else (`Standards/RISK_STANDARD.md`, Forbidden Practices). For a High or Critical action, your confirmation names that action.
+**Approve it in the session.** Write your answer in the Claude Code session: approve the plan, or say what to change. Nothing is dispatched before you approve (`Core/ORCHESTRATION.md`, Step 3). Silence is not an approval, and neither is a confirmation you gave for something else (`Standards/RISK_STANDARD.md`, Forbidden Practices). For a High or Critical action, your confirmation names that action. If you want the Employee to work in a worktree of its own, say so in the same answer (Step 3).
 
 Plan approval is not where `Decision: approved` goes. That line is the Code Reviewer's, on the Pull Request, in Step 5.
 
@@ -69,7 +69,13 @@ Plan approval is not where `Decision: approved` goes. That line is the Code Revi
 
 # Step 3 — Dispatch in a Worktree
 
-The Main Agent writes an Employee Brief (`Templates/EMPLOYEE_BRIEF.md`) and dispatches the named Employee from `.claude/agents/`, with the Agent tool's `isolation: "worktree"`. What follows is Claude Code's part:
+The Main Agent writes an Employee Brief (`Templates/EMPLOYEE_BRIEF.md`) and dispatches the named Employee from `.claude/agents/`.
+
+**Where the Employee works is the Main Agent's choice.** `Core/MAIN_AGENT_CONDUCT.md`, Workspace Isolation, gives it two ways. It can wait: it dispatches the Employee in the main checkout and runs no git command there until the Employee reports. Or it can isolate: it dispatches the Employee with the Agent tool's `isolation: "worktree"`. Nothing the Main Agent reads makes the worktree the default, and its plan may not say which it will use. Observed in the rehearsal of WU-IAENG-459 on 26 November 2026 (`Governance/DISPATCH_IN_PRACTICE.md`): the plan named no worktree.
+
+**To ask for a worktree,** say so when you approve the plan (Step 2), for example: "Approved. Dispatch the Employee in its own worktree, as Daily Use Step 3 describes." In the same rehearsal, an approval worded so led the Main Agent to read this step and dispatch with `isolation: "worktree"`.
+
+When the Employee works in the main checkout, the rest of this step and the worktree's removal in Step 7 do not apply. When it works in a worktree, what follows is Claude Code's part:
 
 - **The worktree.** Claude Code creates a git worktree under `.claude/worktrees/<name>/`. The install gitignores that directory. Observed on a framework Employee's worktree on 24 November 2026, it starts on a new branch named `worktree-<name>`.
 - **Its starting point is `main`, not `develop`.** A subagent's worktree branches from the repository's default branch on the remote, unless the `worktree.baseRef` setting says otherwise ([Worktrees, Choose the base branch](https://code.claude.com/docs/en/worktrees.md#choose-the-base-branch)). The framework does not set it. In an adopting project the default branch is `main`, which holds no adoption until the first release. So the Employee creates its own branch from `origin/develop`, after `git fetch origin`, as `Workflows/FEATURE_DEVELOPMENT.md` Step 2 says.
@@ -84,7 +90,7 @@ The main checkout stays on `develop` throughout, so the Main Agent can keep read
 
 In its worktree, the Employee commits its Work Unit as one commit, with the `Work Unit:` and `Employee:` trailers (`Standards/COMMIT_STANDARD.md`). The git hooks check the commit as it is made. The Employee pushes its branch and opens a Pull Request to `develop` (`Workflows/FEATURE_DEVELOPMENT.md`, Steps 4 and 5).
 
-It ends with its Work Unit Report (`Templates/WORK_UNIT_REPORT.md`). The Main Agent checks the report against the repository, not against its wording (`Core/ORCHESTRATION.md`, Step 5).
+It ends with its Work Unit Report (`Templates/WORK_UNIT_REPORT.md`), where the brief's Destination says. From a worktree, that is the Pull Request description, never a file in the main checkout (`Templates/EMPLOYEE_BRIEF.md`, "A report from a worktree"). Observed in the rehearsal of WU-IAENG-459 on 26 November 2026: Claude Code refused the worktree Employee's write of its report to the main checkout. The Main Agent checks the report against the repository, not against its wording (`Core/ORCHESTRATION.md`, Step 5).
 
 ---
 
@@ -174,6 +180,20 @@ git push origin --delete <branch>
 
 **Older worktrees.** `git worktree list` shows every worktree of the clone. A stale one is where the checks above matter most: its Employee may have pushed its branch and never opened a Pull Request. From the main checkout, on `develop`, run `git fetch origin`, then, for each worktree, the commands above from the two `git merge-base` lines on, with that worktree's name and branch. When either line prints nothing, leave the worktree and the branch, locally and on the remote, and bring the branch to the Main Agent. `git worktree prune` removes the record of a worktree whose directory no longer exists.
 
+**A worktree with no branch.** A reviewer dispatched with `isolation: "worktree"` can leave a worktree that has no branch checked out. Its line in `git worktree list` ends in `(detached HEAD)`, after the commit it is on, so there is no Work Unit branch for the two `git merge-base` lines. Claude Code still created its `worktree-<name>` branch, which only `git branch` lists. Observed in the rehearsal of WU-IAENG-459 on 26 November 2026: the Code Reviewer's worktree stayed on the head it reviewed, with no branch. Check that it holds nothing, then remove it and that branch, from the main checkout, after `git pull --ff-only`:
+
+```bash
+git worktree list                                           # the reviewer's line ends in (detached HEAD)
+git -C .claude/worktrees/<name> status --short --ignored    # nothing you still need
+git log --oneline origin/develop..<commit>                  # prints nothing
+git worktree remove .claude/worktrees/<name>                # never with --force
+git branch -d worktree-<name>
+```
+
+- `<commit>` is the commit that the worktree's line in `git worktree list` shows.
+- `git log --oneline origin/develop..<commit>` lists the commits that `origin/develop` does not have. It prints nothing when the reviewed head is merged. A commit it prints is work that never reached `develop`, for example a commit the reviewer made, or a Pull Request not merged yet. Then remove nothing, and bring it to the Main Agent.
+- When `git branch -d` refuses `worktree-<name>`, the `worktree-<name>` bullet above says what to do.
+
 ---
 
 # Step 8 — Back on `develop`
@@ -224,7 +244,7 @@ Tell the Main Agent what you ran and what it printed, so that the session state 
 
 Owner: IA Engineering
 
-Version: 0.0.1
+Version: 0.0.2
 
 Status: Draft
 
