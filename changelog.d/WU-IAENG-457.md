@@ -8,4 +8,4 @@
 
 ### Notes
 
-- A project that shares `.claude/`, `.claude/skills` or a skill's directory through a link gets exit 1 from `install-hooks.sh` and `install-skills.sh`, and a fault from their `--check` (with the drift check at session start), until the link is replaced by a directory of the project's own. A project whose `.gitattributes` is a symbolic link gets the same until the link is replaced by a file of its own (WU-IAENG-457)
+- A project whose `.claude/` is a link gets exit 1 from both `install-hooks.sh` and `install-skills.sh`. One whose `.claude/skills` or a skill's directory is a link gets it from `install-skills.sh` alone: `install-hooks.sh` writes nothing there. Each installer's `--check` reports a link on the path that installer writes to as a fault (with the drift check at session start), until the link is replaced by a directory of the project's own. A project whose `.gitattributes` is a symbolic link gets exit 1 from both installers, and a fault from each `--check`, until the link is replaced by a file of its own (WU-IAENG-457)
