@@ -2633,6 +2633,350 @@ if [ -n "${GITHUB_BASE_REF:-}" ] && [ -n "${GITHUB_WORKSPACE:-}" ] && [ "$GITHUB
 fi
 
 # ==========================================================================
+section "24. A grep pattern taken from a variable follows -- (or -e)"
+# ==========================================================================
+# grep reads an operand that begins with a dash as an option. A pattern taken
+# from a variable that one day holds "-v" or "--help" then changes what the
+# call does, or makes it fail with a usage error, and nothing compares what
+# it was given. WU-IAENG-427 (v0.0.15) passed every such pattern after --,
+# in the shipped scripts and hooks and in their test suites, by hand; issue
+# #482 found calls without it in test code written after that, and this
+# section (WU-IAENG-461) refuses a new one, in Adapters/git-hooks,
+# Adapters/scripts and Adapters/ai-runtimes, the test suites under
+# Adapters/scripts/tests/ and Adapters/ai-runtimes/claude-code/hooks/tests/
+# included.
+#
+# What it reads. grep_operand_check lexes each line that holds the word
+# grep as the shell would split it: quotes, backslashes, $'...', $(...),
+# <(...), backticks, redirections and comments, with a line that ends in an
+# odd run of backslashes joined to the next (not a line that holds only a
+# comment, and after the carriage return of a CRLF line is removed). Every
+# word spelled grep, egrep or fgrep outside quotes is a call, wherever it
+# stands: grep run by a test helper (check "label" grep ...) is read, and so
+# is an argument spelled grep (echo grep "$x" is refused). Its words are read
+# as grep reads them: --, -e, -f, --regexp and --file hand the pattern over
+# safely; -A, -B, -C, -D, -d and -m take the next word, or the rest of their
+# cluster, and so do the long options whose value is written as the next
+# word (--max-count, --after-context, --before-context, --context, --label,
+# --include, --exclude, --exclude-dir, --exclude-from, --devices,
+# --directories, --binary-files, --group-separator). The first other word is
+# the pattern, and it comes from a variable when it holds an expansion
+# ($name, $0 to $9, $@, $*, $#, $?, $!, ${...}, $(...), backticks) outside
+# single quotes; $'...' and \$ are literals. A word from a variable followed
+# directly by -- holds options, as in the escape-hatch test whose flags are a
+# variable; the check cannot tell it from a pattern written before the --,
+# and accepts both. Text inside quotes, outside a substitution in them, and a
+# comment, is never a call.
+#
+# What it does not read: grep named by a path or a variable; grep run by a
+# string handed to bash -c or eval; a call inside ${...} (${v:-$(grep ...)});
+# a quote that spans lines, since each line is lexed afresh: the string's
+# later lines are read as code, so text in it can be read as a call, and a
+# call after its closing quote can be missed; the line after a comment that
+# follows code and ends in a backslash, since that line is joined to the
+# comment; and the last line of a file when it ends in a backslash. A heredoc
+# body is read as code, which it is in these files when it writes a script.
+#
+# Exceptions are named in GREP_OPERAND_ALLOW (convention rule 2), one line
+# per call, path TAB the call as printed; an entry that matches no call
+# fails, so the list cannot outlive what it names. The denominator is the
+# files and calls read (rule 3); zero of either is not a pass.
+#
+# grep_operand_files <root>... — prints the shell files under the roots, one
+# per line, sorted: every *.sh file and every git hook (a name of lower-case
+# letters and dashes under git-hooks/), as section 11 selects them.
+grep_operand_files() {
+  find "$@" -type f | grep -E '\.sh$|(^|/)git-hooks/[a-z-]+$' | LC_ALL=C sort
+}
+
+# grep_operand_check <allow-list> <file>... — prints a record per finding,
+# "fail<TAB>file:line: the call<TAB>remedy", "error<TAB>message<TAB>detail"
+# per input it could not evaluate, and a closing
+# "total<TAB>files<TAB>calls<TAB>protected<TAB>allowed". A tab in a printed
+# call is written \t, so a record keeps its fields. Exits 0 nothing found,
+# 1 a finding, 2 not evaluated. Self-contained, because
+# Adapters/scripts/tests/run.sh extracts and runs it.
+grep_operand_check() {
+  local allow="$1" out status
+  shift
+  if [ "$#" -eq 0 ]; then
+    printf 'error\tno shell file was given to read\tThe scan roots yielded no file. Nothing was read, which is not a pass.\n'
+    return 2
+  fi
+  out="$(GREP_OPERAND_ALLOW="$allow" awk '
+    function addw(raw, val) {
+      if (!WON[D]) WPOS[D] = P
+      WRAW[D] = WRAW[D] raw; WVAL[D] = WVAL[D] val; WON[D] = 1
+    }
+    function emit(type, val, raw, ctx, pos) {
+      N++; TT[N] = type; TV[N] = val; TR[N] = raw; TC[N] = ctx; TP[N] = pos
+    }
+    function flushw(ctx) {
+      if (WON[D]) emit("w", WVAL[D], WRAW[D], ctx, WPOS[D])
+      WON[D] = 0; WRAW[D] = ""; WVAL[D] = ""
+    }
+    # A substitution: its commands are lexed as a context of their own, and
+    # the word it sits in holds an expansion.
+    function subst(skip, term,    p0) {
+      p0 = P; addw("", X); P += skip; NCTX++
+      lex_cmd(NCTX, term)
+      WRAW[D] = WRAW[D] substr(S, p0, P - p0)
+    }
+    function dollar(indq,    c2, k, depth, ch, name) {
+      c2 = substr(S, P + 1, 1)
+      if (c2 == "(") { subst(2, ")"); return }
+      if (c2 == "{") {
+        depth = 0
+        for (k = P + 1; k <= L; k++) {
+          ch = substr(S, k, 1)
+          if (ch == "\\") { k++; continue }
+          if (ch == "{") depth++
+          else if (ch == "}") { depth--; if (depth == 0) break }
+        }
+        addw(substr(S, P, k - P + 1), X); P = k + 1; return
+      }
+      if (c2 ~ /[A-Za-z_]/) {
+        name = substr(S, P + 1)
+        match(name, /^[A-Za-z_][A-Za-z0-9_]*/)
+        addw("$" substr(name, 1, RLENGTH), X); P += 1 + RLENGTH; return
+      }
+      if (c2 ~ /[0-9@*#?!]/) { addw("$" c2, X); P += 2; return }
+      if (c2 == SQ && !indq) {
+        for (k = P + 2; k <= L; k++) {
+          ch = substr(S, k, 1)
+          if (ch == "\\") { k++; continue }
+          if (ch == SQ) break
+        }
+        addw(substr(S, P, k - P + 1), "L"); P = k + 1; return
+      }
+      addw("$", "$"); P++
+    }
+    function lex_dq(    c, c2) {
+      while (P <= L) {
+        c = substr(S, P, 1)
+        if (c == "\"") { addw(c, ""); P++; return }
+        if (c == "\\") {
+          c2 = substr(S, P + 1, 1)
+          if (c2 ~ /[$`"\\]/) { addw(c c2, c2); P += 2 } else { addw(c, c); P++ }
+          continue
+        }
+        if (c == "$") { dollar(1); continue }
+        if (c == "`") { subst(1, "`"); continue }
+        addw(c, c); P++
+      }
+    }
+    # lex_cmd <context> <terminator> — splits commands into words and
+    # operators until the terminator ("" for the end of the line).
+    function lex_cmd(ctx, term,    c, q, op, fd) {
+      D++; WON[D] = 0; WRAW[D] = ""; WVAL[D] = ""
+      while (P <= L) {
+        c = substr(S, P, 1)
+        if (term != "" && c == term) { flushw(ctx); emit("end", "", "", ctx, P); P++; D--; return }
+        if (c == " " || c == "\t") { flushw(ctx); P++; continue }
+        if (c == "#" && !WON[D]) { P = L + 1; break }
+        if (c == "\\") { addw(c substr(S, P + 1, 1), substr(S, P + 1, 1)); P += 2; continue }
+        if (c == SQ) {
+          q = index(substr(S, P + 1), SQ)
+          if (q == 0) q = L - P + 1
+          addw(substr(S, P, q + 1), substr(S, P + 1, q - 1)); P += q + 1; continue
+        }
+        if (c == "\"") { addw(c, ""); P++; lex_dq(); continue }
+        if (c == "$") { dollar(0); continue }
+        if (c == "`") { subst(1, "`"); continue }
+        if ((c == "<" || c == ">") && substr(S, P + 1, 1) == "(") { subst(2, ")"); continue }
+        if (c == "<" || c == ">" || (c == "&" && substr(S, P + 1, 1) == ">")) {
+          fd = ""
+          if (WON[D] && WRAW[D] ~ /^[0-9]+$/) { fd = WRAW[D]; WON[D] = 0; WRAW[D] = ""; WVAL[D] = "" } else flushw(ctx)
+          op = c; P++
+          while (P <= L && substr(S, P, 1) ~ /[<>&|]/) { op = op substr(S, P, 1); P++ }
+          if ((op == "<<" || op ~ /&$/) && substr(S, P, 1) == "-") { op = op "-"; P++ }
+          if (op ~ /&-$/) emit("op", op, fd op, ctx, P); else emit("redir", op, fd op, ctx, P)
+          continue
+        }
+        if (c == "|" || c == "&" || c == ";") {
+          flushw(ctx); op = c; P++
+          while (P <= L && substr(S, P, 1) ~ /[|&;]/) { op = op substr(S, P, 1); P++ }
+          emit("op", op, op, ctx, P); continue
+        }
+        if (c == "(") { flushw(ctx); emit("op", c, c, ctx, P); P++; NCTX++; lex_cmd(NCTX, ")"); continue }
+        if (c == ")") { flushw(ctx); emit("op", c, c, ctx, P); P++; continue }
+        addw(c, c); P++
+      }
+      flushw(ctx); emit("end", "", "", ctx, P); D--
+    }
+    # classify <token> — sets KIND (none, literal, protected or variable)
+    # and TEXT (the call up to its pattern) for the grep call at <token>.
+    function classify(i,    j, v, pend, k, n, ch, nx) {
+      pend = 0; TEXT = TR[i]
+      for (j = i + 1; j <= N; j++) {
+        if (TC[j] != TC[i]) continue
+        if (TT[j] == "end" || TT[j] == "op") break
+        if (TT[j] == "redir") {
+          TEXT = TEXT " " TR[j]
+          for (nx = j + 1; nx <= N && TC[nx] != TC[i]; nx++) ;
+          if (nx <= N && TT[nx] == "w") { TEXT = TEXT TR[nx]; j = nx }
+          continue
+        }
+        v = TV[j]; TEXT = TEXT " " TR[j]
+        if (pend) { pend = 0; continue }
+        if (v == "--" || v ~ /^--(regexp|file)(=|$)/) { KIND = "protected"; return }
+        if (v ~ /^--/) {
+          if (v ~ /^--(max-count|after-context|before-context|context|label|include|exclude|exclude-dir|exclude-from|devices|directories|binary-files|group-separator)$/) pend = 1
+          continue
+        }
+        if (v ~ /^-./) {
+          n = length(v)
+          for (k = 2; k <= n; k++) {
+            ch = substr(v, k, 1)
+            if (ch == "e" || ch == "f") { KIND = "protected"; return }
+            if (index("ABCDdm", ch)) { if (k == n) pend = 1; break }
+          }
+          continue
+        }
+        if (index(v, X) == 0) { KIND = "literal"; return }
+        for (nx = j + 1; nx <= N && TC[nx] != TC[i]; nx++) ;
+        if (nx <= N && TT[nx] == "w" && TV[nx] == "--") continue
+        KIND = "variable"; return
+      }
+      KIND = "none"
+    }
+    # tabs <text> — <text> with each tab written as the two characters \t.
+    # Built by concatenation: gawk and mawk read a backslash in a gsub
+    # replacement differently.
+    function tabs(s,    out, k) {
+      out = ""
+      while ((k = index(s, "\t")) > 0) { out = out substr(s, 1, k - 1) "\\t"; s = substr(s, k + 1) }
+      return out s
+    }
+    function line_of(p,    k) {
+      for (k = NSEG; k > 1 && SEGPOS[k] > p; k--) ;
+      return SEGLINE[k]
+    }
+    function scan(    i, key, shown) {
+      L = length(S); P = 1; N = 0; NCTX = 1; D = 0
+      lex_cmd(1, "")
+      for (i = 1; i <= N; i++) {
+        if (TT[i] != "w" || (TR[i] != "grep" && TR[i] != "egrep" && TR[i] != "fgrep")) continue
+        CALLS++
+        classify(i)
+        if (KIND == "protected") PROTECTED++
+        if (KIND != "variable") continue
+        key = FILENAME "\t" TEXT
+        if (key in ALLOW) { ALLOW[key]++; ALLOWED++; continue }
+        shown = tabs(TEXT)
+        printf "fail\t%s:%d: %s\tThe pattern comes from a variable and no -- comes before it: put -- before the pattern, or pass it with -e, so a value that begins with a dash is a pattern and never an option (WU-IAENG-427, WU-IAENG-461).\n", FILENAME, line_of(TP[i]), shown
+        FOUND++
+      }
+    }
+    BEGIN {
+      X = "\001"; SQ = "\047"
+      n = split(ENVIRON["GREP_OPERAND_ALLOW"], rows, "\n")
+      for (k = 1; k <= n; k++) if (rows[k] != "") ALLOW[rows[k]] = 0
+      # Each file is opened once before the scan: one that cannot be read
+      # is named, and the run is not evaluated, whatever awk would do next.
+      for (k = 1; k < ARGC; k++) {
+        if ((getline t < ARGV[k]) < 0) {
+          printf "error\t%s could not be read\tA file left unread is not a pass.\n", ARGV[k]
+          UNREAD = 1
+        }
+        close(ARGV[k])
+      }
+      if (UNREAD) exit 2
+    }
+    FNR == 1 { cont = 0 }
+    {
+      t = $0
+      sub(/\r$/, "", t)
+      if (!cont) { S = ""; NSEG = 0 }
+      NSEG++; SEGPOS[NSEG] = length(S) + 1; SEGLINE[NSEG] = FNR
+      if (t !~ /^[ \t]*#/ && match(t, /\\+$/) && RLENGTH % 2 == 1) {
+        S = S substr(t, 1, length(t) - 1); cont = 1; next
+      }
+      S = S t; cont = 0
+      if (index(S, "grep")) scan()
+    }
+    END {
+      if (UNREAD) exit 2
+      for (key in ALLOW) if (ALLOW[key] == 0) {
+        shown = tabs(key)
+        printf "fail\tGREP_OPERAND_ALLOW names a call no file holds: %s\tAn exception names one call, path TAB the call as this section prints it. Remove the entry, or bring it into line with the call it names.\n", shown
+        FOUND++
+      }
+      if (CALLS == 0) printf "error\tno grep call was found in %d shell file(s)\tThe reader found nothing to check, which is not a pass.\n", ARGC - 1
+      printf "total\t%d\t%d\t%d\t%d\n", ARGC - 1, CALLS, PROTECTED, ALLOWED
+      if (CALLS == 0) exit 2
+      if (FOUND) exit 1
+    }
+  ' "$@")"
+  status=$?
+  printf '%s\n' "$out"
+  if [ "$status" -le 1 ] && grep -q "^total"$'\t' <<< "$out"; then
+    return "$status"
+  fi
+  grep -q "^error"$'\t' <<< "$out" \
+    || printf 'error\tthe grep operand reader stopped (exit %s) before its closing total\tawk did not run, or stopped early. Nothing was checked, which is not a pass.\n' "$status"
+  return 2
+}
+
+# grep_operand_section <allow-list> <root>... — the section's verdict on the
+# shell files under the roots, reported through pass, fail and cannot: a
+# finding per fail record; not evaluated for a root that does not exist, per
+# error record, for a record it cannot read, and for a run with no verdict;
+# the passing line, with its denominator, only when none of these occurred.
+# It needs those three and the two functions above, and nothing else, because
+# Adapters/scripts/tests/run.sh extracts and runs it.
+grep_operand_section() {
+  local allow="$1" root f out status total="" fails=0 missing=""
+  local verdict message detail protected allowed
+  local -a present=() files=()
+  shift
+  for root in "$@"; do
+    if [ -d "$root" ]; then present+=("$root"); else missing="$missing$root; "; fi
+  done
+  if [ -n "$missing" ]; then
+    fails=$((fails + 1))
+    cannot "grep operand scan roots do not exist: $missing" "The scan cannot report a clean result for a directory it never read. If these paths moved, update GREP_OPERAND_ROOTS; if they were removed, remove them from it deliberately."
+  fi
+  if [ "${#present[@]}" -gt 0 ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] && files+=("$f")
+    done < <(grep_operand_files "${present[@]}")
+  fi
+  if [ "${#files[@]}" -eq 0 ]; then
+    out="$(grep_operand_check "$allow")"
+  else
+    out="$(grep_operand_check "$allow" "${files[@]}")"
+  fi
+  status=$?
+  while IFS=$'\t' read -r verdict message detail protected allowed; do
+    case "$verdict" in
+      "") ;;
+      fail) fails=$((fails + 1)); fail "$message" "$detail" ;;
+      error) fails=$((fails + 1)); cannot "$message" "$detail" ;;
+      total) total="$detail grep calls in $message shell files, $protected after -- or -e, $allowed named in GREP_OPERAND_ALLOW" ;;
+      *) fails=$((fails + 1)); cannot "grep_operand_check printed a record this section cannot read" "$verdict $message" ;;
+    esac
+  done <<< "$out"
+  if [ "$fails" -eq 0 ] && [ "$status" -eq 0 ] && [ -n "$total" ]; then
+    pass "every grep pattern taken from a variable follows -- or -e: $total"
+  elif [ "$fails" -eq 0 ]; then
+    cannot "the grep operand check produced no verdict" "grep_operand_check exited $status without a finding or its closing 'total' record. Nothing was checked, which is not a pass."
+  fi
+}
+
+# The calls whose pattern word holds an expansion and cannot be read as an
+# option, one per line: path TAB the call as grep_operand_check prints it.
+#   block-inline-suppression.sh: FAST_RE holds "-e <pattern>" pairs, built
+#   on the line above the call, so every pattern there follows -e.
+# The call is written in double quotes with its dollar escaped: it is text.
+GREP_OPERAND_ALLOW="Adapters/ai-runtimes/claude-code/hooks/block-inline-suppression.sh"$'\t'"grep -qiE \"\${FAST_RE[@]}\""
+# The roots the section reads, the test suites under the last two included.
+# Adapters/scripts/tests/run.sh reads this line, and runs the validator on a
+# copy of these roots.
+GREP_OPERAND_ROOTS=(Adapters/git-hooks Adapters/scripts Adapters/ai-runtimes)
+grep_operand_section "$GREP_OPERAND_ALLOW" "${GREP_OPERAND_ROOTS[@]}"
+
+# ==========================================================================
 # validation_result <checks> <failures> <unevaluated> — prints the result
 # and returns the run's exit code: 0 every check passed, 1 a check found
 # something, 2 at least one check could not be evaluated (the exit codes in

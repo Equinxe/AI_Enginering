@@ -215,7 +215,7 @@ merges() {
     bad "$label: the run adds exactly the entries --check named absent" "check: $(printf '%s' "$absent" | tr '\n' '|') run: $(run_added | tr '\n' '|')"
   fi
   inst --check
-  if [ "$INST_RC" -eq 0 ] && grep -qF "$TPL_GROUPS hook entries: $TPL_GROUPS present" "$C/inst.out"; then
+  if [ "$INST_RC" -eq 0 ] && grep -qF -- "$TPL_GROUPS hook entries: $TPL_GROUPS present" "$C/inst.out"; then
     ok "$label: --check after the run — nothing to act on (exit 0), every entry present"
   else
     bad "$label: --check after the run — nothing to act on (exit 0), every entry present" "rc=$INST_RC $(tail -n 1 "$C/inst.out")"
@@ -230,15 +230,15 @@ refused() {
   cp "$fixture" "$SET"
   inst
   cp "$C/inst.err" "$C/run.err"
-  if [ "$INST_RC" -eq 1 ] && cmp -s "$SET" "$fixture" && grep -qF "exists and differs, and $want" "$C/run.err" \
-      && grep -qF ". Not changed." "$C/run.err" && { [ -z "$never" ] || ! grep -qF "$never" "$C/run.err"; }; then
+  if [ "$INST_RC" -eq 1 ] && cmp -s "$SET" "$fixture" && grep -qF -- "exists and differs, and $want" "$C/run.err" \
+      && grep -qF ". Not changed." "$C/run.err" && { [ -z "$never" ] || ! grep -qF -- "$never" "$C/run.err"; }; then
     ok "$label: a run refuses (exit 1), the file byte-identical, the reason named"
   else
     bad "$label: a run refuses (exit 1), the file byte-identical, the reason named" "rc=$INST_RC want [$want] got: $(head -c 400 "$C/run.err")"
   fi
   inst --check
   rec="$(awk -F '\t' '$1 == "settings" && $2 == "fault" { print $4 }' "$C/inst.out")"
-  if [ "$INST_RC" -eq 1 ] && [ -n "$rec" ] && [[ "$rec" == *"$want"* ]] && grep -qF "exists and differs, and $rec. Not changed." "$C/run.err"; then
+  if [ "$INST_RC" -eq 1 ] && [ -n "$rec" ] && [[ "$rec" == *"$want"* ]] && grep -qF -- "exists and differs, and $rec. Not changed." "$C/run.err"; then
     ok "$label: --check reports the same reason as a fault (exit 1)"
   else
     bad "$label: --check reports the same reason as a fault (exit 1)" "rc=$INST_RC record: [$rec]"
