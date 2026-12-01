@@ -503,7 +503,7 @@ e456() {
     ok "$3"
   else
     bad "$3" "exit $R456, want $1; want the text: $2
-$(printf '%s\n' "$O456" | grep -v "${TAB}current${TAB}\|${TAB}present${TAB}\|${TAB}ok${TAB}" | tail -n 12)"
+$(printf '%s\n' "$O456" | grep -v -- "${TAB}current${TAB}\|${TAB}present${TAB}\|${TAB}ok${TAB}" | tail -n 12)"
   fi
 }
 # h456 <file> — its hash as the check takes it: the CR that ends a line dropped.
@@ -528,12 +528,12 @@ case "$O456" in *WARNING*) bad "#420: ... with no warning while git does not ign
 SNAP_456B="$(snapshot | grep -v 'drift-accepted')"
 if [ "$SNAP_456A" = "$SNAP_456B" ]; then ok "#420: --accept writes nothing but $ACC_456"; else bad "#420: --accept writes nothing but $ACC_456" "$(diff <(printf '%s\n' "$SNAP_456A") <(printf '%s\n' "$SNAP_456B"))"; fi
 ENTRY_456="$DP_456${TAB}Adapters/github-actions/data-policy.yml${TAB}$(h456 "$TPL_456")${TAB}$(h456 "$DP_456")"
-if [ -f "$ACC_456" ] && grep -qxF "$ENTRY_456" "$ACC_456"; then ok "#420: the entry holds the path, the framework file and both hashes"; else bad "#420: the entry holds the path, the framework file and both hashes" "want: $ENTRY_456
+if [ -f "$ACC_456" ] && grep -qxF -- "$ENTRY_456" "$ACC_456"; then ok "#420: the entry holds the path, the framework file and both hashes"; else bad "#420: the entry holds the path, the framework file and both hashes" "want: $ENTRY_456
 got: $(cat "$ACC_456" 2>&1)"; fi
-if [ "$(grep -c "^$DP_456$TAB" "$ACC_456" 2>/dev/null)" = 1 ]; then ok "#420: one entry for the file"; else bad "#420: one entry for the file" "$(cat "$ACC_456" 2>&1)"; fi
+if [ "$(grep -c -- "^$DP_456$TAB" "$ACC_456" 2>/dev/null)" = 1 ]; then ok "#420: one entry for the file"; else bad "#420: one entry for the file" "$(cat "$ACC_456" 2>&1)"; fi
 r456 --accept "$DP_456"
 e456 0 "" "#420: --accept again, nothing changed: exit 0"
-if [ "$(grep -c "^$DP_456$TAB" "$ACC_456" 2>/dev/null)" = 1 ]; then ok "#420: ... and still one entry for the file"; else bad "#420: ... and still one entry for the file" "$(cat "$ACC_456" 2>&1)"; fi
+if [ "$(grep -c -- "^$DP_456$TAB" "$ACC_456" 2>/dev/null)" = 1 ]; then ok "#420: ... and still one entry for the file"; else bad "#420: ... and still one entry for the file" "$(cat "$ACC_456" 2>&1)"; fi
 # An absolute path names the same file when spelled as pwd spells the project.
 r456 --accept "$AD/$DP_456"
 e456 0 "accepted: $DP_456, already recorded in $ACC_456, unchanged" "#420: --accept of the absolute path, as pwd spells it: the same entry, unchanged"
@@ -632,7 +632,7 @@ if cmp -s "$ACC_456" "$T/acc-456-first.tsv"; then ok "#420: ... the entries file
 r456 --accept "$DP_456"
 e456 0 "accepted: $DP_456, a reviewed edit of $TPL_456" "#420: the later edit reviewed: --accept records it again (exit 0)"
 ENTRY2_456="$DP_456${TAB}Adapters/github-actions/data-policy.yml${TAB}$(h456 "$TPL_456")${TAB}$(h456 "$DP_456")"
-if [ "$(grep -c "^$DP_456$TAB" "$ACC_456" 2>/dev/null)" = 1 ] && grep -qxF "$ENTRY2_456" "$ACC_456"; then ok "#420: ... its one entry replaced, holding the later edit's hash"; else bad "#420: ... its one entry replaced, holding the later edit's hash" "want: $ENTRY2_456
+if [ "$(grep -c -- "^$DP_456$TAB" "$ACC_456" 2>/dev/null)" = 1 ] && grep -qxF -- "$ENTRY2_456" "$ACC_456"; then ok "#420: ... its one entry replaced, holding the later edit's hash"; else bad "#420: ... its one entry replaced, holding the later edit's hash" "want: $ENTRY2_456
 got: $(cat "$ACC_456" 2>&1)"; fi
 r456 --quick --strict --format tsv
 e456 0 "file${TAB}accepted${TAB}$DP_456" "#420: ... and the later edit is accepted, --strict exits 0"
@@ -659,7 +659,7 @@ expect_drift "IA Engineering drift: 1 accepted ($DP_456)" "#420: the framework's
 # An entry that names another framework file than the one the installers
 # copy to the path never applies, and the remedy says so.
 cp "$ACC_456" "$T/acc-456-first.tsv"
-{ grep -v "^$DP_456$TAB" "$T/acc-456-first.tsv"; printf '%s\t%s\t%s\t%s\n' "$DP_456" Adapters/github-actions/framework-validation.yml "$(h456 "$TPL_456")" "$(h456 "$DP_456")"; } > "$ACC_456"
+{ grep -v -- "^$DP_456$TAB" "$T/acc-456-first.tsv"; printf '%s\t%s\t%s\t%s\n' "$DP_456" Adapters/github-actions/framework-validation.yml "$(h456 "$TPL_456")" "$(h456 "$DP_456")"; } > "$ACC_456"
 r456 --quick --strict --format tsv
 e456 1 "its acceptance in $ACC_456 lapsed: its entry names another framework file, Adapters/github-actions/framework-validation.yml" "#420: an entry naming another framework file does not apply, and the remedy says so"
 cp "$T/acc-456-first.tsv" "$ACC_456"

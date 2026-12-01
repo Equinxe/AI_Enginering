@@ -188,7 +188,7 @@ case_earlier() {
     bad "an earlier install: --check reports the rule absent (exit 3), every hook entry present" "rc=$INST_RC $(head -c 800 "$C/inst.out")"
   fi
   inst --check --quiet
-  if [ "$INST_RC" -eq 3 ] && grep -qF "permission	absent	.claude/settings.json	permissions.deny: $RULE" "$C/inst.out"; then
+  if [ "$INST_RC" -eq 3 ] && grep -qF -- "permission	absent	.claude/settings.json	permissions.deny: $RULE" "$C/inst.out"; then
     ok "an earlier install: --check --quiet keeps the absent rule (exit 3)"
   else
     bad "an earlier install: --check --quiet keeps the absent rule (exit 3)" "rc=$INST_RC $(head -c 400 "$C/inst.out")"
@@ -204,7 +204,7 @@ case_earlier() {
   else
     bad "an earlier install: everything else is kept as it was, in its order (hooks, statusLine, allow, ask, env, model)" "$(but_deny "$SET" | head -c 300)"
   fi
-  if grep -qxF "    added:   permissions.deny: $RULE" "$C/inst.out"; then
+  if grep -qxF -- "    added:   permissions.deny: $RULE" "$C/inst.out"; then
     ok "an earlier install: the run reports the rule as added"
   else
     bad "an earlier install: the run reports the rule as added" "$(head -c 600 "$C/inst.out")"
@@ -218,7 +218,7 @@ case_earlier() {
   cp "$SET" "$C/merged.json"
   inst
   if [ "$INST_RC" -eq 0 ] && grep -q "present exactly" "$C/inst.out" && cmp -s "$SET" "$C/merged.json" \
-      && grep -qxF "    present: permissions.deny: $RULE" "$C/inst.out"; then
+      && grep -qxF -- "    present: permissions.deny: $RULE" "$C/inst.out"; then
     ok "an earlier install: a re-run adds nothing, reports the rule present, the file byte-identical"
   else
     bad "an earlier install: a re-run adds nothing, reports the rule present, the file byte-identical" "rc=$INST_RC $(head -c 600 "$C/inst.out")"
@@ -271,8 +271,8 @@ case_allow() {
   else
     bad "an allow and an ask rule for the tool: a run adds the deny and keeps both rules as they were (exit 0)" "rc=$INST_RC $(jq -c '.permissions' "$SET" 2>&1 | strip_eol_cr)"
   fi
-  if grep -qF "permissions.allow: $RULE(Get-ChildItem *)" "$C/inst.err" && grep -qF "permissions.ask: $RULE" "$C/inst.err" \
-      && ! grep -qF "Bash(ls)" "$C/inst.err" && ! grep -qF "${RULE}ISE" "$C/inst.err"; then
+  if grep -qF -- "permissions.allow: $RULE(Get-ChildItem *)" "$C/inst.err" && grep -qF -- "permissions.ask: $RULE" "$C/inst.err" \
+      && ! grep -qF "Bash(ls)" "$C/inst.err" && ! grep -qF -- "${RULE}ISE" "$C/inst.err"; then
     ok "an allow and an ask rule for the tool: the run names both on stderr, and neither other rule"
   else
     bad "an allow and an ask rule for the tool: the run names both on stderr, and neither other rule" "$(head -c 600 "$C/inst.err")"
@@ -294,7 +294,7 @@ refused() {
   cp "$fixture" "$SET"
   inst
   cp "$C/inst.err" "$C/run.err"
-  if [ "$INST_RC" -eq 1 ] && cmp -s "$SET" "$fixture" && grep -qF "exists and differs, and $want" "$C/run.err" \
+  if [ "$INST_RC" -eq 1 ] && cmp -s "$SET" "$fixture" && grep -qF -- "exists and differs, and $want" "$C/run.err" \
       && grep -qF ". Not changed." "$C/run.err"; then
     ok "$label: a run refuses (exit 1), the file byte-identical, the reason named"
   else
