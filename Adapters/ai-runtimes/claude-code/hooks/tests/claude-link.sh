@@ -11,20 +11,17 @@
 # wrote settings.json into the directory the link leads to, and --check said
 # nothing (issue #282). install-skills.sh wrote .claude/skills/<name> the same
 # way, and both appended their .gitattributes rule through a linked
-# .gitattributes (issue #255). Now, before anything is written:
+# .gitattributes (issue #255). Now, before anything is written, and wherever
+# the link leads (the Director's decision of 1 Dec 2026: no opt-in):
 #
-#   - a run refuses a linked .claude (exit 1, nothing written: no directory,
-#     no temporary file, no .gitattributes line), naming where it leads and
-#     the remedy; --follow-claude-link installs there, with a notice on
-#     stderr;
-#   - a link to Claude Code's user settings directory, by either of its
-#     names, ${CLAUDE_CONFIG_DIR:-$HOME/.claude} and $HOME/.claude, is
-#     refused with the flag too;
-#   - --check reports the link as a fault (exit 1), never "0 fault(s)";
-#   - install-skills.sh applies the same rule to .claude, .claude/skills and
-#     each .claude/skills/<name>;
-#   - a .gitattributes that is a link is not appended to: the run exits 1 and
-#     prints the line to add, and --check reports a fault.
+#   - a run refuses a linked .claude, .claude/skills or skill directory, and a
+#     .gitattributes that is a symbolic link: exit 1, nothing written (no
+#     directory, no temporary file, no .gitattributes line), the message
+#     naming where the link leads and one remedy;
+#   - --check reports the link as a fault (exit 1), never "0 fault(s)", and
+#     reads nothing behind a linked directory;
+#   - --follow-claude-link, the opt-in of the earlier heads, is an unknown
+#     option.
 #
 # What is proved, for each kind of directory link the platform can make: a
 # symbolic link (ln -s, or an MSYS sys link where ln -s copies) and a junction
@@ -32,39 +29,33 @@
 #
 #   - install-hooks.sh, .claude a link to an empty directory: a run exits 1,
 #     the directory stays empty, the project gets no .gitattributes, and the
-#     message names the directory and --follow-claude-link; --check exits 1
-#     with the fault record; --follow-claude-link exits 0, writes the template
-#     there, says so on stderr, and writes the project's .gitattributes rule.
+#     message names the directory and the one remedy; --check exits 1 with
+#     the fault record and writes nothing there.
 #   - install-hooks.sh, .claude a link to a directory that holds a project's
 #     own settings.json and a settings.local.json: a run and a --force run
 #     exit 1, that directory byte-identical; --check exits 1 with the fault
 #     record, not "customized", and no "disabled" or "shadowed" record read
-#     behind the link; --follow-claude-link merges there, the other keys kept.
+#     behind the link.
 #   - .claude a link to the user settings directory, named by a fake
-#     CLAUDE_CONFIG_DIR, and by a fake HOME with CLAUDE_CONFIG_DIR unset or
-#     naming another directory: a run exits 1 with and without the flag, the
-#     directory byte-identical; --check names it in its fault record.
+#     CLAUDE_CONFIG_DIR, or by a fake HOME with CLAUDE_CONFIG_DIR unset: a
+#     run and a --force run exit 1, the directory byte-identical; --check
+#     reports the link.
 #   - install-skills.sh, .claude a link: a run exits 1, nothing written;
 #     --check exits 1 with a fault record for .claude and no record for what
-#     lies behind the link; the flag installs the skills there.
-#     .claude/skills a link to the user skills directory: a run with the
-#     flag exits 1, that directory byte-identical. One skill's directory a
+#     lies behind the link. .claude/skills a link to the user skills
+#     directory, and .claude a link to the user settings directory: a --force
+#     run exits 1, that directory byte-identical. One skill's directory a
 #     link: a run and a --force run exit 1, nothing written; --check reports
-#     it; a link to the user skills directory's same skill, or another one,
-#     refused with the flag. The same refusals for $HOME/.claude/skills
-#     while CLAUDE_CONFIG_DIR names another directory: .claude/skills a link
-#     to it, and a skill's directory a link to a skill in it. A user skill
-#     that is itself a link (a skill kept in dotfiles): a skill's directory
-#     a link to it, by the same name or another, or to a directory inside
-#     it, refused with the flag, the dotfiles byte-identical.
-#   - .claude a symbolic link to no directory: each installer refuses it with
-#     the flag, creating nothing, and --check says it leads nowhere.
-#   - --check with --follow-claude-link: exit 2 from each installer.
+#     it.
+#   - .claude a symbolic link to no directory: each installer exits 1,
+#     creating nothing, and --check names where the link points.
+#   - --follow-claude-link: an unknown option, exit 2, in each installer.
 #   - .gitattributes a symbolic link to a file (#255), for each installer: a
-#     run exits 1, the file byte-identical, the rule printed; --check exits 1
-#     with a gitattributes fault. The same when the file it leads to already
-#     holds both rules, which git does not read through the link (checked
-#     with git check-attr). A dangling one: no file appears where it points.
+#     run exits 1 and writes nothing, the file byte-identical, the rule
+#     printed; --check exits 1 with a gitattributes fault. The same when the
+#     file it leads to already holds both rules, which git does not read
+#     through the link (checked with git check-attr). A dangling one: no file
+#     appears where it points.
 #   - Controls: a plain .claude, and a project reached through a linked
 #     parent directory, install as before (exit 0).
 #   - The dir_link block, written out in both installers, is byte-identical
@@ -74,13 +65,13 @@
 # from the installers' output:
 #   - "nothing written": a copy of the link's directory made before the run,
 #     compared with diff -r after it;
-#   - what --follow-claude-link writes: settings.example.json rendered here
-#     with sed for the framework root "ia-engineering", and the skills' own
-#     sources;
+#   - what a control writes: settings.example.json rendered here with sed for
+#     the framework root "ia-engineering";
 #   - the messages: the acceptance of the approved Usage plan, "a message
-#     naming the target and the remedy"; the target is matched by its own
-#     unique directory name, so neither spelling of a Windows path (/c/... or
-#     the /tmp mount) decides a check;
+#     naming the target and the remedy", one remedy since the Director's
+#     decision of 1 Dec 2026; the target is matched by its own unique
+#     directory name, so neither spelling of a Windows path (/c/... or the
+#     /tmp mount) decides a check;
 #   - --check: install-hooks.sh's header, exit 1 a fault, and the record
 #     format "<family> TAB <status> TAB <path> TAB <detail>".
 #
@@ -155,17 +146,14 @@ trap 'cd / && rm -rf "$T"' EXIT
 # script (its own rendering is a sed of the same placeholder).
 TPL="$T/template.json"
 sed 's#__IAENG_ROOT__#ia-engineering#g' "$CC/settings.example.json" > "$TPL"
-TPL_GROUPS="$(jq '[.hooks[][]] | length' "$TPL" | strip_eol_cr)"
-if [ "$TPL_GROUPS" -gt 0 ] 2>/dev/null; then
-  ok "fixture: the template has hook groups ($TPL_GROUPS)"
-else
-  bad "fixture: the template has hook groups" "groups=[$TPL_GROUPS]"
-fi
 HOOK_RULE="/.claude/settings.json text eol=lf"
 SKILL_RULE="/.claude/skills/** text eol=lf"
-# What install-skills.sh says of a link into the user skills directory (an
-# ERE, the apostrophe matched by "."), after where the link leads.
-USER_SKILLS_PLACE="which is, or lies in, Claude Code.s user skills directory or one of its skills"
+# The refusal of a linked directory, after where the link leads (EREs, the
+# apostrophe matched by "."): its first line, its one remedy, and the detail
+# of the --check fault record.
+REFUSED="not a directory of this project.s own[.] Not changed[.]"
+REMEDY="^  Replace the link with a directory of this project.s own, and re-run[.]\$"
+REFUSED_REC="a run refuses to write through it: replace the link with a directory of this project.s own\$"
 
 # The dir_link block is written out in both installers, neither sourcing the
 # other: the two copies must stay byte-identical.
@@ -246,6 +234,12 @@ empty_dir() { [ -d "$1" ] && [ -z "$(find "$1" -mindepth 1 2>/dev/null)" ]; }
 said() { grep -qF -- "$1" "$C/err"; }
 # said_re <regex> — the last run printed a line matching <regex> on stderr.
 said_re() { grep -qE -- "$1" "$C/err"; }
+# refused <path> <target ERE> — the last run's message refuses the link at
+# <path> (a fixed string, matched as an ERE once its dots are escaped),
+# naming where it leads, with the one remedy and no other.
+refused() {
+  said_re "^! ${1//./[.]} is a link to $2, $REFUSED\$" && said_re "$REMEDY" && ! said "--follow-claude-link"
+}
 # record_is <family> <status> <path> <detail ERE> — the last --check printed
 # exactly one record with those three fields whose detail matches the ERE.
 record_is() {
@@ -260,12 +254,11 @@ no_project_attr() { [ ! -e "$IP/.gitattributes" ] && [ ! -L "$IP/.gitattributes"
 git_here() {
   ( cd "$1" && shift && HOME="$C/home" XDG_CONFIG_HOME="$C/home/.config" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 git "$@" ) 2>/dev/null
 }
-has_rule() { [ -f "$IP/.gitattributes" ] && strip_eol_cr < "$IP/.gitattributes" | grep -qxF -- "$1"; }
 
 # =============================================================================
 # The cases. Each is a function run in its own project, in the background.
 
-# .claude a link to an empty directory: refused, reported, then followed.
+# .claude a link to an empty directory: refused, and reported.
 case_hooks_new() {
   local k="$1" tgt L="install-hooks.sh, .claude a $1 to an empty directory"
   project "hooks-new-$k"
@@ -276,28 +269,18 @@ case_hooks_new() {
   v "$L: a run exits 1 and writes nothing there" $?
   no_project_attr
   v "$L: no .gitattributes is written in the project" $?
-  said_re "^! [.]claude is a link to .*/outside-hooks-new-$k, " && said "re-run with --follow-claude-link" \
-    && said "replace the link with a directory"
-  v "$L: the message names where the link leads and both remedies" $?
+  refused .claude ".*/outside-hooks-new-$k"
+  v "$L: the message names where the link leads and the one remedy" $?
   run install-hooks.sh --check
   [ "$RC" -eq 1 ] && closing_faults 1 \
-    && record_is settings fault .claude "^it is a link to .*/outside-hooks-new-$k; a run refuses to write through it [(]--follow-claude-link installs there[)]\$"
+    && record_is settings fault .claude "^it is a link to .*/outside-hooks-new-$k; $REFUSED_REC"
   v "$L: --check exits 1 with the link's fault record, and counts it" $?
   empty_dir "$tgt"
   v "$L: --check writes nothing there" $?
-  run install-hooks.sh --follow-claude-link
-  [ "$RC" -eq 0 ] && settings_is_template "$tgt"
-  v "$L: --follow-claude-link exits 0 and writes the template there" $?
-  said_re "^! [.]claude is a link: installing into .*/outside-hooks-new-$k\$"
-  v "$L: --follow-claude-link says on stderr where it installs" $?
-  has_rule "$HOOK_RULE"
-  v "$L: --follow-claude-link writes the project's .gitattributes rule" $?
-  [ -z "$(find "$tgt" -name '*.iaeng-*')" ]
-  v "$L: --follow-claude-link leaves no temporary file" $?
 }
 
 # .claude a link to a directory holding a project's own settings.json: the
-# merge path and --force refused, --check a fault, the flag merges.
+# merge path and --force refused, --check a fault that reads nothing behind.
 case_hooks_merge() {
   local k="$1" tgt L="install-hooks.sh, .claude a $1 to a directory with its own settings.json"
   project "hooks-merge-$k"
@@ -312,7 +295,7 @@ case_hooks_merge() {
   no_project_attr
   v "$L: no .gitattributes is written in the project" $?
   run install-hooks.sh --force
-  [ "$RC" -eq 1 ] && same_as "$tgt" && said "is a link to "
+  [ "$RC" -eq 1 ] && same_as "$tgt" && refused .claude ".*/outside-hooks-merge-$k"
   v "$L: --force exits 1, the directory byte-identical" $?
   run install-hooks.sh --check
   [ "$RC" -eq 1 ] && closing_faults 1 && ! grep -q $'\tcustomized\t' "$C/out" \
@@ -320,18 +303,10 @@ case_hooks_merge() {
   v "$L: --check exits 1 with the link's fault record, never customized" $?
   ! grep -qE $'^(settings\tdisabled|statusline\tshadowed)\t' "$C/out"
   v "$L: --check reads nothing behind the link: no disabled or shadowed record from its settings.local.json" $?
-  run install-hooks.sh --follow-claude-link
-  # The other keys kept: the model and the project's allow rule. The
-  # template's deny rule (WU-IAENG-458) is added beside them, as the rendered
-  # template gives it.
-  [ "$RC" -eq 0 ] && [ "$(jq '[.hooks[][]] | length' "$tgt/settings.json" | strip_eol_cr)" = "$TPL_GROUPS" ] \
-    && [ "$(jq -c '{model, allow: .permissions.allow}' "$tgt/settings.json" | strip_eol_cr)" = '{"model":"opus","allow":["Bash(ls)"]}' ] \
-    && [ "$(jq -c '.permissions.deny' "$tgt/settings.json" | strip_eol_cr)" = "$(jq -c '.permissions.deny' "$TPL" | strip_eol_cr)" ]
-  v "$L: --follow-claude-link merges there (exit 0), every group added, the other keys kept" $?
 }
 
 # .claude a link to Claude Code's user settings directory, named by a fake
-# CLAUDE_CONFIG_DIR: refused with and without the flag.
+# CLAUDE_CONFIG_DIR: refused as every link is, nothing written there.
 case_hooks_user() {
   local k="$1" tgt L="install-hooks.sh, .claude a $1 to CLAUDE_CONFIG_DIR"
   project "hooks-user-$k"
@@ -340,23 +315,21 @@ case_hooks_user() {
   if ! dirlink "$k" "$tgt" "$IP/.claude"; then na "$L" "$WHY_NA"; return 0; fi
   snap "$tgt"
   run install-hooks.sh
-  [ "$RC" -eq 1 ] && same_as "$tgt" \
-    && said_re "^! [.]claude is a link to .*/userdir, Claude Code.s user settings directory[.] Not changed, with or without --follow-claude-link[.]\$"
-  v "$L: a run exits 1, the directory byte-identical, Claude Code's user settings directory named" $?
-  run install-hooks.sh --follow-claude-link
-  [ "$RC" -eq 1 ] && same_as "$tgt" && said "with or without --follow-claude-link" && ! said "installing into"
-  v "$L: --follow-claude-link exits 1 too, the directory byte-identical" $?
+  [ "$RC" -eq 1 ] && same_as "$tgt" && refused .claude ".*/userdir"
+  v "$L: a run exits 1, the directory byte-identical, the link named" $?
+  run install-hooks.sh --force
+  [ "$RC" -eq 1 ] && same_as "$tgt"
+  v "$L: --force exits 1 too, the directory byte-identical" $?
   no_project_attr
   v "$L: no .gitattributes is written in the project" $?
   run install-hooks.sh --check
-  [ "$RC" -eq 1 ] \
-    && record_is settings fault .claude "^it is a link to .*/userdir, Claude Code.s user settings directory; a run refuses to write through it, with or without --follow-claude-link\$"
-  v "$L: --check exits 1 and names the user settings directory in its fault record" $?
+  [ "$RC" -eq 1 ] && record_is settings fault .claude "^it is a link to .*/userdir; $REFUSED_REC"
+  v "$L: --check exits 1 with the link's fault record" $?
 }
 
-# The same for $HOME/.claude, with a fake HOME: the fallback when
-# CLAUDE_CONFIG_DIR is unset, and still the user directory when that variable
-# names another one (a Claude Code started without it reads $HOME/.claude).
+# The same for $HOME/.claude, with a fake HOME and CLAUDE_CONFIG_DIR unset:
+# the user settings directory a Claude Code started without that variable
+# reads.
 case_hooks_home() {
   local k="$1" tgt L="install-hooks.sh, .claude a $1 to \$HOME/.claude"
   project "hooks-home-$k"
@@ -365,18 +338,15 @@ case_hooks_home() {
   if ! dirlink "$k" "$tgt" "$IP/.claude"; then na "$L" "$WHY_NA"; return 0; fi
   snap "$tgt"
   ENV_CFG='unset'
-  run install-hooks.sh --follow-claude-link
+  run install-hooks.sh --force
   ENV_CFG=""
-  [ "$RC" -eq 1 ] && same_as "$tgt" && said "Claude Code's user settings directory"
-  v "$L: CLAUDE_CONFIG_DIR unset, --follow-claude-link exits 1, the directory byte-identical" $?
-  run install-hooks.sh --follow-claude-link
-  [ "$RC" -eq 1 ] && same_as "$tgt" && said "Claude Code's user settings directory" && ! said "installing into"
-  v "$L: CLAUDE_CONFIG_DIR naming another directory, --follow-claude-link exits 1 too, the directory byte-identical" $?
+  [ "$RC" -eq 1 ] && same_as "$tgt" && refused .claude ".*/home/[.]claude"
+  v "$L: CLAUDE_CONFIG_DIR unset, a --force run exits 1, the directory byte-identical" $?
 }
 
 # install-skills.sh: .claude a link to an empty directory.
 case_skills_new() {
-  local k="$1" tgt d s=0 L="install-skills.sh, .claude a $1 to an empty directory"
+  local k="$1" tgt L="install-skills.sh, .claude a $1 to an empty directory"
   project "skills-new-$k"
   tgt="$C/outside-skills-new-$k"; mkdir -p "$tgt"
   if ! dirlink "$k" "$tgt" "$IP/.claude"; then na "$L" "$WHY_NA"; return 0; fi
@@ -385,12 +355,11 @@ case_skills_new() {
   v "$L: a run exits 1 and writes nothing there" $?
   no_project_attr
   v "$L: no .gitattributes is written in the project" $?
-  said_re "^! [.]claude is a link to .*/outside-skills-new-$k, " && said "re-run with --follow-claude-link" \
-    && said "replace the link with a directory"
-  v "$L: the message names where the link leads and both remedies" $?
+  refused .claude ".*/outside-skills-new-$k"
+  v "$L: the message names where the link leads and the one remedy" $?
   run install-skills.sh --check
   [ "$RC" -eq 1 ] && closing_faults 1 \
-    && record_is skill fault .claude "^it is a link to .*/outside-skills-new-$k; a run refuses to write through it [(]--follow-claude-link installs there[)]\$"
+    && record_is skill fault .claude "^it is a link to .*/outside-skills-new-$k; $REFUSED_REC"
   v "$L: --check exits 1 with a fault record for .claude" $?
   # Behind the link: a skill that differs from its source, and a skill's
   # directory that is itself a link. --check reads neither.
@@ -403,21 +372,10 @@ case_skills_new() {
   else
     na "$L: --check reads nothing behind the link" "$WHY_NA"
   fi
-  rm -rf "$tgt/skills"
-  run install-skills.sh --follow-claude-link
-  for d in "$CC"/skills/*/; do
-    diff -r "$d" "$tgt/skills/$(basename "$d")" >/dev/null 2>&1 || s=1
-  done
-  [ "$RC" -eq 0 ] && [ "$s" -eq 0 ]
-  v "$L: --follow-claude-link exits 0 and installs every skill there, as its source" $?
-  said_re "^! [.]claude is a link: installing into .*/outside-skills-new-$k\$"
-  v "$L: --follow-claude-link says on stderr where it installs" $?
-  has_rule "$SKILL_RULE"
-  v "$L: --follow-claude-link writes the project's .gitattributes rule" $?
 }
 
-# install-skills.sh: .claude/skills a link to the user skills directory, and
-# .claude a link to the user settings directory: refused with the flag.
+# install-skills.sh: .claude/skills a link to the user skills directory, then
+# .claude a link to the user settings directory: refused, nothing written.
 case_skills_user() {
   local k="$1" L="install-skills.sh, a $1 into CLAUDE_CONFIG_DIR"
   project "skills-user-$k"
@@ -425,144 +383,67 @@ case_skills_user() {
   printf 'the user own skill\n' > "$C/userdir/skills/own/SKILL.md"
   if ! dirlink "$k" "$C/userdir/skills" "$IP/.claude/skills"; then na "$L" "$WHY_NA"; return 0; fi
   snap "$C/userdir"
-  run install-skills.sh --follow-claude-link
-  [ "$RC" -eq 1 ] && same_as "$C/userdir" && said_re "^! [.]claude/skills is a link to .*/userdir/skills, " \
-    && said "with or without --follow-claude-link"
-  v "$L: .claude/skills a link to its user counterpart — --follow-claude-link exits 1, nothing written" $?
+  run install-skills.sh --force
+  [ "$RC" -eq 1 ] && same_as "$C/userdir" && refused .claude/skills ".*/userdir/skills"
+  v "$L: .claude/skills a link to its user counterpart — a --force run exits 1, nothing written" $?
   run install-skills.sh --check
-  [ "$RC" -eq 1 ] \
-    && record_is skill fault .claude/skills "^it is a link to .*/userdir/skills, .*with or without --follow-claude-link\$"
+  [ "$RC" -eq 1 ] && record_is skill fault .claude/skills "^it is a link to .*/userdir/skills; $REFUSED_REC"
   v "$L: .claude/skills a link to its user counterpart — --check exits 1 with its fault record" $?
   rm -rf "$IP/.claude"
   if ! dirlink "$k" "$C/userdir" "$IP/.claude"; then na "$L: .claude a link to the user settings directory" "$WHY_NA"; return 0; fi
-  run install-skills.sh --follow-claude-link
-  [ "$RC" -eq 1 ] && same_as "$C/userdir" \
-    && said_re "^! [.]claude is a link to .*/userdir, Claude Code.s user settings directory[.]"
-  v "$L: .claude a link to the user settings directory — --follow-claude-link exits 1, nothing written" $?
+  run install-skills.sh --force
+  [ "$RC" -eq 1 ] && same_as "$C/userdir" && refused .claude ".*/userdir"
+  v "$L: .claude a link to the user settings directory — a --force run exits 1, nothing written" $?
 }
 
-# install-skills.sh: one skill's directory a link (the per-skill rule). To an
-# outside directory: refused with and without --force, a fault under --check.
-# Into the user skills directory, as the same skill or as another one:
-# refused with the flag too.
+# install-skills.sh: one skill's directory a link (the per-skill rule):
+# refused with and without --force, a fault under --check.
 case_skills_one() {
-  local k="$1" tgt u L="install-skills.sh, .claude/skills/dashboard a $1"
+  local k="$1" tgt L="install-skills.sh, .claude/skills/dashboard a $1"
   project "skills-one-$k"
   mkdir -p "$IP/.claude/skills"
   tgt="$C/outside-skills-one-$k"; mkdir -p "$tgt"
   if ! dirlink "$k" "$tgt" "$IP/.claude/skills/dashboard"; then na "$L" "$WHY_NA"; return 0; fi
   run install-skills.sh
   [ "$RC" -eq 1 ] && empty_dir "$tgt" && [ ! -e "$IP/.claude/skills/create-project" ] \
-    && said_re "^! [.]claude/skills/dashboard is a link to .*/outside-skills-one-$k, not a directory of this project.s own[.] Not changed[.]\$"
+    && refused .claude/skills/dashboard ".*/outside-skills-one-$k"
   v "$L to an empty directory: a run exits 1 and writes nothing, the link named" $?
   run install-skills.sh --force
   [ "$RC" -eq 1 ] && empty_dir "$tgt" && [ ! -e "$IP/.claude/skills/create-project" ]
   v "$L to an empty directory: --force exits 1 too and writes nothing" $?
   run install-skills.sh --check
   [ "$RC" -eq 1 ] && closing_faults 1 \
-    && record_is skill fault .claude/skills/dashboard "^it is a link to .*/outside-skills-one-$k; a run refuses to write through it [(]--follow-claude-link installs there[)]\$"
+    && record_is skill fault .claude/skills/dashboard "^it is a link to .*/outside-skills-one-$k; $REFUSED_REC"
   v "$L to an empty directory: --check exits 1 with a fault record for it" $?
-  for u in dashboard other; do
-    rm -rf "$IP/.claude/skills/dashboard"
-    mkdir -p "$C/userdir/skills/$u"
-    printf 'the user own skill\n' > "$C/userdir/skills/$u/SKILL.md"
-    if ! dirlink "$k" "$C/userdir/skills/$u" "$IP/.claude/skills/dashboard"; then na "$L to the user skills/$u" "$WHY_NA"; continue; fi
-    snap "$C/userdir"
-    run install-skills.sh --follow-claude-link --force
-    [ "$RC" -eq 1 ] && same_as "$C/userdir" \
-      && said_re "^! [.]claude/skills/dashboard is a link to .*/userdir/skills/$u, ${USER_SKILLS_PLACE}[.] Not changed, with or without --follow-claude-link[.]\$"
-    v "$L to the user skills/$u: --follow-claude-link --force exits 1, the user directory byte-identical" $?
-  done
-}
-
-# install-skills.sh: links into $HOME/.claude/skills while CLAUDE_CONFIG_DIR
-# names another directory (the fake one every run gets): $HOME/.claude is
-# still the user directory, the one a Claude Code started without that
-# variable reads. .claude/skills a link to its skills/, then one skill's
-# directory a link to a skill there: refused with the flag.
-case_skills_home() {
-  local k="$1" L="install-skills.sh, a $1 into \$HOME/.claude/skills, CLAUDE_CONFIG_DIR naming another directory"
-  project "skills-home-$k"
-  mkdir -p "$C/home/.claude/skills/other" "$IP/.claude"
-  printf 'the user own skill\n' > "$C/home/.claude/skills/other/SKILL.md"
-  if ! dirlink "$k" "$C/home/.claude/skills" "$IP/.claude/skills"; then na "$L" "$WHY_NA"; return 0; fi
-  snap "$C/home/.claude"
-  run install-skills.sh --follow-claude-link --force
-  [ "$RC" -eq 1 ] && same_as "$C/home/.claude" \
-    && said_re "^! [.]claude/skills is a link to .*/home/[.]claude/skills, ${USER_SKILLS_PLACE}[.] Not changed, with or without --follow-claude-link[.]\$"
-  v "$L: .claude/skills a link to it — --follow-claude-link --force exits 1, the user directory byte-identical" $?
-  run install-skills.sh --check
-  [ "$RC" -eq 1 ] \
-    && record_is skill fault .claude/skills "^it is a link to .*/home/[.]claude/skills, $USER_SKILLS_PLACE; a run refuses to write through it, with or without --follow-claude-link\$"
-  v "$L: .claude/skills a link to it — --check exits 1 with its fault record" $?
-  rm -rf "$IP/.claude/skills"
-  mkdir -p "$IP/.claude/skills"
-  if ! dirlink "$k" "$C/home/.claude/skills/other" "$IP/.claude/skills/dashboard"; then na "$L: .claude/skills/dashboard a link to its skill other" "$WHY_NA"; return 0; fi
-  run install-skills.sh --follow-claude-link --force
-  [ "$RC" -eq 1 ] && same_as "$C/home/.claude" && [ ! -e "$IP/.claude/skills/create-project" ] \
-    && said_re "^! [.]claude/skills/dashboard is a link to .*/home/[.]claude/skills/other, ${USER_SKILLS_PLACE}[.] Not changed, with or without --follow-claude-link[.]\$"
-  v "$L: .claude/skills/dashboard a link to its skill other — --follow-claude-link --force exits 1, nothing written" $?
-}
-
-# install-skills.sh: a skill in the user skills directory that is itself a
-# link, as a skill kept in a dotfiles checkout is. .claude/skills/dashboard a
-# link to that skill, by the same name or another, or to a directory inside
-# it: refused with the flag, the dotfiles byte-identical. The link's physical
-# path lies outside the user directory; only the user's own link to it makes
-# it a user skill.
-case_skills_kept() {
-  local k="$1" u L="install-skills.sh, .claude/skills/dashboard a $1 to a user skill that is itself a link"
-  project "skills-kept-$k"
-  mkdir -p "$IP/.claude/skills" "$C/userdir/skills" "$C/dotfiles/dashboard" "$C/dotfiles/other/sub"
-  printf 'the user own skill\n' > "$C/dotfiles/dashboard/SKILL.md"
-  printf 'the user own skill\n' > "$C/dotfiles/other/SKILL.md"
-  if ! dirlink "$k" "$C/dotfiles/dashboard" "$C/userdir/skills/dashboard" \
-    || ! dirlink "$k" "$C/dotfiles/other" "$C/userdir/skills/other"; then
-    na "$L" "$WHY_NA"; return 0
-  fi
-  snap "$C/dotfiles"
-  for u in dashboard other other/sub; do
-    rm -rf "$IP/.claude/skills/dashboard"
-    if ! dirlink "$k" "$C/userdir/skills/$u" "$IP/.claude/skills/dashboard"; then na "$L: to the user skills/$u" "$WHY_NA"; continue; fi
-    run install-skills.sh --follow-claude-link --force
-    [ "$RC" -eq 1 ] && same_as "$C/dotfiles" && [ ! -e "$IP/.claude/skills/create-project" ] \
-      && said_re "^! [.]claude/skills/dashboard is a link to .*/dotfiles/$u, ${USER_SKILLS_PLACE}[.] Not changed, with or without --follow-claude-link[.]\$"
-    v "$L: to the user skills/$u — --follow-claude-link --force exits 1, the dotfiles byte-identical" $?
-    [ "$u" = other/sub ] || continue
-    run install-skills.sh --check
-    [ "$RC" -eq 1 ] \
-      && record_is skill fault .claude/skills/dashboard "^it is a link to .*/dotfiles/other/sub, $USER_SKILLS_PLACE; a run refuses to write through it, with or without --follow-claude-link\$"
-    v "$L: to the user skills/$u — --check exits 1 with its fault record" $?
-  done
 }
 
 # .claude a symbolic link that leads to no directory: each installer refuses
-# it with the flag and creates nothing; --check says it leads nowhere.
+# it and creates nothing; --check names where it points.
 case_dangling() {
   local s fam L=".claude a symbolic link to no directory"
   project dangling
   if ! filelink "$C/nowhere" "$IP/.claude"; then na "$L" "$WHY_NA"; return 0; fi
   for s in install-hooks.sh install-skills.sh; do
     fam=settings; [ "$s" = install-skills.sh ] && fam=skill
-    run "$s" --follow-claude-link
-    [ "$RC" -eq 1 ] && [ ! -e "$C/nowhere" ] && no_project_attr && ! said "installing into" \
-      && said_re "^! [.]claude is a link to .*/nowhere, which leads to no directory[.] Not changed: "
-    v "$L: $s --follow-claude-link exits 1, creates nothing, and says the link leads to no directory" $?
+    run "$s"
+    [ "$RC" -eq 1 ] && [ ! -e "$C/nowhere" ] && no_project_attr && refused .claude ".*/nowhere"
+    v "$L: $s exits 1, creates nothing, and names where the link points" $?
     run "$s" --check
-    [ "$RC" -eq 1 ] \
-      && record_is "$fam" fault .claude "^it is a link to .*/nowhere, which leads to no directory; a run refuses to write through it, with or without --follow-claude-link\$"
-    v "$L: $s --check exits 1 and says the link leads to no directory" $?
+    [ "$RC" -eq 1 ] && record_is "$fam" fault .claude "^it is a link to .*/nowhere; $REFUSED_REC"
+    v "$L: $s --check exits 1 and names where the link points" $?
   done
 }
 
-# --check with --follow-claude-link: a usage error in each installer.
+# --follow-claude-link, the opt-in of the earlier heads: an unknown option,
+# a usage error that writes nothing.
 case_usage() {
-  local s L="usage: --check with --follow-claude-link"
+  local s L="usage: --follow-claude-link"
   project usage
   for s in install-hooks.sh install-skills.sh; do
-    run "$s" --check --follow-claude-link
-    [ "$RC" -eq 2 ] && said "$s: --follow-claude-link applies to a run; --check reports" && [ ! -s "$C/out" ]
-    v "$L: $s exits 2 and says why" $?
+    run "$s" --follow-claude-link
+    [ "$RC" -eq 2 ] && said "$s: unknown option '--follow-claude-link'" && [ ! -s "$C/out" ] \
+      && [ ! -e "$IP/.claude" ] && no_project_attr
+    v "$L: $s exits 2, an unknown option, and writes nothing" $?
   done
 }
 
@@ -575,9 +456,9 @@ case_attr() {
   cp "$C/elsewhere/attributes" "$C/attributes.orig"
   if ! filelink "$C/elsewhere/attributes" "$IP/.gitattributes"; then na "$L" "$WHY_NA"; return 0; fi
   run install-hooks.sh
-  [ "$RC" -eq 1 ] && settings_is_template "$IP/.claude" && cmp -s "$C/elsewhere/attributes" "$C/attributes.orig" \
+  [ "$RC" -eq 1 ] && empty_dir "$IP/.claude" && cmp -s "$C/elsewhere/attributes" "$C/attributes.orig" \
     && [ -L "$IP/.gitattributes" ]
-  v "$L: install-hooks.sh installs settings.json, then exits 1 with the file byte-identical" $?
+  v "$L: install-hooks.sh exits 1 and writes nothing, the file byte-identical" $?
   said "! .gitattributes is a link to " && said "$HOOK_RULE"
   v "$L: install-hooks.sh prints the line to add" $?
   run install-hooks.sh --check
@@ -585,8 +466,9 @@ case_attr() {
     && record_is gitattributes fault .gitattributes "^it is a link to .*/elsewhere/attributes, and git does not read a [.]gitattributes that is a symbolic link; a run refuses to append to it"
   v "$L: install-hooks.sh --check exits 1 with a gitattributes fault" $?
   run install-skills.sh
-  [ "$RC" -eq 1 ] && cmp -s "$C/elsewhere/attributes" "$C/attributes.orig" && [ -L "$IP/.gitattributes" ]
-  v "$L: install-skills.sh exits 1 with the file byte-identical" $?
+  [ "$RC" -eq 1 ] && empty_dir "$IP/.claude" && cmp -s "$C/elsewhere/attributes" "$C/attributes.orig" \
+    && [ -L "$IP/.gitattributes" ]
+  v "$L: install-skills.sh exits 1 and writes nothing, the file byte-identical" $?
   said "! .gitattributes is a link to " && said "$SKILL_RULE"
   v "$L: install-skills.sh prints the line to add" $?
   run install-skills.sh --check
@@ -622,17 +504,17 @@ case_attr_holding() {
     na "$L: fixture: git check-attr finds no eol through the link" "no git, or git init failed here"
   fi
   run install-hooks.sh
-  [ "$RC" -eq 1 ] && settings_is_template "$IP/.claude" && cmp -s "$C/elsewhere/attributes" "$C/attributes.orig" \
+  [ "$RC" -eq 1 ] && empty_dir "$IP/.claude" && cmp -s "$C/elsewhere/attributes" "$C/attributes.orig" \
     && said "! .gitattributes is a link to " && said "$HOOK_RULE"
-  v "$L: install-hooks.sh installs settings.json, then exits 1, the file byte-identical, the line to add printed" $?
+  v "$L: install-hooks.sh exits 1 and writes nothing, the file byte-identical, the line to add printed" $?
   run install-hooks.sh --check
   [ "$RC" -eq 1 ] && ! grep -q $'^gitattributes\tpresent\t' "$C/out" \
     && record_is gitattributes fault .gitattributes "^it is a link to .*/elsewhere/attributes, and git does not read "
   v "$L: install-hooks.sh --check exits 1 with a gitattributes fault, never present" $?
   run install-skills.sh
-  [ "$RC" -eq 1 ] && cmp -s "$C/elsewhere/attributes" "$C/attributes.orig" \
+  [ "$RC" -eq 1 ] && empty_dir "$IP/.claude" && cmp -s "$C/elsewhere/attributes" "$C/attributes.orig" \
     && said "! .gitattributes is a link to " && said "$SKILL_RULE"
-  v "$L: install-skills.sh exits 1, the file byte-identical, the line to add printed" $?
+  v "$L: install-skills.sh exits 1 and writes nothing, the file byte-identical, the line to add printed" $?
   run install-skills.sh --check
   [ "$RC" -eq 1 ] && ! grep -q $'^gitattributes\tpresent\t' "$C/out" \
     && record_is gitattributes fault .gitattributes "^it is a link to .*/elsewhere/attributes, and git does not read "
@@ -646,11 +528,11 @@ case_attr_dangling() {
   mkdir -p "$IP/.claude" "$C/elsewhere"
   if ! filelink "$C/elsewhere/none" "$IP/.gitattributes"; then na "$L" "$WHY_NA"; return 0; fi
   run install-hooks.sh
-  [ "$RC" -eq 1 ] && [ ! -e "$C/elsewhere/none" ]
-  v "$L: install-hooks.sh exits 1 and creates nothing where it points" $?
+  [ "$RC" -eq 1 ] && [ ! -e "$C/elsewhere/none" ] && empty_dir "$IP/.claude"
+  v "$L: install-hooks.sh exits 1 and creates nothing, where it points or in .claude" $?
   run install-skills.sh
-  [ "$RC" -eq 1 ] && [ ! -e "$C/elsewhere/none" ]
-  v "$L: install-skills.sh exits 1 and creates nothing where it points" $?
+  [ "$RC" -eq 1 ] && [ ! -e "$C/elsewhere/none" ] && empty_dir "$IP/.claude"
+  v "$L: install-skills.sh exits 1 and creates nothing, where it points or in .claude" $?
 }
 
 # Controls: a plain .claude installs as before; so does a project reached
@@ -697,8 +579,6 @@ for k in symlink junction; do
   CASES="$CASES skills_new_$k";  ( enter "skills_new_$k";  case_skills_new "$k";  leave ) &
   CASES="$CASES skills_user_$k"; ( enter "skills_user_$k"; case_skills_user "$k"; leave ) &
   CASES="$CASES skills_one_$k";  ( enter "skills_one_$k";  case_skills_one "$k";  leave ) &
-  CASES="$CASES skills_home_$k"; ( enter "skills_home_$k"; case_skills_home "$k"; leave ) &
-  CASES="$CASES skills_kept_$k"; ( enter "skills_kept_$k"; case_skills_kept "$k"; leave ) &
   CASES="$CASES via_$k";         ( enter "via_$k";         case_via_link "$k";    leave ) &
 done
 CASES="$CASES dangling";      ( enter dangling;      case_dangling;      leave ) &
