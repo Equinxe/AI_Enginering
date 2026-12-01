@@ -125,8 +125,8 @@ Adapters/      — Tool integrations
 
 # Current Version
 
-v0.0.15 — Adoption
+v0.0.16 — Usage
 
-The framework prepared for a project other than its own: an adopting project sees its drift from the framework at every session start, the adoption rehearsal's Blocker and Majors are fixed, and the context and guard hooks hold under parallel agents. See `CHANGELOG.md` and `Governance/VERSIONING_POLICY.md`.
+The framework made usable day to day on a project other than its own: an existing repository adopts through a Pull Request to `develop`, Employees work in git worktrees from agents that name the framework, and the guards are light enough for six parallel subagents per machine. See `CHANGELOG.md` and `Governance/VERSIONING_POLICY.md`.
 
-Next: **Usage**, targeting v0.0.16.
+Next: TBD — the Director names the next milestone after the framework's first deployment on a real project.
