@@ -32,53 +32,12 @@ decision, 4 November 2026). The bootstrap installs a `pre-push` hook that
 refuses every update of an existing `main`, so an adoption committed on `main`
 could never be pushed.
 
-**Adopting v0.0.15 into an existing repository.** v0.0.15's own documents,
-the ones in `ia-engineering/` once it is pinned, do not contain this route, the
-merge procedure for a project that already has a `CLAUDE.md`
-(`Templates/PROJECT_CLAUDE.md`), or the rule that the DevOps Engineer signs
-the `CLAUDE.md` commit (#379), and v0.0.15's `Workflows/PROJECT_BOOTSTRAP.md`
-still sends the adoption commit to `main`. An existing project adopting
-v0.0.15 therefore reads every framework document from the `develop` branch of
-the framework repository, not from its own `develop` and not from the pinned
-submodule: this page, `Workflows/ONBOARDING.md` (The adoption route),
-`Workflows/PROJECT_BOOTSTRAP.md` (Step 4) and `Templates/PROJECT_CLAUDE.md`.
-Read them at one fixed point, the `develop` commit that merged Pull Request
-#465 (its page names that commit), until v0.0.16 is tagged, so that they do
-not change during the adoption. Read them without checking that commit out,
-on GitHub, or with `git -C ia-engineering fetch origin develop` and then
-`git -C ia-engineering show <that commit>:<file>`. The submodule stays pinned
-to v0.0.15 until the project's first release: only the scripts come from it.
-That release is the exception to the fixed point, because the #465 commit
-predates its text. Move the pin first, as the second exception below says,
-then read `Workflows/RELEASE.md` (An Adopting Project's First Release), this
-page and `Workflows/ONBOARDING.md` (The adoption route, step 4) from the
-submodule. The route works with v0.0.15's scripts unchanged, with three
-exceptions:
-
-- Ignore the closing-report lines of `setup-project-bootstrap.sh` that issue
-  #453 corrects (The steps that are not commands, below).
-- v0.0.15's `release.sh` reviews the framework's submodule, not the project
-  (WU-IAENG-447). Before the project's first release, move the pin to
-  v0.0.16, or to the `develop` commit that merged WU-IAENG-447 if v0.0.16 is
-  not tagged yet, as Which ref to pin, below, describes.
-- v0.0.15's `generate-agents.sh` does not write the section "Where the
-  Framework Is" (WU-IAENG-430) into the agents. In a linked git worktree,
-  `ia-engineering/` is empty, so an Employee dispatched there cannot read the
-  framework's Standards. Until v0.0.16, the Main Agent's default is to
-  dispatch every Employee in the main checkout, never with
-  `isolation: worktree`. The Director may change that default. Workspace
-  Isolation (`Core/MAIN_AGENT_CONDUCT.md`) still applies: while one
-  Employee's git-touching Work Unit is active in the main checkout, the Main
-  Agent waits for it, or gives a second Employee a separate clone made with
-  `--recurse-submodules`, where `install.sh` is run again. In the `CLAUDE.md`
-  merged from the template, replace the tail of the paragraph on a git
-  worktree, from "A git worktree" to its end, with this text, word for word:
-
-  ```
-  A git worktree needs neither: its hooks are the main checkout's. Until this project pins v0.0.16, the Main Agent dispatches every Employee in the main checkout, never with `isolation: worktree`, because a worktree's `ia-engineering/` is empty and v0.0.15's agents do not name the main checkout's framework. While one Employee's git-touching Work Unit is active there, a second waits or works in a separate clone made with `--recurse-submodules` (`Core/MAIN_AGENT_CONDUCT.md`, Workspace Isolation). The Director may change this default.
-  ```
-
-The route ships in v0.0.16.
+**A project that adopted v0.0.15 by this route** read the framework's
+documents from the framework repository's `develop`, as this page then said,
+and keeps every Employee in the main checkout. It upgrades as `CHANGELOG.md`
+says for v0.0.16 (Upgrading from v0.0.15): from that version it reads the
+documents from its pinned submodule, and item 7 there replaces the worktree
+paragraph its `CLAUDE.md` took word for word.
 
 Every git step of the route, up to the opened Pull Request, is the DevOps
 Engineer's: the Main Agent dispatches them and never runs them itself
@@ -125,7 +84,7 @@ git switch -c chore/adopt-ia-engineering   # every adoption commit goes here
 # from the root of your project (skip git init if it is already a repository)
 git init -b main
 git submodule add https://github.com/Equinxe/AI_Enginering ia-engineering
-git -C ia-engineering checkout v0.0.15   # pin a release tag: see "Which ref to pin" below
+git -C ia-engineering checkout v0.0.16   # pin a release tag: see "Which ref to pin" below
 git add ia-engineering                   # records the pinned commit
 
 # CI checks, git hooks, data-protection rules, PR and issue templates
@@ -161,7 +120,7 @@ nothing and names the same files.
 promises nothing across versions yet: `VERSION.md` Status is Active Development
 and no backward-compatibility guarantee applies
 (`Governance/VERSIONING_POLICY.md`). So pin a release tag, never a moving
-branch; the latest is `v0.0.15`. A fix that lands on `develop` after a tag
+branch; the latest is `v0.0.16`. A fix that lands on `develop` after a tag
 reaches you only with the next tag. An early adopter who needs one sooner pins
 a specific `develop` commit instead, and moves to the next tag when it is cut.
 Upgrading is a deliberate `git -C ia-engineering checkout <newer tag>` followed
@@ -276,13 +235,6 @@ cannot be required ([`Governance/TROUBLESHOOTING.md`](Governance/TROUBLESHOOTING
 entry AD, which also gives their cost in Actions minutes).
 
 ### The steps that are not commands
-
-With v0.0.15 pinned, the bootstrap's closing report in an existing repository
-prints three lines meant for a new project: `main + develop created`
-(`git push -u origin main && git branch develop && git push -u origin develop`),
-`CLAUDE.md from Templates/PROJECT_CLAUDE.md` and `SESSION_STATE.md after the
-adoption commit`. Ignore all three and follow this page: v0.0.16 corrects them
-(issue #453).
 
 First, decide what to keep of what the bootstrap wrote for a new, containerised
 project. Two of its files may not suit an existing one:
@@ -502,7 +454,7 @@ skipping it:
 
 | | |
 |---|---|
-| **Proven by execution** | as of v0.0.15: 212 framework self-validation checks, 2521 behaviour tests over the check scripts, 1516 over the runtime hooks, and ten required CI checks — all green on every merge, on Linux |
+| **Proven by execution** | as of v0.0.16: 212 framework self-validation checks, 3863 behaviour tests over the check scripts, 2719 over the runtime hooks, and ten required CI checks — all green on every merge, on Linux |
 | **Proven once, end to end** | a fresh project importing the framework, bootstrapping, generating its 42 agents, installing hooks that refuse a bad commit and accept a good one |
 | **Not yet proven** | **the framework has only ever been used on itself.** No third-party project has adopted it. The first one will find things `Governance/TROUBLESHOOTING.md` does not yet contain |
 | **Not yet proven** | 24 of the 42 Employees have never been dispatched. Their definitions are careful; carefulness is not evidence |
@@ -572,7 +524,7 @@ Current Version
 
 ```
 
-v0.0.15 - Adoption
+v0.0.16 - Usage
 
 ```
 
@@ -595,10 +547,11 @@ Completed
 - ✅ Portability (the framework made runnable off its own repository: the four Pull Request checks extracted from CI into scripts any forge can run with a real behaviour suite, a host seam where the host fetches and acts but never decides, seven first-class stacks each pinned to a starter Dockerfile, the Risk Map by which a project classifies its own paths, and an already-started-project adoption path that never overwrites the project's own work)
 - ✅ Precision (the framework made exact and usable: every front-facing surface audited and pinned against drift by the validator, the controls that grade a Pull Request attacked from the inside and each finding closed as a check, a hook rule or a stated limit, the newcomer path dogfooded on real adoptions, and a local usage dashboard for roster and chain tuning)
 - ✅ Adoption (the framework prepared for a project other than its own: an adopting project's drift from the framework shown at every session start, the adoption rehearsal's Blocker and Majors fixed, the context and guard hooks made to hold under parallel agents, and the Director's Core and Standards texts committed verbatim)
+- ✅ Usage (the framework made usable day to day on a project other than its own: an existing repository adopting through a Pull Request to `develop` and releasing with the framework's own script, Employees working in git worktrees from agents that name the framework, the guards lightened for six parallel subagents per machine under a stated cap, and installers that keep what they find)
 
 Planned
 
-- **Usage** (next, targets v0.0.16) — begins with the eight Work Units deferred from Adoption
+- TBD — the next milestone is not named yet: the Director names it after the framework's first deployment on a real project
 
 ---
 

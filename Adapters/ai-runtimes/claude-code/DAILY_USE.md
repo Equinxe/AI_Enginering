@@ -12,7 +12,7 @@ This page sets no rule. The rules are in `Core/ORCHESTRATION.md` (the Main Agent
 
 **Sources.** Every claim about Claude Code cites its page at `code.claude.com/docs/en/`, checked on 24 November 2026. A claim no page makes is labelled as observed, with where and when, or as derived.
 
-**Version.** This page describes the framework from v0.0.16. A project that pins v0.0.15 dispatches every Employee in the main checkout (`README.md`, Getting Started, "Adopting v0.0.15 into an existing repository"). For it, the worktree in Step 3 and its removal in Step 7 do not apply, and its guards may word a refusal differently from `TROUBLESHOOTING.md` entry D.
+**Version.** This page describes the framework from v0.0.16. A project that still pins v0.0.15 dispatches every Employee in the main checkout until it upgrades, as the framework's `CHANGELOG.md` says for v0.0.16 (Upgrading from v0.0.15). For it, the worktree in Step 3 and its removal in Step 7 do not apply, and its guards may word a refusal differently from `TROUBLESHOOTING.md` entry D.
 
 ---
 
