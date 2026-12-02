@@ -551,7 +551,7 @@ Completed
 
 Planned
 
-- TBD — the next milestone is not named yet: the Director names it after the framework's first deployment on a real project
+- **Premier déploiement** (next, targets v0.0.17) — what the framework's first deployment on a real project teaches, beginning with a one-command installation for an adopting project (#554)
 
 ---
 

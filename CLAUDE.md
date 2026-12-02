@@ -129,4 +129,4 @@ v0.0.16 — Usage
 
 The framework made usable day to day on a project other than its own: an existing repository adopts through a Pull Request to `develop`, Employees work in git worktrees from agents that name the framework, and the guards are light enough for six parallel subagents per machine. See `CHANGELOG.md` and `Governance/VERSIONING_POLICY.md`.
 
-Next: TBD — the Director names the next milestone after the framework's first deployment on a real project.
+Next: **Premier déploiement**, targeting v0.0.17.

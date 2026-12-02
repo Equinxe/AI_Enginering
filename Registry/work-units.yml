@@ -2014,3 +2014,9 @@ work_units:
     title: Correct the v0.0.16 release notes before publication (Workflows/RELEASE.md Step 4, minor-defect route, Pull Request to release/v0.0.16, Director decision of 2 Dec 2026) - the WU-IAENG-436 Added entry no longer says that README and ONBOARDING call an adopting project's first release unrehearsed, a sentence WU-IAENG-447 removed from them (Code Reviewer, PR 549, Minor 1); Upgrading from v0.0.15 item 6 says not to act on the uncommitted framework pin that the drift check reports there, since item 9 commits it (QA acceptance, DEF-IAENG-v0.0.16-01); Known issues gain the settings.json reported customized after an unedited upgrade (#551)
     milestone: Usage
     delivers: CHANGELOG.md, Registry/work-units.yml
+
+  - id: WU-IAENG-464
+    employee: Release Manager
+    title: Name the next milestone, Premier déploiement, targeting v0.0.17 (Director decision of 2 Dec 2026) - VERSION.md Next Milestone and its Planned line name it with its scope, what the framework's first deployment on a real project teaches (a one-command installation for an adopting project, issue 554; the adoption findings of that deployment as they are filed; the known issues carried from v0.0.16; the hardening items already deferred to v0.0.17), completed by the Director as the deployment progresses; CLAUDE.md's Next line and README's Planned section name it in the form validate-framework.sh section 21 reads; this Work Unit's own fragment is an exemption
+    milestone: Premier déploiement
+    delivers: VERSION.md, CLAUDE.md, README.md, Registry/work-units.yml, changelog.d/WU-IAENG-464.md
