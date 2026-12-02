@@ -25,6 +25,38 @@ existing `.claude/settings.json` and to check that file. On GitHub,
 Windows does not include `jq`: install it with `winget install jqlang.jq`
 (macOS: `brew install jq`; Debian or Ubuntu: `sudo apt-get install jq`).
 
+**A new project, with Claude Code.** From the root of the project, a git
+repository (`git init -b main` first if it is not one yet):
+
+```bash
+git submodule add https://github.com/Equinxe/AI_Enginering ia-engineering
+```
+
+Then open Claude Code in the project and type, once per project:
+
+```
+/add-dir ia-engineering
+/ia-init
+```
+
+`/add-dir` makes Claude Code offer the commands the framework ships in
+`ia-engineering/.claude/skills/`; it needs **Claude Code v2.1.257 or later**
+([code.claude.com/docs/en/skills](https://code.claude.com/docs/en/skills),
+Load skills in monorepos and subdirectories). Starting the session with
+`claude --add-dir ia-engineering` does the same. `/ia-init` runs the two
+checks below, pins the latest release tag and says which, asks the stack
+(or `/ia-init node`), then runs
+`./ia-engineering/Adapters/scripts/setup-project.sh <stack>`. That one
+command runs the four installation scripts of the manual route below, in
+their order, and passes on every refusal they make. It stops at the first
+that fails, names it and says how to resume, and never uses `--force`.
+Nothing is written under `~/.claude` and nothing is committed. Then start a
+new session and type `/create-project`. An existing repository is not
+automated: `/ia-init` says so and stops, and the route below applies.
+
+**The manual route** is for a runtime other than Claude Code and for an
+existing repository. It is the same installation, command by command.
+
 **An existing repository**, one whose `main` is already on its remote, adopts
 on a branch and merges it into `develop` through a Pull Request. `main`
 receives the adoption at the project's first release, never before (Director
@@ -159,6 +191,13 @@ Using Claude Code as the runtime? Two more, both **required for Claude Code** (w
 ./ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh   # refuse before, not report after
 ./ia-engineering/Adapters/ai-runtimes/claude-code/install-skills.sh  # adds /create-project and /dashboard
 ```
+
+With Claude Code, the four scripts are also one command from a terminal,
+once the release tag is pinned and the two checks pass:
+`./ia-engineering/Adapters/scripts/setup-project.sh <stack>`, the command
+`/ia-init` runs. Exit `0` every step done, `1` a step failed or
+`core.hooksPath` is the project's own, `2` it could not start, with nothing
+run. Run again, it changes nothing that is current.
 
 ### Which model runs which task
 

@@ -16029,6 +16029,219 @@ fi
 block_end
 cd "$HERE" || exit 1
 
+# ------------------------------------------------------- setup-project.sh ---
+#
+# WU-IAENG-465, issue #554. setup-project.sh runs the four installation
+# scripts of README.md, Getting Started, in one command. These cases pin its
+# own decisions: the order of the steps, announced before the first runs; the
+# stop at the first step that fails, with that step and its status named; a
+# run of the same command after a failure; the stacks it refuses before any
+# step runs; where it refuses to run; core.hooksPath; and a step's own output,
+# a refusal included, reaching the reader unchanged on its own stream.
+#
+# The four scripts are stand-ins, so the section runs in seconds: each logs
+# its name and arguments, prints one line, and exits with the status its
+# control file gives it (0 without one). The chain is the real script, in a
+# framework fixture that a project imports as a submodule, as an adopter's
+# does. The real four, run by the real chain, are the end-to-end run in the
+# Work Unit's Pull Request, outside this suite.
+
+section "setup-project.sh — the four installation steps in one command (WU-IAENG-465, #554)"
+
+STEPS_465_LOG="$WORK/steps-465.log"
+STEPS_465_CTL="$WORK/steps-465-ctl"
+export STEPS_465_LOG STEPS_465_CTL
+mkdir -p "$STEPS_465_CTL"
+
+# stand_in_465 <path> [<line>] — a stand-in at <path>; <line>, when given,
+# follows the shebang (the bootstrap's VALID_STACKS line).
+stand_in_465() {
+  mkdir -p "$(dirname "$1")"
+  {
+    echo '#!/usr/bin/env bash'
+    [ -n "${2:-}" ] && printf '%s\n' "$2"
+    cat <<'EOF'
+# A stand-in (Adapters/scripts/tests/run.sh, WU-IAENG-465).
+me="$(basename "$0")"
+echo "$me${*:+ $*}" >> "$STEPS_465_LOG"
+echo "$me: stand-in ran"
+if [ -f "$STEPS_465_CTL/$me.err" ]; then cat "$STEPS_465_CTL/$me.err" >&2; fi
+if [ -f "$STEPS_465_CTL/$me.rc" ]; then exit "$(cat "$STEPS_465_CTL/$me.rc")"; fi
+exit 0
+EOF
+  } > "$1"
+}
+
+# reset_465 — an empty log, and every stand-in back to exit 0, silent on stderr.
+reset_465() {
+  : > "$STEPS_465_LOG"
+  rm -f "$STEPS_465_CTL"/*.rc "$STEPS_465_CTL"/*.err
+}
+
+# log_is_465 <description> [<line>...] — the steps that ran, and their
+# arguments, are exactly these lines, in this order (none: no step ran).
+log_is_465() {
+  local desc="$1" want="" got l
+  shift
+  for l in "$@"; do want="$want$l"$'\n'; done
+  got="$(cat "$STEPS_465_LOG"; printf .)"
+  TOTAL=$((TOTAL + 1))
+  if [ "$got" = "$want." ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$desc"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$desc"
+  printf '%s\n' "the steps that ran:" "${got%.}" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+VALID_465="$(grep -m1 -- '^VALID_STACKS=' "$SCRIPTS/setup-project-bootstrap.sh")"
+STACKS_465="$(sed -n 's/^VALID_STACKS="\([^"]*\)".*/\1/p' <<< "$VALID_465")"
+
+new_repo fw-465
+mkdir -p Adapters/scripts Adapters/git-hooks
+cp "$SCRIPTS/setup-project.sh" Adapters/scripts/setup-project.sh
+stand_in_465 Adapters/scripts/setup-project-bootstrap.sh "$VALID_465"
+stand_in_465 Adapters/ai-runtimes/generate-agents.sh
+stand_in_465 Adapters/ai-runtimes/claude-code/install-hooks.sh
+stand_in_465 Adapters/ai-runtimes/claude-code/install-skills.sh
+echo "a stand-in hook" > Adapters/git-hooks/commit-msg
+git add -A && git commit -q -m "framework fixture"
+FW_465="$PWD"
+new_repo project-465
+git -c protocol.file.allow=always submodule add -q "$FW_465" ia-engineering >/dev/null 2>&1
+git commit -q -m "chore(adopt): add the framework submodule"
+P_465="$PWD"
+CHAIN_465=./ia-engineering/Adapters/scripts/setup-project.sh
+S1_465="./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh"
+S2_465="./ia-engineering/Adapters/ai-runtimes/generate-agents.sh"
+S3_465="./ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh"
+S4_465="./ia-engineering/Adapters/ai-runtimes/claude-code/install-skills.sh"
+
+# The order, announced first; nothing forced; nothing written by the chain.
+reset_465
+expect 0 "the four steps run and it exits 0" -- bash "$CHAIN_465" node
+expect_line "  1. $S1_465 node"
+expect_line "  2. $S2_465"
+expect_line "  3. $S3_465"
+expect_line "  4. $S4_465"
+expect_line "== Step 2 of 4: $S2_465"
+expect_output "setup-project.sh: 4 of 4 steps done. Nothing was committed."
+log_is_465 "the four ran in README's order, the stack given to the bootstrap only, and no --force" \
+  "setup-project-bootstrap.sh node" "generate-agents.sh" "install-hooks.sh" "install-skills.sh"
+# The last announced step's line, then the first step's output: both found,
+# in that order.
+A_465="$(grep -nxF -- "  4. $S4_465" <<< "$LAST_OUTPUT" | head -1 | cut -d: -f1)"
+B_465="$(grep -nxF -- "setup-project-bootstrap.sh: stand-in ran" <<< "$LAST_OUTPUT" | head -1 | cut -d: -f1)"
+ORDER_465=no
+if [ "${A_465:-0}" -gt 0 ] && [ "${B_465:-0}" -gt "${A_465:-0}" ]; then ORDER_465=yes; fi
+expect 0 "every step is announced before the first one runs (lines ${A_465:-none} and ${B_465:-none})" -- \
+  test "$ORDER_465" = yes
+expect 0 "the chain writes nothing of its own: git status is clean after the run" -- \
+  test -z "$(git status --porcelain)"
+
+# The first step that fails stops the chain, named with its status; the same
+# command, run again once the cause is gone, runs every step.
+reset_465
+echo 1 > "$STEPS_465_CTL/generate-agents.sh.rc"
+expect 1 "step 2 fails: the chain stops, exit 1" -- bash "$CHAIN_465" node
+expect_output "setup-project.sh: step 2 of 4 failed: $S2_465 exited with status 1."
+expect_line "    3. $S3_465"
+expect_line "    4. $S4_465"
+expect_line "    ./ia-engineering/Adapters/scripts/setup-project.sh node"
+log_is_465 "... the steps after it are not run" "setup-project-bootstrap.sh node" "generate-agents.sh"
+reset_465
+expect 0 "the same command, run again after the failure: exit 0" -- bash "$CHAIN_465" node
+log_is_465 "... every step runs again, in order, from the first" \
+  "setup-project-bootstrap.sh node" "generate-agents.sh" "install-hooks.sh" "install-skills.sh"
+reset_465
+echo 7 > "$STEPS_465_CTL/install-skills.sh.rc"
+expect 1 "the last step exits 7: the chain exits 1" -- bash "$CHAIN_465" node
+expect_output "setup-project.sh: step 4 of 4 failed: $S4_465 exited with status 7."
+expect 0 "... and lists no step as not run" -- test "$(grep -c -- 'Not run:' <<< "$LAST_OUTPUT")" = 0
+
+# A step's refusal reaches the reader as the step wrote it, on stderr.
+reset_465
+REFUSAL1_465="! .claude is a link to $WORK/elsewhere-465/.claude, not a directory of this project's own. Not changed."
+REFUSAL2_465="  Replace the link with a directory of this project's own, and re-run."
+printf '%s\n' "$REFUSAL1_465" "$REFUSAL2_465" > "$STEPS_465_CTL/install-hooks.sh.err"
+echo 1 > "$STEPS_465_CTL/install-hooks.sh.rc"
+expect 1 "step 3 refuses: the chain exits 1" -- bash "$CHAIN_465" node
+expect_line "$REFUSAL1_465"
+expect_line "$REFUSAL2_465"
+expect_output "setup-project.sh: step 3 of 4 failed: $S3_465 exited with status 1."
+log_is_465 "... step 4 is not run" "setup-project-bootstrap.sh node" "generate-agents.sh" "install-hooks.sh"
+bash "$CHAIN_465" node > "$WORK/out-465" 2> "$WORK/err-465"
+expect 0 "the refusal reaches stderr, byte for byte" -- grep -qxF -- "$REFUSAL1_465" "$WORK/err-465"
+expect 1 "... and not stdout" -- grep -qF -- ".claude is a link" "$WORK/out-465"
+expect 0 "a step's stdout stays on stdout" -- grep -qxF -- "install-hooks.sh: stand-in ran" "$WORK/out-465"
+
+# The stacks: those setup-project-bootstrap.sh takes, read from it; anything
+# else refused before a step runs. No option, --force included.
+reset_465
+expect 2 "no stack: refused, exit 2" -- bash "$CHAIN_465"
+expect_output "setup-project.sh: no stack given. Nothing was run."
+expect_output "(stack: $STACKS_465)"
+expect 2 "an unknown stack: refused, exit 2" -- bash "$CHAIN_465" cobol
+expect_output "setup-project.sh: unknown stack 'cobol'. Nothing was run."
+expect 2 "two stacks: refused, exit 2" -- bash "$CHAIN_465" node web
+expect 2 "--force: refused, exit 2" -- bash "$CHAIN_465" node --force
+expect_output "setup-project.sh: unknown option '--force'. Nothing was run."
+log_is_465 "... none of the four ran a step"
+stand_in_465 ia-engineering/Adapters/scripts/setup-project-bootstrap.sh 'VALID_STACKS="node rust"'
+expect 0 "a stack the bootstrap's VALID_STACKS gains is taken: the list is read, not restated" -- bash "$CHAIN_465" rust
+log_is_465 "... and given to the bootstrap" \
+  "setup-project-bootstrap.sh rust" "generate-agents.sh" "install-hooks.sh" "install-skills.sh"
+stand_in_465 ia-engineering/Adapters/scripts/setup-project-bootstrap.sh
+reset_465
+expect 2 "no VALID_STACKS line to read: not evaluated, exit 2" -- bash "$CHAIN_465" node
+expect_output "could not read the stacks setup-project-bootstrap.sh takes from its VALID_STACKS line"
+git -C ia-engineering checkout -q -- Adapters/scripts/setup-project-bootstrap.sh
+rm ia-engineering/Adapters/ai-runtimes/claude-code/install-skills.sh
+expect 2 "a step's script missing: exit 2 before step 1" -- bash "$CHAIN_465" node
+expect_output "setup-project.sh: a step's script is not there: $S4_465. Nothing was run."
+git -C ia-engineering checkout -q -- Adapters/ai-runtimes/claude-code/install-skills.sh
+log_is_465 "... neither ran a step"
+
+# Where it runs: the root of the project's work tree, never the framework's.
+mkdir -p src
+cd src || exit 1
+expect 2 "run from a directory inside the project: refused, exit 2" -- \
+  bash ../ia-engineering/Adapters/scripts/setup-project.sh node
+expect_output "setup-project.sh: run it from the root of the project, not from a directory inside it."
+cd "$P_465/ia-engineering" || exit 1
+expect 2 "run in the framework checkout itself: refused, exit 2" -- bash Adapters/scripts/setup-project.sh node
+expect_output "setup-project.sh: this is the IA Engineering checkout itself, not a project that imports it."
+mkdir -p "$WORK/not-git-465"
+cd "$WORK/not-git-465" || exit 1
+expect 2 "run outside any git work tree: refused, exit 2" -- \
+  env GIT_CEILING_DIRECTORIES="$WORK" bash "$P_465/ia-engineering/Adapters/scripts/setup-project.sh" node
+expect_output "is not inside a git work tree."
+log_is_465 "... none of the three ran a step"
+cd "$P_465" || exit 1
+
+# core.hooksPath (README's first check): a value of the project's own is
+# refused before step 1; this framework's hooks, as step 1 writes them, are not.
+git config core.hooksPath .husky/_
+reset_465
+expect 1 "core.hooksPath names the project's own hooks: refused before step 1, exit 1" -- bash "$CHAIN_465" node
+expect_output "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to .husky/_"
+log_is_465 "... no step ran"
+git config core.hooksPath "$FW_465/Adapters/git-hooks"
+expect 1 "core.hooksPath names the same hooks in another checkout of the framework: refused, the same directory or nothing" -- \
+  bash "$CHAIN_465" node
+git config core.hooksPath "$P_465/ia-engineering/Adapters/git-hooks"
+expect 0 "core.hooksPath names this framework's hooks, absolute, as step 1 writes it: the steps run" -- \
+  bash "$CHAIN_465" node
+git config core.hooksPath ia-engineering/Adapters/git-hooks
+expect 0 "core.hooksPath names them relative, as install.sh wrote before WU-IAENG-414: the steps run" -- \
+  bash "$CHAIN_465" node
+git config --unset core.hooksPath
+
+unset STEPS_465_LOG STEPS_465_CTL
+cd "$HERE" || exit 1
+
 # --------------------------------------------------------------- verdict ----
 
 cd "$HERE" || exit 1
