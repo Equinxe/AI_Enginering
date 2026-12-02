@@ -26,10 +26,23 @@
 # fields (WU-IAENG-410: the guards' timeout and onFailure). The report
 # lists what was added, updated and found present, nothing more, plus a warning when the
 # project's settings switch every hook off ("disableAllHooks": true), which
-# this script reports and never changes. The file is rewritten by jq, so its
-# formatting is normalised (two-space indent); its content is kept. Without jq, when the
-# file is not a JSON object, or when it is a symbolic link, nothing is written
-# and the merge is left to you (--print). A project that does not want one of the
+# this script reports and never changes. A file with no "hooks" at all — a
+# project's own settings.json often holds only its permissions, a $schema, or
+# nothing — or with "hooks": null gets the framework's entries the same way
+# (DEF-465-01). The file is rewritten by jq, so its formatting is normalised
+# (two-space indent); its content is kept. Without jq, when the file is not
+# one strict JSON object in the shape Claude Code's settings schema gives
+# "hooks" (each event a list of matcher groups, each group an object whose
+# "hooks" is a list), or when it is a symbolic link, nothing is written and
+# the merge is left to you (--print). A comment (// or /* */) is
+# not JSON: jq refuses the file, a rewrite would drop it, and the refusal
+# names its line and says to remove it and re-run. A byte order mark, a value
+# JSON does not have (NaN, Infinity, a number such as +1, 01 or .5) and an
+# event or group out of that shape are refused the same way, each named
+# (WU-IAENG-441). Every write, new file and --force included, goes to a
+# temporary file beside settings.json that is then renamed over it; a
+# symbolic link at that path, or anything there that is not a regular file,
+# is refused on every path. A project that does not want one of the
 # framework's hooks does not delete its entry — a re-run adds it back — but
 # uses the hook's own switch where it has one (hooks/README.md).
 #
@@ -51,10 +64,32 @@
 # the context % is then not recorded. A statusLine in settings.local.json,
 # which wins over the project's, is reported and never changed.
 #
+# THE TEMPLATE'S PERMISSION RULES ARE ADDED, NEVER TAKEN AWAY (WU-IAENG-458,
+# Director decision of 26 Nov 2026). The guards read Bash commands, so the
+# template's "permissions" denies Claude Code's PowerShell tool: every shell
+# command goes through the Bash tool, where they apply. Each rule of the
+# template's permissions.deny that the project's deny list does not hold,
+# exactly, is appended to that list, which is created, with "permissions",
+# when absent or null; every other rule and key is kept. An allow or ask
+# rule of the project's for a tool the template denies (the tool's name
+# alone, or followed by "(") is kept and reported, on stderr and as a near
+# miss: Claude Code evaluates deny rules first, so the deny wins over it. A
+# "permissions" that is not an object, or a "deny" that is not a list, is
+# refused as a "hooks" out of shape is.
+#
 # The project's .gitattributes gets the line "/.claude/settings.json text
 # eol=lf" when it does not have it yet (issue #242), so a clone with
 # core.autocrlf=true checks the file out as it was written; nothing else in
 # .gitattributes is touched.
+#
+# A LINK IS NEVER WRITTEN THROUGH (WU-IAENG-457, issues #282 and #255). When
+# the project's .claude is a symbolic link or a junction, or its
+# .gitattributes is a symbolic link, a run writes nothing (no directory, no
+# temporary file, no .gitattributes line) and exits 1, naming where the link
+# leads and the remedy: replace the link with a directory, or a file, of the
+# project's own. A .gitattributes that is a symbolic link never counts as
+# holding the rule, whatever it holds, since git does not read it. --check
+# reports each such link as a fault. The rule is set out where it is decided.
 #
 # Usage, from the project root:
 #   ./ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh [--print] [--force]
@@ -76,7 +111,8 @@
 #                  (current: the template rendered for this project, line
 #                  endings aside; customized: the project's own settings
 #                  beside the framework's entries; disabled: that file sets
-#                  "disableAllHooks": true)
+#                  "disableAllHooks": true; a fault on path .claude: it is
+#                  a link, and nothing behind it is read)
 #   hook           present | absent | near-miss | unchecked   (detail: the
 #                  template entry, or the near-miss command; from the same jq
 #                  computation a merge uses, so "present" has one definition)
@@ -84,15 +120,23 @@
 #                  framework's, chaining the project's own or not; absent: a
 #                  run installs or wraps it; near-miss: the project's own
 #                  kept unwrapped; shadowed: settings.local.json sets one)
-#   gitattributes  present | missing          (detail: the LF rule)
+#   permission     present | absent | near-miss   (detail: the template's
+#                  deny rule, or the project's allow or ask rule for a tool
+#                  the template denies; WU-IAENG-458)
+#   gitattributes  present | missing | fault  (detail: the LF rule; fault:
+#                  .gitattributes is a symbolic link, which git does not
+#                  read, whatever it holds)
 #   framework      fault                      (the framework copy is unusable)
 #
 # Actionable: absent, missing, disabled, fault. A near miss is information:
 # the framework's entry is beside it after any run, as the write path says.
 # A closing `#` line counts each family and gives the remedies. Exit codes:
 # 0 nothing to act on, 3 drift, 1 a fault (something could not be evaluated:
-# no jq for an existing file, a symbolic link, a file that is not one JSON
-# object), 2 usage (--check with --print or --force; --quiet without
+# no jq for an existing file, a symbolic link to no file or to one that is not
+# current, a path that is not a regular file, a file that is not one strict
+# JSON object in that shape, a .claude that is a link, a .gitattributes that
+# is a symbolic link), 2 usage
+# (--check with --print or --force; --quiet without
 # --check). settings.json is parsed with jq and never evaluated; a run
 # under --check writes no file and runs no git command.
 #
@@ -193,14 +237,17 @@ check_report() {
         line = "# install-hooks.sh --check: " (act + 0) " to act on. " part("settings", "settings item(s)", "current absent customized disabled fault")
         line = line "; " part("hook", "hook entries", "present absent near-miss unchecked fault")
         line = line "; " part("statusline", "statusLine(s)", "present absent near-miss shadowed")
-        line = line "; " part("gitattributes", ".gitattributes rule(s)", "present missing")
+        line = line "; " part("permission", "permission rule(s)", "present absent near-miss")
+        line = line "; " part("gitattributes", ".gitattributes rule(s)", "present missing fault")
         line = line "; " (f + 0) " fault(s)."
-        if (s["settings" FS "absent"] || s["hook" FS "absent"] || s["statusline" FS "absent"] || s["gitattributes" FS "missing"])
+        if (s["settings" FS "absent"] || s["hook" FS "absent"] || s["statusline" FS "absent"] || s["permission" FS "absent"] || s["gitattributes" FS "missing"])
           line = line " absent/missing: re-run " ENVIRON["IAENG_ME"] " without --force; it adds them and keeps every entry already there, except an earlier framework entry, which it updates in place (its matcher, or the fields the framework added since)."
         if (s["hook" FS "near-miss"])
           line = line " near-miss: check each is not a weakened copy; the framework entry runs beside it."
         if (s["statusline" FS "near-miss"] || s["statusline" FS "shadowed"])
           line = line " statusLine near-miss/shadowed: another status line runs and the context % is not recorded (hooks/README.md, Context Status Line)."
+        if (s["permission" FS "near-miss"])
+          line = line " permission near-miss: an allow or ask rule for a tool the framework denies; the deny wins, so it has no effect (hooks/README.md, Shell Commands Go Through Bash)."
         if (s["settings" FS "disabled"])
           line = line " disabled: \"disableAllHooks\": true switches off every hook, the guards included; remove it there for them to run."
         if (f) line = line " fault: read the fault record(s); nothing is current until they are fixed."
@@ -283,9 +330,17 @@ RENDERED="$(sed "s#__IAENG_ROOT__#$ROOT#g" "$EXAMPLE")"
 # command spelling kept. Same rule: exactly the earlier entries and nothing
 # else, or it is the project's.
 #   SessionStart: "clear" added, so /clear starts with the read-first context.
+#   SessionStart: its timeout (WU-IAENG-452), the ceiling above the hook's
+#     budget (hooks/README.md, Session Start Budget). An earlier entry is the
+#     template's without it, under either matcher: the second line updates the
+#     oldest (its matcher and the field), the third one already holding
+#     "clear" (the field alone). The first line's entry, the earlier matcher
+#     holding the template's entries as they are now, is kept too.
 #   PreToolUse: the guards' timeout and onFailure, so a guard that times out,
 #     cannot start or exits other than 0 or 2 blocks the call it guards.
-SUPERSEDED='{"SessionStart":[{"from":"startup|resume|compact","to":"startup|resume|clear|compact"}],
+SUPERSEDED='{"SessionStart":[{"from":"startup|resume|compact","to":"startup|resume|clear|compact"},
+                  {"from":"startup|resume|compact","to":"startup|resume|clear|compact","without":["timeout"]},
+                  {"from":"startup|resume|clear|compact","to":"startup|resume|clear|compact","without":["timeout"]}],
   "PreToolUse":[{"from":"Bash","to":"Bash","without":["timeout","onFailure"]},
                 {"from":"Edit|Write|MultiEdit","to":"Edit|Write|MultiEdit","without":["timeout","onFailure"]}]}'
 
@@ -294,7 +349,7 @@ if [ "$PRINT" -eq 1 ]; then
   exit 0
 fi
 
-HOOK_LIST="SessionStart read-first, PreToolUse escape-hatch and inline-suppression blocks, PostToolUse lint, Stop gate, Stop usage-dashboard refresh (never blocks; opt-out in hooks/README.md), context alert on UserPromptSubmit and PostToolBatch (never blocks; hooks/README.md, Context Alert); statusLine recording the context % and running your own status line (hooks/README.md, Context Status Line)."
+HOOK_LIST="SessionStart read-first, PreToolUse escape-hatch and inline-suppression blocks, PostToolUse lint, Stop gate, Stop usage-dashboard refresh (never blocks; opt-out in hooks/README.md), context alert on UserPromptSubmit and PostToolBatch (never blocks; hooks/README.md, Context Alert); statusLine recording the context % and running your own status line (hooks/README.md, Context Status Line); and permissions.deny \"PowerShell\", so every shell command goes through the Bash tool, where the guards read it (hooks/README.md, Shell Commands Go Through Bash)."
 
 DEST="$PROJECT/.claude/settings.json"
 
@@ -352,6 +407,70 @@ lf_rule_present() {
   content="$(sed $'s/\r$//' "$PROJECT/.gitattributes")"
   [[ $'\n'"$content"$'\n' == *$'\n'"$LF_RULE"$'\n'* ]]
 }
+# A .gitattributes that is a symbolic link is never appended to (WU-IAENG-457,
+# issue #255): >> would write the rule into the file it leads to, or create
+# one where a dangling link points, and git 2.32 and newer does not read an
+# in-tree .gitattributes that is a symbolic link anyway. A link to a file
+# that holds the rule holds it for no one, so the link is decided before
+# lf_rule_present, which reads through it: below, with a linked .claude.
+# attr_link_to prints where the link leads, flattened.
+attr_link_to() {
+  local to
+  to="$(readlink "$PROJECT/.gitattributes" 2>/dev/null)"
+  flat "${to:-a path that cannot be read}"
+  printf '%s' "$FLAT"
+}
+
+# A LINK IS NEVER WRITTEN THROUGH (WU-IAENG-457, issues #282 and #255).
+# mkdir -p, mktemp and mv all follow a link, so a project whose .claude is a
+# symbolic link or a junction would get settings.json in the directory the
+# link leads to, shared by whatever else uses it. A committed relative link
+# can lead anywhere, Claude Code's user settings directory included, where
+# the framework's hooks, which name $CLAUDE_PROJECT_DIR, would run, and
+# block, in every project. So a linked .claude is refused wherever it leads,
+# and so is a .gitattributes that is a symbolic link (above). Decided here,
+# after --print and before --check and every write (no mkdir, no temporary
+# file, no .gitattributes line): a run names each link, where it leads and
+# the remedy, writes nothing and exits 1; --check records a fault for each,
+# so it exits 1, and reads nothing behind a linked .claude.
+#
+# >>> dir_link — byte-identical in install-hooks.sh and install-skills.sh:
+# neither sources the other, and hooks/tests/claude-link.sh compares the two
+# (WU-IAENG-457).
+# dir_link <path> — 0 when <path> is a link as -L reports it (Git Bash
+# reports a junction so too), LINK_TO then set to where it leads, flattened
+# for the terminal: its physical path or, when it leads to no directory, the
+# link's own text. 1 otherwise: a missing path is not a link.
+dir_link() {
+  LINK_TO=""
+  [ -L "$1" ] || return 1
+  LINK_TO="$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P)" || LINK_TO="$(readlink "$1" 2>/dev/null)"
+  flat "${LINK_TO:-a path that cannot be read}"; LINK_TO="$FLAT"
+  return 0
+}
+# <<< dir_link
+CLAUDE_LINK=0
+REFUSE=0
+if dir_link "$PROJECT/.claude"; then
+  CLAUDE_LINK=1
+  if [ "$CHECK" -eq 0 ]; then
+    {
+      echo "! .claude is a link to $LINK_TO, not a directory of this project's own. Not changed."
+      echo "  Writing settings.json there would change the settings of everything that uses $LINK_TO."
+      echo "  Replace the link with a directory of this project's own, and re-run."
+    } >&2
+    REFUSE=1
+  fi
+fi
+if [ "$CHECK" -eq 0 ] && [ -L "$PROJECT/.gitattributes" ]; then
+  {
+    echo "! .gitattributes is a link to $(attr_link_to). Not changed: git does not read a .gitattributes that is a symbolic link."
+    echo "  Replace the link with a file of this project's own, and re-run, which adds this line to it: $LF_RULE"
+  } >&2
+  REFUSE=1
+fi
+[ "$REFUSE" -eq 0 ] || exit 1
+
 ensure_lf_rule() {
   local rule="$LF_RULE" attr="$PROJECT/.gitattributes" sep=""
   if lf_rule_present; then
@@ -395,15 +514,142 @@ finish() {
 # that ends a line is not a difference (a core.autocrlf checkout of the same
 # file); a CR inside a line is one (SEC-IAENG-353-01).
 settings_current() { [ "$(sed $'s/\r$//' "$DEST")" = "$RENDERED" ]; }
-# settings_mergeable: one JSON object with an object 'hooks', or nothing is
-# touched.
+# settings_mergeable: one JSON object whose 'hooks' is an object, absent or
+# null, or nothing is touched. A project's own settings.json often has no
+# 'hooks' at all: permissions only, a $schema only, or {} (DEF-465-01). The
+# type is tested, not defaulted with //, which would let "hooks": false
+# through to a merge that cannot index it.
+#
+# STRICT JSON, IN THE SHAPE CLAUDE CODE'S SETTINGS SCHEMA REQUIRES
+# (WU-IAENG-441). jq 1.8.1 reads more than RFC 8259 allows: a byte order mark
+# before the text, and number spellings JSON has no place for (NaN, Infinity,
+# a leading + or 0, .5). Those are refused before jq is asked anything, by
+# settings_bad_token below, and settings_refusal names a BOM as such. Then
+# 'hooks' must hold, under each event, a list (JSON array) of matcher groups,
+# or null, which a merge replaces with the list; and each group must be an
+# object whose own 'hooks' is a list. That is the shape Claude Code's settings
+# schema gives the key, and the presence test of merge_settings reads only
+# that shape.
+BOM=$'\xef\xbb\xbf'
+# shape_fault, a jq definition: on the 'hooks' value, one phrase per event or
+# group out of that shape, each with its remedy; nothing when it is in shape.
+# The event's name is printed as JSON (tojson), so a control character in it
+# is an escape, never the character. No jq variable is used: the definition
+# is a shell string, and a $name in single quotes reads as a shell mistake.
+# perm_fault, a jq definition beside it: on the settings object, one phrase
+# when "permissions" is not an object, absent or null, or its "deny" is not a
+# list, absent or null, the shape the schema gives them and the one the
+# merge of the template's deny rules reads (WU-IAENG-458).
+SHAPE_DEFS='def shape_fault:
+  if type != "object" then empty
+  else to_entries[]
+    | if (.value | type) == "null" then empty
+      elif (.value | type) != "array" then
+        "\"hooks\" > \(.key | tojson) is a JSON \(.value | type), not a list (JSON array) of matcher groups, which the Claude Code settings schema requires: make it a list and re-run"
+      else
+        {ev: .key, g: (.value | to_entries[])}
+        | select((.g.value | type) != "object" or (.g.value.hooks | type) != "array")
+        | "group \(.g.key + 1) of \"hooks\" > \(.ev | tojson) is not an object whose \"hooks\" is a list (JSON array), which the Claude Code settings schema requires: correct it and re-run"
+      end
+  end;
+def perm_fault:
+  if type != "object" or (.permissions | type) == "null" then empty
+  elif (.permissions | type) != "object" then
+    "\"permissions\" is a JSON \(.permissions | type), not an object, which the Claude Code settings schema requires: make it an object and re-run"
+  elif (.permissions.deny | type) == "null" or (.permissions.deny | type) == "array" then empty
+  else
+    "\"permissions\" > \"deny\" is a JSON \(.permissions.deny | type), not a list (JSON array) of rules, which the Claude Code settings schema requires: make it a list and re-run"
+  end;'
+# settings_bad_token — "<line>:<token>" for the first token outside a string
+# that is not JSON: not a structural character, true, false, null or a number
+# in RFC 8259's grammar. Strings are removed line by line first, as the
+# comment test below does; jq refuses a raw line feed inside a string, so a
+# string never spans two lines of a file jq reads. Tokens are separated by
+# JSON's whitespace (RFC 8259, section 2): space, tab, line feed and carriage
+# return, a CR anywhere, inside a line or as the only line ending, as much as
+# at a line's end (DEF-IAENG-480-01). A byte order mark is a token that is
+# not JSON: its three bytes stand outside every string. Prints nothing when
+# every token is JSON.
+settings_bad_token() {
+  sed -E 's/"([^"\\]|\\.)*"/""/g' "$DEST" | awk '
+    { line = $0; gsub(/[][{}:,]/, " ", line)
+      n = split(line, tok, /[ \t\r]+/)
+      for (i = 1; i <= n; i++) {
+        t = tok[i]
+        if (t == "" || t == "\"\"" || t == "true" || t == "false" || t == "null") continue
+        if (t ~ /^-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][-+]?[0-9]+)?$/) continue
+        print NR ":" substr(t, 1, 40); exit
+      } }'
+}
+# visible <text> — sets VIS: <text> with every byte outside printable ASCII
+# written as an escape, a CR as \r, a tab as \t, any other as \xHH. A refusal
+# that quotes the file (a token, an event's name) then shows each character
+# it names, never one that is invisible or that the terminal would act on
+# (DEF-IAENG-480-01). flat, which makes such a character a space, keeps a
+# record on one line; this keeps the culprit findable.
+visible() {
+  local h c out=""
+  for h in $(printf '%s' "$1" | od -An -v -tx1); do
+    case "$h" in
+      0d) out+='\r' ;;
+      09) out+='\t' ;;
+      2[0-9a-f]|[3-6][0-9a-f]|7[0-9a-e]) printf -v c '%b' "\\x$h"; out+="$c" ;;
+      *) out+="\\x$h" ;;
+    esac
+  done
+  VIS="$out"
+}
 settings_mergeable() {
-  jq -es 'length == 1 and (.[0] | type == "object") and ((.[0].hooks // {}) | type == "object")' "$DEST" >/dev/null 2>&1
+  [ -z "$(settings_bad_token)" ] || return 1
+  jq -es "$SHAPE_DEFS"' length == 1 and (.[0] | type == "object") and (.[0].hooks | type == "object" or type == "null")
+    and ([.[0].hooks | shape_fault] | length == 0) and ([.[0] | perm_fault] | length == 0)' "$DEST" >/dev/null 2>&1
+}
+# settings_refusal — why settings_mergeable refused the file, as one phrase
+# that carries its remedy; the write path's "Not changed" line and --check's
+# fault record print the same phrase. jq reads strict JSON (RFC 8259), which
+# has no comments: a // or /* left once every string is removed is named with
+# its line, so a URL in a string ("$schema") is never taken for one. That
+# test runs only after jq has refused the file. A byte order mark is named
+# first, a token that is not JSON after jq's own refusal, then the first
+# event or group out of shape.
+settings_refusal() {
+  local line why tok shape
+  if [ "$(head -c 3 "$DEST")" = "$BOM" ]; then
+    printf '%s' "it begins with a byte order mark (BOM), which a JSON settings file must not begin with: save it as UTF-8 without a BOM and re-run"
+    return 0
+  fi
+  if ! why="$(jq empty "$DEST" 2>&1)"; then
+    line="$(sed -E 's/"([^"\\]|\\.)*"//g' "$DEST" | grep -n -m 1 -E '//|/[*]')"
+    if [ -n "$line" ]; then
+      printf '%s' "line ${line%%:*} holds a comment (// or /* */), which JSON does not allow and jq cannot read: remove it (a note can go in a \"\$comment\" key) and re-run"
+    else
+      flat "$(printf '%s\n' "$why" | head -n 1 | sed $'s/\r$//')"
+      printf '%s' "jq cannot read it as JSON ($FLAT): correct it and re-run"
+    fi
+    return 0
+  fi
+  tok="$(settings_bad_token)"
+  if [ -n "$tok" ]; then
+    visible "${tok#*:}"
+    printf '%s' "line ${tok%%:*} holds $VIS, which is not a JSON value: write a JSON number, true, false or null there and re-run"
+    return 0
+  fi
+  shape="$(jq -rs "$SHAPE_DEFS"' if length == 1 and (.[0] | type == "object") then first((.[0].hooks | shape_fault), (.[0] | perm_fault)) else empty end' "$DEST" 2>/dev/null | sed $'s/\r$//')"
+  if [ -n "$shape" ]; then
+    visible "$shape"
+    printf '%s' "$VIS"
+    return 0
+  fi
+  printf '%s' "it is not one JSON object whose 'hooks' is an object, absent or null"
 }
 # merge_settings: the settings on stdin, merged with the template; prints
-# {m: merged settings, a: added, p: present, w: near misses}. tr: jq on
-# Windows writes CRLF; its JSON escapes a CR inside a string, so only line
-# endings are removed.
+# {m: merged settings, a: added, p: present, w: near misses}, and for the
+# template's permissions.deny (WU-IAENG-458) pa: its rules added, pp: its
+# rules present, pw: the project's allow or ask rules for a tool it denies,
+# each a label. sed: jq on
+# Windows writes CRLF; its JSON escapes a CR inside a string, so the only raw
+# CR is the one that ends a line, and only that one is removed (Check
+# Convention, Shell Scripts, rule 3).
 #
 # PRESENT MEANS EXACTLY THE FRAMEWORK'S ENTRY (PR #239 security review, F1;
   # issue #241, L1). A template group is present only when a group under the
@@ -428,6 +674,12 @@ settings_mergeable() {
 # group stays a near miss). The rest runs on the updated file, so the updated
 # group is neither added again nor a near miss; it is reported in u, and not
 # in p, which lists only what the file held before the run.
+#
+# THE FILE MAY HAVE NO "hooks" (DEF-465-01): settings_mergeable lets it be
+# absent or null. Every read of it below indexes it by event (null[k] is null
+# in jq) or defaults it to {}, so such a file gets every template entry. The
+# near-miss scan once ran to_entries on null, which failed every merge into
+# such a file, --check included (jq: "null (null) has no keys").
 merge_settings() {
   jq --argjson tpl "$RENDERED" --argjson sup "$SUPERSEDED" --arg q "'" --arg qesc "'\"'\"'" '
     def norm: gsub("[$][{]CLAUDE_PROJECT_DIR[}]"; "$CLAUDE_PROJECT_DIR") | gsub("/[.]/"; "/");
@@ -457,7 +709,7 @@ merge_settings() {
                     | .hooks = [.hooks as $h | range(0; $h | length) as $i
                                 | $h[$i] + ($tg.hooks[$i] | with_entries(select(.key as $k | any($wo[]; . == $k))))]
                   else . end)
-                | .u += [{l: ($tg | where($s.key) + ": " + (scripts | join(", "))), from: $r.from, without: $wo}]
+                | .u += [{l: ($tg | where($s.key) + ": " + (scripts | join(", "))), from: $r.from, to: $r.to, without: $wo}]
               end
             end))) as $up
     | $up.c as $cur
@@ -471,7 +723,7 @@ merge_settings() {
                   then .p += [$label] else . end)
             else .m.hooks[$e.key] = ((.m.hooks[$e.key] // []) + [$g]) | .a += [$label]
             end))
-    | .w = [ $cur.hooks | to_entries[] | .key as $ev | .value[]? | . as $grp
+    | .w = [ ($cur.hooks // {}) | to_entries[] | .key as $ev | .value[]? | . as $grp
              | .hooks[]? | . as $h | .command // "" | strings | . as $c
              | select(any($names[]; . as $n | $c | contains("hooks/" + $n)))
              | ($h | nentry) as $hn
@@ -482,6 +734,17 @@ merge_settings() {
                + (if $same == null then ""
                   else "  (the framework command; differs in: " + (differ($same; $hn) | join(", ")) + ")"
                   end) ]
+    | ([$tpl.permissions.deny[]? | strings]) as $tdeny
+    | ([($cur.permissions // {}).deny[]?]) as $cdeny
+    | ([$tdeny[] | select(test("^[A-Za-z0-9_]+$"))]) as $tools
+    | .pa = [$tdeny[] | . as $r | select(any($cdeny[]; . == $r) | not)]
+    | .pp = [$tdeny[] | . as $r | select(any($cdeny[]; . == $r))]
+    | .pw = [("allow", "ask") as $k | ($cur.permissions // {})[$k][]? | strings | . as $r
+             | ([$tools[] | . as $tool | select($r == $tool or ($r | startswith($tool + "(")))] | first) as $t
+             | select($t != null)
+             | "permissions." + $k + ": " + $r + "  (the framework denies the " + $t
+               + " tool, and Claude Code evaluates deny rules first: the deny wins over this rule)"]
+    | (if (.pa | length) > 0 then .m.permissions.deny = ($cdeny + .pa) else . end)
     | ($tpl.statusLine // null) as $tsl
     | ($cur.statusLine // null) as $csl
     | ($tsl.command // "" | norm) as $ours
@@ -511,18 +774,21 @@ merge_settings() {
         .sl = {st: "near-miss", d: ("the project statusLine is kept as it is ("
                + (if ($csl | iscmd) then "it runs under " + ($csl.shell | tostring) else "not a command statusLine" end)
                + "): the context % is not recorded")}
-      end' 2>/dev/null | tr -d '\r'
+      end' 2>/dev/null | sed $'s/\r$//'
 }
 
 # statusline_shadowed — prints the command of a statusLine that
 # .claude/settings.local.json sets, other than the framework's: Claude Code
 # runs that one instead of the project's (settings precedence), so the
-# context % is not recorded for that developer. Never changed here.
+# context % is not recorded for that developer. Never changed here. Only the
+# CR jq writes at the end of its line on Windows is removed: a CR inside the
+# command is part of it, so "context-statu<CR>sline.sh" is not the
+# framework's script, and it is reported.
 statusline_shadowed() {
   local f="$PROJECT/.claude/settings.local.json" c
   [ -f "$f" ] && command -v jq >/dev/null 2>&1 || return 1
   c="$(jq -r 'if type == "object" and .statusLine != null
-              then (.statusLine.command // "(no command)" | tostring) else empty end' "$f" 2>/dev/null | tr -d '\r')"
+              then (.statusLine.command // "(no command)" | tostring) else empty end' "$f" 2>/dev/null | sed $'s/\r$//')"
   [ -n "$c" ] || return 1
   case "$c" in *context-statusline.sh*) return 1 ;; esac
   printf '%s\n' "$c"
@@ -532,7 +798,15 @@ statusline_shadowed() {
 if [ "$CHECK" -eq 1 ]; then
   REL_DEST=".claude/settings.json"
   MERGED=""
-  if [ ! -f "$DEST" ]; then
+  # A linked .claude (above) is the one record about it: what lies behind the
+  # link is not read, since a run writes nothing there.
+  if [ "$CLAUDE_LINK" -eq 1 ]; then
+    check_fault settings .claude "it is a link to $LINK_TO; a run refuses to write through it: replace the link with a directory of this project's own"
+  elif [ -L "$DEST" ] && [ ! -f "$DEST" ]; then
+    check_fault settings "$REL_DEST" "it is a symbolic link; a run refuses to write through it"
+  elif [ -e "$DEST" ] && [ ! -f "$DEST" ]; then
+    check_fault settings "$REL_DEST" "it exists and is not a regular file; a run refuses to replace it"
+  elif [ ! -f "$DEST" ]; then
     record settings absent "$REL_DEST" "a run writes it from settings.example.json"
   elif settings_current; then
     record settings current "$REL_DEST" "the template, rendered for framework root $ROOT"
@@ -546,7 +820,7 @@ if [ "$CHECK" -eq 1 ]; then
   elif ! command -v jq >/dev/null 2>&1; then
     check_fault settings "$REL_DEST" "jq is not installed to read it"
   elif ! settings_mergeable; then
-    check_fault settings "$REL_DEST" "it is not one JSON object with an object 'hooks'"
+    check_fault settings "$REL_DEST" "$(settings_refusal)"
   elif MERGED="$(merge_settings < "$DEST")"; then
     record settings customized "$REL_DEST" "the project's own settings, with the framework's entries checked one by one"
   else
@@ -559,7 +833,8 @@ if [ "$CHECK" -eq 1 ]; then
       | jq -r 'def flat: gsub("[\t\n\r]"; " ");
                (.p[] | "present\t" + flat), (.a[] | "absent\t" + flat),
                (.u[] | "absent\t" + (.l + "  (a run updates the framework\u0027s earlier entry "
-                 + (if (.without // []) == [] then "under [" + .from + "]" else "without " + (.without | join(", ")) end)
+                 + ([(if .from != (.to // .from) or (.without // []) == [] then "under [" + .from + "]" else empty end),
+                     (if (.without // []) != [] then "without " + (.without | join(", ")) else empty end)] | join(" "))
                  + " in place)" | flat)),
                (.w[] | "near-miss\t" + flat)' 2>/dev/null \
       | sed $'s/\r$//')
@@ -568,21 +843,47 @@ if [ "$CHECK" -eq 1 ]; then
     done < <(printf '%s\n' "$MERGED" \
       | jq -r '.sl | select(. != null) | .st + "\t" + (.d | gsub("[\t\n\r]"; " "))' 2>/dev/null \
       | sed $'s/\r$//')
+    while IFS=$'\t' read -r _st _d; do
+      [ -n "$_st" ] && record permission "$_st" "$REL_DEST" "$_d"
+    done < <(printf '%s\n' "$MERGED" \
+      | jq -r 'def flat: gsub("[\t\n\r]"; " ");
+               (.pp[]? | "present\tpermissions.deny: " + flat), (.pa[]? | "absent\tpermissions.deny: " + flat),
+               (.pw[]? | "near-miss\t" + flat)' 2>/dev/null \
+      | sed $'s/\r$//')
   fi
-  while IFS= read -r _c; do
-    [ -n "$_c" ] && record statusline shadowed .claude/settings.local.json \
-      "$_c: Claude Code runs this one instead of the project statusLine, so the context % is not recorded for this developer"
-  done <<< "$(statusline_shadowed)"
-  while IFS= read -r _f; do
-    [ -n "$_f" ] && record settings disabled "$_f" '"disableAllHooks": true'
-  done <<< "$(hooks_disabled_in)"
-  if lf_rule_present; then
+  if [ "$CLAUDE_LINK" -eq 0 ]; then
+    while IFS= read -r _c; do
+      [ -n "$_c" ] && record statusline shadowed .claude/settings.local.json \
+        "$_c: Claude Code runs this one instead of the project statusLine, so the context % is not recorded for this developer"
+    done <<< "$(statusline_shadowed)"
+    while IFS= read -r _f; do
+      [ -n "$_f" ] && record settings disabled "$_f" '"disableAllHooks": true'
+    done <<< "$(hooks_disabled_in)"
+  fi
+  if [ -L "$PROJECT/.gitattributes" ]; then
+    check_fault gitattributes .gitattributes "it is a link to $(attr_link_to), and git does not read a .gitattributes that is a symbolic link; a run refuses to append to it: replace the link with a file of this project's own holding $LF_RULE"
+  elif lf_rule_present; then
     record gitattributes present .gitattributes "$LF_RULE"
   else
     record gitattributes missing .gitattributes "$LF_RULE"
   fi
   check_report
 fi
+
+# tmp_beside <kind> — sets TMP to a new, empty file beside settings.json,
+# settings.json.iaeng-<kind>.XXXXXX, made by mktemp: a name no other file has
+# and none can be known in advance. It gets the mode a plain write would have
+# (mktemp makes it 0600), and it is removed on every exit, a signal included,
+# unless it has been renamed over settings.json by then. Returns 1, TMP empty,
+# when it cannot be made. Both writes below use it (WU-IAENG-441).
+TMP=""
+tmp_beside() {
+  TMP="$(mktemp "$DEST.iaeng-$1.XXXXXX")" || { TMP=""; return 1; }
+  trap 'rm -f "$TMP"' EXIT
+  trap 'exit 1' HUP INT TERM
+  chmod "$(umask -S | sed 's/x//g')" "$TMP" 2>/dev/null
+  return 0
+}
 
 if [ -f "$DEST" ] && [ "$FORCE" -eq 0 ]; then
   if settings_current; then
@@ -600,25 +901,54 @@ if [ -f "$DEST" ] && [ "$FORCE" -eq 0 ]; then
   # the link with a regular file and detach it from what it points at.
   [ -L "$DEST" ] && merge_by_hand "it is a symbolic link (a merge would replace the link with a file)"
   command -v jq >/dev/null 2>&1 || merge_by_hand "jq is not installed to merge into it"
-  settings_mergeable || merge_by_hand "it is not one JSON object with an object 'hooks'"
+  settings_mergeable || merge_by_hand "$(settings_refusal)"
   MERGED="$(merge_settings < "$DEST")" || merge_by_hand "the merge failed"
-  ADDED="$(printf '%s\n' "$MERGED" | jq -r '.a[]' | tr -d '\r')"
-  PRESENT="$(printf '%s\n' "$MERGED" | jq -r '.p[]' | tr -d '\r')"
-  NEAR="$(printf '%s\n' "$MERGED" | jq -r '.w[]' | tr -d '\r')"
+  # Only the CR jq writes at the end of a line on Windows is removed (Check
+  # Convention, Shell Scripts, rule 3). The added, present and updated labels
+  # are built from the framework's template. A near miss carries the project's
+  # own matcher and command, so a tab, line feed or carriage return inside it
+  # becomes a space, as --check's records do, rather than reaching the terminal
+  # where a carriage return could draw over the line it is in.
+  ADDED="$(printf '%s\n' "$MERGED" | jq -r '.a[]' | sed $'s/\r$//')"
+  PRESENT="$(printf '%s\n' "$MERGED" | jq -r '.p[]' | sed $'s/\r$//')"
+  NEAR="$(printf '%s\n' "$MERGED" | jq -r '.w[] | gsub("[\t\n\r]"; " ")' | sed $'s/\r$//')"
   UPDATED="$(printf '%s\n' "$MERGED" | jq -r '.u[] | .l + "  ("
-    + (if (.without // []) == [] then "matcher was [" + .from + "]" else "added: " + (.without | join(", ")) end) + ")"' | tr -d '\r')"
+    + ([(if .from != (.to // .from) or (.without // []) == [] then "matcher was [" + .from + "]" else empty end),
+        (if (.without // []) != [] then "added: " + (.without | join(", ")) else empty end)] | join("; ")) + ")"' | sed $'s/\r$//')"
   # The statusLine is listed with the hook entries: added (installed, or
   # wrapped around the project's own) or present; a near miss is on stderr.
   # Its text holds a command read from the project's settings, so it is
   # flattened as --check's records are: no control character reaches the
   # terminal (SEC-IAENG-379-01).
-  SL_ST="$(printf '%s\n' "$MERGED" | jq -r '.sl.st? // empty' | tr -d '\r')"
-  flat "$(printf '%s\n' "$MERGED" | jq -r '.sl.d? // empty' | tr -d '\r')"; SL_D="$FLAT"
+  SL_ST="$(printf '%s\n' "$MERGED" | jq -r '.sl.st? // empty' | sed $'s/\r$//')"
+  flat "$(printf '%s\n' "$MERGED" | jq -r '.sl.d? // empty' | sed $'s/\r$//')"; SL_D="$FLAT"
   case "$SL_ST" in
     absent) ADDED="${ADDED:+$ADDED$'\n'}statusLine: $SL_D" ;;
     present) PRESENT="${PRESENT:+$PRESENT$'\n'}statusLine: $SL_D" ;;
     near-miss) echo "! $DEST: statusLine: $SL_D (hooks/README.md, Context Status Line)." >&2 ;;
   esac
+  # The template's deny rules (WU-IAENG-458) are listed with the hook
+  # entries, added or present. An allow or ask rule of the project's for a
+  # tool the template denies is kept and named on stderr below, flattened as
+  # the statusLine is: it is read from the project's settings.
+  PERM_NEAR=""
+  while IFS=$'\t' read -r _st _d; do
+    case "$_st" in
+      a) ADDED="${ADDED:+$ADDED$'\n'}permissions.deny: $_d" ;;
+      p) PRESENT="${PRESENT:+$PRESENT$'\n'}permissions.deny: $_d" ;;
+      w) flat "$_d"; PERM_NEAR="${PERM_NEAR:+$PERM_NEAR$'\n'}$FLAT" ;;
+    esac
+  done < <(printf '%s\n' "$MERGED" | jq -r '(.pa[]? | "a\t" + .), (.pp[]? | "p\t" + .), (.pw[]? | "w\t" + gsub("[\t\n\r]"; " "))' | sed $'s/\r$//')
+  if [ -n "$PERM_NEAR" ]; then
+    {
+      echo "! $DEST: these rules allow a tool, or ask before it, that the framework's settings deny."
+      echo "  Claude Code evaluates deny rules first, so the deny wins and they have no effect while it"
+      echo "  is there. They are kept as they are: remove them, or keep them knowingly. Shell commands"
+      echo "  go through the Bash tool, where the guards read them (hooks/README.md, Shell Commands Go"
+      echo "  Through Bash):"
+      printf '%s\n' "$PERM_NEAR" | sed 's/^/    /'
+    } >&2
+  fi
   if [ -n "$NEAR" ]; then
     {
       echo "! $DEST: these commands name a framework hook script but are not the framework's entry"
@@ -633,8 +963,8 @@ if [ -f "$DEST" ] && [ "$FORCE" -eq 0 ]; then
     printf '%s\n' "$PRESENT" | sed 's/^/    present: /'
     finish; exit $?
   fi
-  TMP="$DEST.iaeng-merge.$$"
-  if ! printf '%s\n' "$MERGED" | jq '.m' | tr -d '\r' > "$TMP" || ! jq -e 'type == "object"' "$TMP" >/dev/null 2>&1; then
+  tmp_beside merge || merge_by_hand "no temporary file could be created beside it"
+  if ! printf '%s\n' "$MERGED" | jq '.m' | sed $'s/\r$//' > "$TMP" || ! jq -e 'type == "object"' "$TMP" >/dev/null 2>&1; then
     rm -f "$TMP"
     merge_by_hand "the merged file could not be written"
   fi
@@ -652,8 +982,32 @@ if [ -f "$DEST" ] && [ "$FORCE" -eq 0 ]; then
   exit "$rc"
 fi
 
+# A NEW FILE, OR --force: WRITTEN BESIDE IT, THEN MOVED (WU-IAENG-441). The
+# file is written to a temporary file in the same directory (tmp_beside),
+# read back and compared with what was meant, then renamed over the
+# path, as the merge above does. A symbolic link at the path is refused on
+# this path too, dangling or not: a write would follow it to what it points
+# at, and a rename would detach it.
+if [ -L "$DEST" ]; then
+  echo "! $DEST is a symbolic link. Not changed." >&2
+  echo "  Replace the link with the file itself, or remove it, and re-run." >&2
+  exit 1
+fi
+# Anything else at the path that is not a regular file (a directory, a
+# device) is refused too: the rename would move the file into a directory
+# rather than replace it.
+if [ -e "$DEST" ] && [ ! -f "$DEST" ]; then
+  echo "! $DEST exists and is not a regular file. Not changed." >&2
+  echo "  Remove or rename what is there, and re-run." >&2
+  exit 1
+fi
+write_fail() { rm -f "$TMP"; echo "! $DEST: $1. Not changed." >&2; exit 1; }
 mkdir -p "$PROJECT/.claude"
-printf '%s\n' "$RENDERED" > "$DEST"
+tmp_beside write || write_fail "no temporary file could be created beside it"
+if ! printf '%s\n' "$RENDERED" > "$TMP" || [ "$(cat "$TMP")" != "$RENDERED" ]; then
+  write_fail "the file could not be written"
+fi
+mv -f "$TMP" "$DEST" || write_fail "the written file could not replace it"
 echo "+ $DEST (framework root: $ROOT)"
 echo "  Hooks: $HOOK_LIST"
 finish; rc=$?

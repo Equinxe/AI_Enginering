@@ -25,6 +25,7 @@ This is the Context Engine in practice: the Main Agent filters, structures, and 
 **Date:** [YYYY-MM-DD]
 **Execution tier:** [Lightweight | Standard | Strategic | Frontier] (default: <Employee tier>)
 **Tier reason:** [required only when the Execution tier differs from the default — see `Core/CAPABILITY_TIERS.md`, Tier Override; for Frontier, quote the Director's approval]
+**Subagents you may start:** [none | N, and what for — e.g., 2 review lenses] (default: none). The Main Agent counts this dispatch as 1 plus N against the parallel-agent cap (`Core/ORCHESTRATION.md`, Step 4, Dispatch Rules)
 
 ---
 
@@ -93,7 +94,7 @@ You are done when ALL of the following are true:
 
 Write it as your final action, in the form of `Templates/WORK_UNIT_REPORT.md`:
 
-**Destination:** [the Pull Request description, or a file path — say which. `Core/AGENT_CONDUCT.md`'s Reporting Contract requires a durable location; a message in a conversation is not one.]
+**Destination:** [the Pull Request description, or a file path — say which. `Core/AGENT_CONDUCT.md`'s Reporting Contract requires a durable location; a message in a conversation is not one. For an Employee dispatched into a worktree of its own, name the Pull Request description, never a path in the main checkout: see "A report from a worktree", below this template.]
 
 It carries a one-word verdict, what was done, **what was not done**, the gate evidence pasted rather than described, any deviation from this brief, your risk records, and this brief's Definition of Done item by item. A bare "Done" is a failed Work Unit: the Main Agent has nothing to verify against, and Step 5 of `Core/ORCHESTRATION.md` will return it.
 
@@ -101,7 +102,7 @@ It carries a one-word verdict, what was done, **what was not done**, the gate ev
 
 ### Standards You Must Follow
 
-Read and apply these before writing any code:
+Read and apply these before writing any code. A framework path here is relative to the framework root; in an adopting project, your definition's "Where the Framework Is" names that root:
 
 - [Standard 1 — e.g., Code Quality Standard — `Standards/CODE_QUALITY_STANDARD.md`]
 - [Standard 2 — e.g., Testing Standard — `Standards/TESTING_STANDARD.md`]
@@ -122,12 +123,16 @@ These three bind you whether or not this brief lists them, because their Scope s
 - [e.g., Do not add new dependencies without Engineering Manager approval]
 - [e.g., The response schema must match the approved contract exactly — no additions]
 
+<!-- Adapters/ai-runtimes/generate-agents.sh copies the list's line that begins "- Run at most one full test suite at a time. " into every generated agent: reword after that beginning freely, but change the beginning there too (ONE_SUITE_PREFIX), or every generation and full --check stops with exit 2. -->
+
 Whatever this brief adds, these bind every Work Unit that runs tests:
 
 - Run first the tests that cover what you changed: the test file, or the section of the suite, that exercises it, where the suite can run one.
 - Run at most one full test suite at a time. A second suite starts only after the first has exited: never beside it in the background (`&`, a runtime's background command), never fanned out (`xargs -P`, `parallel`).
 - Bound every full-suite run with a timeout. A run the timeout ended is not evaluated, never passed.
 - The required CI checks on the Pull Request run every suite. Your report pastes their result as the gate evidence for the suites you did not run.
+
+Whatever this brief adds, this binds every Work Unit: start no subagent unless **Subagents you may start** allows it, and never more than its number at once. Each one counts against the machine's parallel-agent cap (`Core/ORCHESTRATION.md`, Step 4, Dispatch Rules).
 
 ---
 
@@ -155,6 +160,10 @@ Example: `feat(auth): add POST /auth/login with JWT response`
 ```
 
 **Selected by** and **Rejected** make the choice of Employee reviewable before any work starts. A quoted rule that describes another Employee's work, or a pair rejected for convenience rather than fit, is role absorption (`Core/MAIN_AGENT_CONDUCT.md`, Employee Selection) — visible in the brief instead of discovered in the commit.
+
+A brief names a framework document by its path from the framework root (`Standards/TESTING_STANDARD.md`), as this template does, never by a path under the Employee's working directory. In an adopting project an Employee often works in a git worktree, where the framework submodule is an empty directory. Its generated definition (`Adapters/ai-runtimes/generate-agents.sh`) names the main checkout's framework root as an absolute path, under "Where the Framework Is", and the Employee reads every framework path under that root (issue #449).
+
+**A report from a worktree.** An Employee dispatched into a git worktree of its own can write only inside that worktree when its runtime isolates it there. Claude Code does: in the rehearsal of WU-IAENG-459 (`Governance/DISPATCH_IN_PRACTICE.md`), it refused the worktree Employee's write of its report to the main checkout (`Adapters/ai-runtimes/claude-code/DAILY_USE.md`, Step 4). A path in the main checkout is then a destination the Employee cannot reach. Name the Pull Request description instead. A Work Unit whose report must be a file in the main checkout needs an Employee dispatched without a worktree of its own.
 
 A brief never prescribes which model authors the commit. If the runtime adds an optional attribution trailer, it names whichever model actually ran — see `Standards/COMMIT_STANDARD.md`, Runtime attribution trailer.
 
@@ -195,7 +204,7 @@ A brief that is too long is as harmful as one that is too short. The Main Agent'
 
 Owner: IA Engineering
 
-Version: 0.0.11
+Version: 0.0.14
 
 Status: Draft
 

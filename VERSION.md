@@ -2,11 +2,11 @@
 
 Current Version
 
-**v0.0.15**
+**v0.0.16**
 
 Codename
 
-**Adoption**
+**Usage**
 
 Status
 
@@ -275,6 +275,19 @@ The milestone that prepared the framework for a project other than its own. An a
 - [x] Release and registry tooling -- changelog fragments and `release.sh assemble`, Work Units reserved up front, workflow step titles compared byte for byte, `release.sh publish` naming Step 11, the deferral to Usage and this bump (WU-IAENG-378, 381, 385, 388, 392, 393, 398, 402, 408, 420, 422, 423, 424)
 - [x] Hardening and cleanup -- usage dashboard measurement, installer residuals, the SESSION_STATE helper and no size limit, the git config gaps of #236, carry-over and chain-diagram follow-ups, one Pull Request size limit, the Control Path Guard's script, the framework repository by identity, suite counting, one record sanitiser, `CDPATH`, the Adapters inventory, `develop` strict=false codified (WU-IAENG-346, 347, 348, 349, 350, 351, 360, 361, 362, 363, 364, 365, 366, 367, 368, 384)
 
+### Usage (v0.0.16)
+
+The milestone that made the framework usable day to day on a project other than its own. An existing repository now adopts on a branch merged into `develop` through a Pull Request, and makes its first release with the framework's own release script; an Employee dispatched into a git worktree reads the framework from the agent generated for its clone; the two guards cost a fraction of what they did, so six subagents can run on one machine under a cap that `Core/ORCHESTRATION.md` states; and the installers keep what they find in a project instead of replacing or writing through it. The adopter-worktree rehearsal of 26 Nov 2026 ran one Work Unit end to end with a real headless Main Agent.
+
+- [x] The existing-repository adoption route -- adoption on a branch merged into `develop`, the `CLAUDE.md` merge procedure and its signer, an adopting project's first release, and the documentation its rehearsals corrected (WU-IAENG-432, 436, 447, 460)
+- [x] Employees in worktrees, and their agents -- the framework root each agent names, agents checked at session start and never committed, the framework commit each records, a project's own agent never replaced, the one-suite rule in every agent (WU-IAENG-430, 434, 445, 448, 453, 454)
+- [x] The daily loop -- `DAILY_USE.md` and the troubleshooting index, the adopter-worktree rehearsal, the status line redesign (WU-IAENG-421, 449, 459)
+- [x] Parallel agents -- the escape-hatch and edit guards lightened, the cap of six subagents per machine in `Core/ORCHESTRATION.md`, the session-start budget and its cap line (WU-IAENG-431, 435, 443, 444, 452)
+- [x] Guard recognition -- git and `rm` under every name and path, quoted and substituted forms read again, the `core.hooksPath` read and `git commit-tree` false positives cleared, the PowerShell tool denied (WU-IAENG-440, 450, 455, 458)
+- [x] Installers that keep what they find -- branch protection never lowered, a `settings.json` without `hooks` merged, strict JSON and atomic writes, a linked `.claude` refused, accepted drift, the pre-commit probe (WU-IAENG-404, 433, 437, 441, 456, 457)
+- [x] The Check Convention follow-ups -- a carriage return removed only at a line end and printed visibly, the `Employee:` trailer key variants refused, the claims of a merge `commit-msg` cannot classify checked, paths read NUL-delimited, a `grep` pattern after `--` held by the validator (WU-IAENG-395, 396, 397, 405, 406, 407, 428, 429, 442, 446, 461)
+- [x] Main Agent conduct and the release -- No Direct Research reworded, this bump (WU-IAENG-451, 462)
+
 ---
 
 ## Versioning Policy
@@ -287,13 +300,13 @@ The full, authoritative versioning policy — segment semantics, the `.FIX` vs. 
 
 ## Planned
 
-- The next milestone is **Usage**, targeting **v0.0.16** (Director decision, 30 Oct 2026). Its first Work Units are the eight deferred from Adoption: the Check Convention follow-ups, the trailer key variants of #338, the install.sh pre-commit probe and the setup-branch-protection.sh review follow-ups (WU-IAENG-395, 396, 397, 404 to 407), and the status line redesign of #390 (WU-IAENG-421). Several open issues exist as individual maintenance/tech-debt items, but none alone constitutes this milestone.
-- Adoption rehearsed the adoption path end to end on 28 Oct 2026 and fixed its Blocker and Majors. A sustained adoption on a real published project outside this repository is still to come; what it finds decides the scope after it, and `Governance/TROUBLESHOOTING.md` exists for what it finds.
+- TBD — the next milestone is not named yet. The Director names it after the framework's first deployment on a real project, which decides its scope (Director decision, 1 Dec 2026). The known issues listed in `CHANGELOG.md` for v0.0.16 are carried to v0.0.17. Several open issues exist as individual maintenance/tech-debt items, but none alone constitutes the next milestone.
+- Usage rehearsed the existing-repository route and the daily loop on fabricated projects, with a real headless Main Agent dispatching Employees into worktrees (`Governance/DISPATCH_IN_PRACTICE.md`). No project other than the framework has adopted it yet; `Governance/TROUBLESHOOTING.md` exists for what the first one finds.
 
 ---
 
 ## Next Milestone
 
-**Usage** — next, targets **v0.0.16** (Director decision, 30 Oct 2026). Its first Work Units are the eight deferred from Adoption (WU-IAENG-395, 396, 397, 404 to 407 and 421). Its Work Units are registered under this milestone name in `Registry/work-units.yml`.
+TBD — not named yet: the Director names it after the framework's first deployment on a real project (decision of 1 Dec 2026). Its Work Units will be registered under that name in `Registry/work-units.yml`.
 
-v0.0.12 carried two milestones under one number: Automation and Convergence both completed on `develop` before either shipped, so both are named in that release's `CHANGELOG.md` heading. A number is not reserved for a milestone that never had a release of its own — so nothing was skipped: Portability took **0.0.13**, Precision **0.0.14** and Adoption **0.0.15**, and Usage targets **0.0.16**. `Governance/VERSIONING_POLICY.md` records why v0.0.12's two milestones shipped together, and why that is not the naming shortcut the same document forbids.
+v0.0.12 carried two milestones under one number: Automation and Convergence both completed on `develop` before either shipped, so both are named in that release's `CHANGELOG.md` heading. A number is not reserved for a milestone that never had a release of its own — so nothing was skipped: Portability took **0.0.13**, Precision **0.0.14**, Adoption **0.0.15** and Usage **0.0.16**. `Governance/VERSIONING_POLICY.md` records why v0.0.12's two milestones shipped together, and why that is not the naming shortcut the same document forbids.

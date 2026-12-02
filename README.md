@@ -4,7 +4,7 @@
 
 IA Engineering is an AI-agnostic Software Engineering Framework that transforms AI assistants into professional engineering teammates.
 
-Instead of optimizing code generation, IA Engineering optimizes the entire software engineering process through standards, workflows, specialized AI employees, and collaborative engineering practices.
+IA Engineering does not stop at code generation: its AI Employees write the code, and the framework governs everything around it — standards, workflows, reviews and releases.
 
 ---
 
@@ -21,13 +21,70 @@ PowerShell finds is WSL, not Git Bash
 With Claude Code you also need `jq`: `install-hooks.sh` uses it to merge into an
 existing `.claude/settings.json` and to check that file. On GitHub,
 `setup-branch-protection.sh` needs the GitHub CLI, `gh`, signed in
-(`gh auth status`).
+(`gh auth status`), and `jq`, which reads what GitHub answers. Git for
+Windows does not include `jq`: install it with `winget install jqlang.jq`
+(macOS: `brew install jq`; Debian or Ubuntu: `sudo apt-get install jq`).
+
+**An existing repository**, one whose `main` is already on its remote, adopts
+on a branch and merges it into `develop` through a Pull Request. `main`
+receives the adoption at the project's first release, never before (Director
+decision, 4 November 2026). The bootstrap installs a `pre-push` hook that
+refuses every update of an existing `main`, so an adoption committed on `main`
+could never be pushed.
+
+**A project that adopted v0.0.15 by this route** read the framework's
+documents from the framework repository's `develop`, as this page then said,
+and keeps every Employee in the main checkout. It upgrades as `CHANGELOG.md`
+says for v0.0.16 (Upgrading from v0.0.15): from that version it reads the
+documents from its pinned submodule, and item 7 there replaces the worktree
+paragraph its `CLAUDE.md` took word for word.
+
+Every git step of the route, up to the opened Pull Request, is the DevOps
+Engineer's: the Main Agent dispatches them and never runs them itself
+(`Workflows/ONBOARDING.md`, The adoption route, which also names who reviews
+and who merges).
+
+First, two checks, from the repository's root. Run them on their own and read
+both results before anything else:
+
+```bash
+git config --get core.hooksPath       # must print nothing
+git ls-remote --symref origin HEAD    # first line must be: ref: refs/heads/main (or develop)
+```
+
+- If `git config --get core.hooksPath` prints a path, the project already runs git
+  hooks of its own from there (husky, for example, sets `.husky/_`).
+  `install.sh`, which the bootstrap runs, points that setting at the
+  framework's hooks without looking at the project's (issue #280), and the
+  project's hooks then stop running with no message. Stop: go on only once
+  the Director has decided how both sets of hooks will run.
+  `git config --show-origin --get core.hooksPath` names the file that sets it.
+  Keep `--get` in both reads: where the framework's Claude Code hooks are
+  already installed, they refuse the read without it when the command also
+  holds a quoted path.
+- If `git ls-remote` names another default branch, `master` for example,
+  stop. The hooks, the checks and `Workflows/RELEASE.md` name `main` (a
+  default of `develop` is part of the same model), and renaming the default
+  branch is the Director's decision. The route starts once `main` is the
+  remote's default.
+
+Then, with both checks passed, create `develop` and the adoption branch (where
+the remote already has a `develop`, replace the two `develop` lines with
+`git switch develop` and `git pull --ff-only`):
+
+```bash
+git switch main
+git pull --ff-only
+git switch -c develop                      # develop starts as a copy of main
+git push -u origin develop
+git switch -c chore/adopt-ia-engineering   # every adoption commit goes here
+```
 
 ```bash
 # from the root of your project (skip git init if it is already a repository)
 git init -b main
 git submodule add https://github.com/Equinxe/AI_Enginering ia-engineering
-git -C ia-engineering checkout v0.0.15   # pin a release tag: see "Which ref to pin" below
+git -C ia-engineering checkout v0.0.16   # pin a release tag: see "Which ref to pin" below
 git add ia-engineering                   # records the pinned commit
 
 # CI checks, git hooks, data-protection rules, PR and issue templates
@@ -37,11 +94,33 @@ git add ia-engineering                   # records the pinned commit
 ./ia-engineering/Adapters/ai-runtimes/generate-agents.sh
 ```
 
+**A project's own agent at an Employee's name.** `generate-agents.sh` writes
+each Employee's agent in `.claude/agents/`, for example `code-reviewer.md` for
+the Code Reviewer. An existing project may already have an agent of its own at
+one of those paths. The run then leaves that file as it is, writes the other
+agents and exits 1. It names the file on a line that starts with `!` and says
+`not a generated agent`, and that Employee has no agent. To see this before
+anything is written, run `generate-agents.sh --dry-run` first: it writes
+nothing and names the same files.
+
+- Renaming the project's agent is the project's change. It renames an agent the
+  team already uses, so the Director decides it, and the new name.
+- Rename the file with `git mv`, and change the `name:` in its frontmatter if
+  it has one. Then run `generate-agents.sh` again. It now writes that
+  Employee's agent.
+- The installed pre-commit hook then refuses the renamed file: agents in
+  `.claude/agents/` are generated in each clone and never committed. Add an
+  anchored rule for that one file to `.ia-engineering/data-policy.allow`, as
+  one line such as `^\.claude/agents/acme-code-reviewer\.md$`, and commit it
+  with the rename in the adoption commit. Every later commit that changes that
+  agent needs the same rule (`Adapters/ai-runtimes/README.md`, "In an adopting
+  project the agents are per clone").
+
 **Which ref to pin.** A submodule records one exact commit, and the framework
 promises nothing across versions yet: `VERSION.md` Status is Active Development
 and no backward-compatibility guarantee applies
 (`Governance/VERSIONING_POLICY.md`). So pin a release tag, never a moving
-branch; the latest is `v0.0.15`. A fix that lands on `develop` after a tag
+branch; the latest is `v0.0.16`. A fix that lands on `develop` after a tag
 reaches you only with the next tag. An early adopter who needs one sooner pins
 a specific `develop` commit instead, and moves to the next tag when it is cut.
 Upgrading is a deliberate `git -C ia-engineering checkout <newer tag>` followed
@@ -90,12 +169,12 @@ reaches Frontier with the Director's approval each time
 map turns each tier into a model. On a real project, choose the model per task
 (Director decision, 28 Oct 2026):
 
-| Tier | The task | Claude Code alias | On the Anthropic API, 29 Oct 2026 |
+| Tier | The task | Claude Code alias | On the Anthropic API, 1 Dec 2026 |
 |---|---|---|---|
 | Lightweight Execution | a lookup, a status check, a mechanical edit with a pass/fail result | `haiku` | Haiku 5.5 |
 | Standard Execution | implementation against an existing contract, documentation, a test plan, review of a non-sensitive change | `sonnet` | Sonnet 5.5 |
 | Strategic Judgment | a tradeoff with no precedent, cross-cutting work, security, compliance or financial risk | `opus` | Opus 5.5 |
-| Frontier | Strategic work that has fallen short, with the Director's approval each time | `fable` | Fable 5.1 |
+| Frontier | Strategic work that has fallen short, with the Director's approval each time | `fable` | Fable 5.2 |
 
 Record that choice in `.ia-engineering/tier-map`, regenerate the agents, check
 the result, and commit the file:
@@ -145,20 +224,136 @@ protection, and the release-branch ruleset:
 On any other forge it changes nothing and prints the equivalent as a checklist
 to apply by hand.
 
+On a repository that already has protection, a run keeps it. Its required
+checks become the union of the project's and the framework's, each keeps the
+app it is tied to, and no setting is lowered, required signed commits
+included. The default branch must be `main` or `develop`; for any other, the
+script refuses and names it. On a private repository on GitHub Free, GitHub
+refuses branch protection. The script says so, changes nothing and exits 1.
+Only the local hooks and the CI checks then enforce the rules, and the checks
+cannot be required ([`Governance/TROUBLESHOOTING.md`](Governance/TROUBLESHOOTING.md)
+entry AD, which also gives their cost in Actions minutes).
+
 ### The steps that are not commands
 
-Copy `Templates/PROJECT_CLAUDE.md` to your project's `CLAUDE.md` and fill it in.
-It is the contract every session reads first; a project without one starts every
-session with no context and no rules. Make your first commit (the adoption itself: the submodule and the installed
-tooling; `CLAUDE.md` goes in a later commit), signed `Employee: DevOps Engineer`
+First, decide what to keep of what the bootstrap wrote for a new, containerised
+project. Two of its files may not suit an existing one:
+
+- `./Dockerfile`, the stack's starter. The bootstrap writes it only where the
+  project has none, and lists an existing one with `!` as left untouched.
+- `.github/workflows/ghcr-publish.yml`. On every push to `main` and every `v*`
+  tag it builds `./Dockerfile` and publishes the image to
+  `ghcr.io/<owner>/<repo>`. On a private repository each run spends Actions
+  minutes.
+
+To decline one, delete it before the adoption commit, so it never enters the
+repository. Declining the starter `Dockerfile` means declining
+`ghcr-publish.yml` too, since it builds that file, and deleting the
+`Dockerfile` zone from `.ia-engineering/risk-map.yml`, because
+`check-risk-map.sh` fails on a zone that matches no file. The drift check
+cannot yet tell a declined file from a missing one: every session start
+reports each deleted file as one to act on, and advises re-running the
+bootstrap (issue #464). Do not re-run it for that line. To stop
+`ghcr-publish.yml` without that line, keep the file and make it run only when
+someone starts it: replace its `on:` block, the four lines down to
+`tags: ['v*']`, with the line `on: workflow_dispatch`. The drift check reads
+only that the file exists.
+
+Make the adoption commit: the submodule and the installed tooling, without
+`CLAUDE.md`, signed `Employee: DevOps Engineer`
 (`Workflows/PROJECT_BOOTSTRAP.md` Step 4), with a `Work Unit:` line naming the
 adoption Work Unit, registered in `Registry/work-units.yml` in that same commit.
-This commit goes to `main` without a Pull Request, so the trailer checks
-(`Work Unit Exists`, `Employee Trailer`), which run on Pull Requests only, never
-read it: the `commit-msg` hook refuses an unregistered Work Unit, but not a
-missing line. Then create
-`.ia-engineering/SESSION_STATE.md`. The helper
-`./ia-engineering/Adapters/scripts/create-session-state.sh` does it for you: it
+Its message also carries a `RISK:` record (`Standards/RISK_STANDARD.md`, The
+Risk Record), because the commit adds CI workflows, which the starter Risk Map
+classes as sensitive. For example, at the start of a line:
+`RISK: adds the CI checks and git hooks this project's changes are judged by | tier=Medium | mitigation=the framework's Adapters as shipped; the project's own files left untouched | decided_by=Director`.
+In a new repository it is your first commit, and it goes to `main` without a
+Pull Request, so the trailer checks (`Work Unit Exists`, `Employee Trailer`),
+which run on Pull Requests only, never read it: the `commit-msg` hook refuses
+an unregistered Work Unit, but not a missing line. In an existing repository
+it is the first commit of `chore/adopt-ia-engineering`, and both checks read it
+on the Pull Request below.
+
+Then have the Main Agent dispatch the DevOps Engineer to create `CLAUDE.md`
+from the fenced block under **Template** in `Templates/PROJECT_CLAUDE.md` (the
+block's contents only, not the whole file, whose other sections explain how
+to fill it in) and fill it in with your answers. The Main Agent never writes
+the file itself (`Core/MAIN_AGENT_CONDUCT.md`, Dispatch Discipline). If your
+project already has a `CLAUDE.md`, it is kept, and the block is merged into it
+as that template's section **A project that already has a `CLAUDE.md`** says,
+so your build commands and conventions stay. It is the contract every session
+reads first; a project without one starts every session with no context and
+no rules. The DevOps Engineer commits it on its own, after the adoption
+commit, signed `Employee: DevOps Engineer` (Director decision, 4 November
+2026), so every commit of the adoption has the same signer. That commit
+carries a `Work Unit:` line of its own, registered in that commit, because the
+hook does not require the line. In an existing repository it is the second
+commit of `chore/adopt-ia-engineering`.
+
+An existing repository then merges the adoption into `develop`. Push the
+branch with `git push -u origin chore/adopt-ia-engineering` and open a Pull
+Request from it to `develop`, its description filled in from the installed
+`.github/PULL_REQUEST_TEMPLATE.md`. A project that already had a pull
+request template of its own keeps it: the bootstrap leaves it as it is and
+does not fail on it, and `install.sh --check` lists one action, to copy into
+it by hand the framework's parts it lacks (the `Work Unit:` line, Merge
+danger, How to test, the Falsifiability item) from
+`ia-engineering/Adapters/github/PULL_REQUEST_TEMPLATE.md` (issue #472). The Pull Request runs the CI workflows
+that the adoption commit adds, and `Work Unit Exists` and `Employee Trailer`
+read the two adoption commits and none from before them. The adoption is
+larger than the 1,500-line review limit: its first commit alone adds about
+1,700 lines of the framework's files (1,660 and 1,741 in the two replays of
+WU-IAENG-436), before the merged `CLAUDE.md`. So `PR Size` fails until the
+Director applies the `size/approved` label to the Pull Request
+(`Standards/PULL_REQUEST_STANDARD.md`, Reviewability), creating the label
+first if the repository has none. The
+advisory `Risk Map` check stays red until the map is complete, as said below,
+and does not hold the merge. Merge the Pull Request only when the Code
+Reviewer has approved it, the Director has applied `size/approved`, and the
+ten checks `setup-branch-protection.sh` makes required all pass: PR
+Compliance, Work Unit Exists, Employee Trailer, Shellcheck Adapters, Validate
+Workflow YAML, Hook Tests, Script Tests, PR Size, Framework Validation and Data
+Policy. Who merges is `Workflows/FEATURE_DEVELOPMENT.md` Step 8. Merge with a
+merge commit, never a squash, which would fold the two signed commits into one
+(`Standards/COMMIT_STANDARD.md`). On a private repository on
+GitHub Free, GitHub offers no branch protection, so nothing can make a check
+required: only the local git hooks and the CI checks enforce the rules there,
+a red check does not block the merge, and whoever merges reads the checks
+first.
+
+Then `git switch develop` and `git pull --ff-only`. The switch prints
+`warning: unable to rmdir 'ia-engineering': Directory not empty`, because the
+local `develop` has no submodule until the pull brings in the merge. That
+warning needs nothing done.
+
+If the project had its own agent at an Employee's name (above), run
+`./ia-engineering/Adapters/ai-runtimes/generate-agents.sh` again after the
+pull. The switch checks out the `develop` from before the adoption, which
+still tracks the project's file at that path. Git writes a tracked file over
+an ignored one without asking, so the switch replaces the generated agent with
+the project's file, with no message. The pull then brings in the rename and
+deletes the file at that path. That Employee has no agent until the agents are
+generated again, and session start says one is missing.
+
+Then delete the adoption branch, locally and on the remote.
+`Workflows/FEATURE_DEVELOPMENT.md` Step 8 (items 5 and 6) does this for every
+merged branch, and names who runs it. Both checks must print `merged` first:
+
+```bash
+git merge-base --is-ancestor chore/adopt-ia-engineering origin/develop && echo merged          # prints merged
+git merge-base --is-ancestor origin/chore/adopt-ia-engineering origin/develop && echo merged   # prints merged
+git branch -d chore/adopt-ia-engineering
+git push origin --delete chore/adopt-ia-engineering
+```
+
+A check that prints nothing means commits of the branch that never reached
+`develop`. Then delete nothing, locally or on the remote, and bring the branch
+to the Director.
+
+Then create
+`.ia-engineering/SESSION_STATE.md`, and copy into its Governance Deviations in
+Force section any deviation the `CLAUDE.md` merge recorded. The helper
+`./ia-engineering/Adapters/scripts/create-session-state.sh` creates the file: it
 refuses before the first commit and never overwrites an existing file, writes the
 fenced block with the project name and today's date in the form described below,
 and checks that the file is gitignored. By hand, it comes from the fenced block under **Template** in
@@ -167,14 +362,42 @@ whose other sections explain how to keep the state file and are not part of
 it. Fill in the placeholders, and at least the `_Last updated:` line with
 today's absolute date in the form `6 October 2026` (day, English month name,
 year). The session-start hook reads the date from that line and reports a
-placeholder as unparsable. This file is the project's dated operational state,
+date it cannot parse, the placeholder included. It also reads a Next Step or
+Blocked On section shaped as the template's placeholder, one bracketed text,
+as not filled in, rather than copying it as the step to take, and shows its
+first line. This file is the project's dated operational state,
 read right after `CLAUDE.md` on every resume, and never committed (the install
-gitignores it). Create it **after** that commit, not before: the session-start
+gitignores it). Create it **after** those two commits, not before: the session-start
 hook compares the file's modification time with the latest commit, so a file
 that predates the first commit is reported as "1 commit(s) behind" on the very
-first session. `Workflows/PROJECT_BOOTSTRAP.md` walks
+first session. In an existing repository, create it once `git pull --ff-only`
+has brought the merge into `develop`, since the merge commit is newer than
+both. `Workflows/PROJECT_BOOTSTRAP.md` walks
 through the questions behind it — including the one that decides whether your
 project needs a Domain Employee of its own.
+
+Until the first release, an existing repository's `main` stays as it was
+before the adoption. Whatever deploys from `main` keeps deploying that code,
+and work merged into `develop` reaches production only through a release
+(`Workflows/RELEASE.md`), which the Director may cut as soon as the adoption
+is merged. `release.sh`, which that workflow runs, reads a `VERSION.md` and a
+`CHANGELOG.md` that the adoption does not install. Before that release's
+Step 1, one Work Unit creates `CHANGELOG.md`, with an
+`## [Unreleased] - Bootstrap` section that names each Work Unit the release
+carries, and the release's Step 2 creates `VERSION.md`.
+`Workflows/RELEASE.md`, An Adopting Project's First Release, gives both
+files' shape. Run the script from the project's root as
+`./ia-engineering/Adapters/scripts/release.sh`: it then releases the project.
+The framework's `ghcr-publish.yml` does not run before the first release,
+since it runs on pushes to `main` and on tags. A workflow of the project's own that runs only
+for Pull Requests to `main` does not run for those to `develop` until
+`develop` is added to its branches. A fix cannot go through
+`Workflows/HOTFIX.md` before that release. A branch cut from `main` has no
+`Registry/work-units.yml`, so the `commit-msg` hook refuses a commit there
+that claims a Work Unit. Do not create the registry on `main` to get around
+this: it would adopt `main` in part, against the route above, and collide
+with `develop`'s registry at the back-merge. A fix that cannot wait goes out
+in that first release.
 
 Complete `.ia-engineering/risk-map.yml` in one of your first Work Units. The
 bootstrap's starter maps only the files it installed. Until each of the eight
@@ -187,6 +410,16 @@ declared absent". The **Risk Map (advisory)** CI check runs that command on
 every Pull Request. It does not block a merge, but it stays red on every Pull
 Request until the map is complete, and a check that is always red teaches
 everyone to ignore red.
+
+### Daily use
+
+Once the adoption is merged, the daily loop with Claude Code is in
+[`Adapters/ai-runtimes/claude-code/DAILY_USE.md`](Adapters/ai-runtimes/claude-code/DAILY_USE.md):
+how a Work Unit starts, where you approve its plan, how an Employee works in
+its own worktree, who reviews and who runs `gh pr merge`, how the worktree and
+the branch are cleaned up, and where you run a command that a guard refuses.
+[`Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md`](Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md)
+starts with an index from a refusal's text to its entry.
 
 ### Working on the framework itself
 
@@ -204,8 +437,10 @@ change to the framework is proposed, reviewed, and landed.
 - **Not a prompt library.** There are no prompts to paste. The content is
   standards, workflows and role definitions that an AI reads as its operating
   rules.
-- **Not a code generator.** It changes how work is decomposed, reviewed and
-  released. Your model still writes the code.
+- **Not only a code generator.** Its Employees do write code: the Backend
+  Engineer, the Frontend Engineer and the others implement, test and commit.
+  What the framework adds is how that work is decomposed, reviewed and
+  released.
 - **Not tied to one AI.** The framework content names no vendor. Everything
   runtime-specific lives under `Adapters/ai-runtimes/`, and today only the
   Claude Code adapter has been executed end to end.
@@ -219,7 +454,7 @@ skipping it:
 
 | | |
 |---|---|
-| **Proven by execution** | as of v0.0.15: 212 framework self-validation checks, 2521 behaviour tests over the check scripts, 1516 over the runtime hooks, and ten required CI checks — all green on every merge, on Linux |
+| **Proven by execution** | as of v0.0.16: 212 framework self-validation checks, 3863 behaviour tests over the check scripts, 2719 over the runtime hooks, and ten required CI checks — all green on every merge, on Linux |
 | **Proven once, end to end** | a fresh project importing the framework, bootstrapping, generating its 42 agents, installing hooks that refuse a bad commit and accept a good one |
 | **Not yet proven** | **the framework has only ever been used on itself.** No third-party project has adopted it. The first one will find things `Governance/TROUBLESHOOTING.md` does not yet contain |
 | **Not yet proven** | 24 of the 42 Employees have never been dispatched. Their definitions are careful; carefulness is not evidence |
@@ -289,7 +524,7 @@ Current Version
 
 ```
 
-v0.0.15 - Adoption
+v0.0.16 - Usage
 
 ```
 
@@ -312,10 +547,11 @@ Completed
 - ✅ Portability (the framework made runnable off its own repository: the four Pull Request checks extracted from CI into scripts any forge can run with a real behaviour suite, a host seam where the host fetches and acts but never decides, seven first-class stacks each pinned to a starter Dockerfile, the Risk Map by which a project classifies its own paths, and an already-started-project adoption path that never overwrites the project's own work)
 - ✅ Precision (the framework made exact and usable: every front-facing surface audited and pinned against drift by the validator, the controls that grade a Pull Request attacked from the inside and each finding closed as a check, a hook rule or a stated limit, the newcomer path dogfooded on real adoptions, and a local usage dashboard for roster and chain tuning)
 - ✅ Adoption (the framework prepared for a project other than its own: an adopting project's drift from the framework shown at every session start, the adoption rehearsal's Blocker and Majors fixed, the context and guard hooks made to hold under parallel agents, and the Director's Core and Standards texts committed verbatim)
+- ✅ Usage (the framework made usable day to day on a project other than its own: an existing repository adopting through a Pull Request to `develop` and releasing with the framework's own script, Employees working in git worktrees from agents that name the framework, the guards lightened for six parallel subagents per machine under a stated cap, and installers that keep what they find)
 
 Planned
 
-- **Usage** (next, targets v0.0.16) — begins with the eight Work Units deferred from Adoption
+- TBD — the next milestone is not named yet: the Director names it after the framework's first deployment on a real project
 
 ---
 

@@ -48,14 +48,25 @@
 #   skill          current | absent | differs | not-applicable | fault
 #                  (current: `diff -r` finds no difference from its source,
 #                  the same comparison a run makes; not-applicable: a skill
-#                  for projects, in the framework checkout itself)
-#   gitattributes  present | missing          (detail: the LF rule)
+#                  for projects, in the framework checkout itself; a fault on
+#                  path .claude, .claude/skills or a skill's: it is a link)
+#   gitattributes  present | missing | fault  (detail: the LF rule; fault:
+#                  .gitattributes is a symbolic link, which git does not
+#                  read, whatever it holds)
 #
 # Actionable: absent, differs, missing, fault. A closing `#` line counts each
 # family and gives the remedies. Exit codes: 0 nothing to act on, 3 drift,
-# 1 a fault (no skill found to compare), 2 usage (--check with --list or
+# 1 a fault (no skill found to compare, a link on the path the skills are
+# written to, a linked .gitattributes), 2 usage (--check with --list or
 # --force; --quiet without --check). A run under --check writes nothing and
 # runs no git command.
+#
+# A LINK ON THE PATH THE SKILLS ARE WRITTEN TO IS NEVER WRITTEN THROUGH
+# (WU-IAENG-457), by install-hooks.sh's rule for .claude, applied to .claude,
+# .claude/skills and each .claude/skills/<name> a run writes, wherever the
+# link leads: a run names each link, where it leads and the remedy (a
+# directory of the project's own), writes nothing and exits 1. --check
+# reports each such link as a fault, and reads nothing behind it.
 #
 # An existing skill of the same name is NEVER overwritten without --force. A
 # project may have edited it, and silently replacing edited content is the
@@ -66,7 +77,10 @@
 # when it does not have it yet (issue #242): the launchers are bash scripts,
 # and a clone with core.autocrlf=true would otherwise check them out CRLF,
 # unlike the framework's own copies. Nothing else in .gitattributes is
-# touched; --list writes nothing.
+# touched; --list writes nothing. A .gitattributes that is a symbolic link is
+# not appended to, and does not count as holding the rule whatever it holds,
+# since git does not read it: a run writes nothing, prints the line to add
+# and exits 1 (issue #255).
 
 set -uo pipefail
 export LC_ALL=C
@@ -159,7 +173,7 @@ check_report() {
       }
       END {
         line = "# install-skills.sh --check: " (act + 0) " to act on. " part("skill", "skill(s)", "current absent differs not-applicable fault")
-        line = line "; " part("gitattributes", ".gitattributes rule(s)", "present missing")
+        line = line "; " part("gitattributes", ".gitattributes rule(s)", "present missing fault")
         line = line "; " (f + 0) " fault(s)."
         if (s["skill" FS "absent"] || s["gitattributes" FS "missing"])
           line = line " absent/missing: re-run " ENVIRON["IAENG_ME"] " without --force; it adds them and overwrites nothing."
@@ -212,6 +226,20 @@ lf_rule_present() {
   content="$(sed $'s/\r$//' "$ATTR")"
   [[ $'\n'"$content"$'\n' == *$'\n'"$LF_RULE"$'\n'* ]]
 }
+# A .gitattributes that is a symbolic link is never appended to (WU-IAENG-457,
+# issue #255), as in install-hooks.sh: >> would write into the file it leads
+# to, or create one where a dangling link points, and git 2.32 and newer does
+# not read an in-tree .gitattributes that is a symbolic link. A link to a
+# file that holds the rule holds it for no one, so the link is decided before
+# lf_rule_present, which reads through it: with the links on the path the
+# skills are written to, below. attr_link_to prints where the link leads,
+# flattened.
+attr_link_to() {
+  local to
+  to="$(readlink "$ATTR" 2>/dev/null)"
+  flat "${to:-a path that cannot be read}"
+  printf '%s' "$FLAT"
+}
 
 IN_FRAMEWORK=0
 if [ -f "$PROJECT/Core/AI_MANIFEST.md" ] && [ -d "$PROJECT/Adapters/ai-runtimes" ]; then
@@ -225,6 +253,77 @@ wanted() {
   case " $FRAMEWORK_SKILLS " in *" $1 "*) return 0 ;; esac
   return 1
 }
+
+# THE LINKS ON THE PATH THE SKILLS ARE WRITTEN TO (WU-IAENG-457), decided
+# before the first write: .claude, .claude/skills and each skill's directory,
+# then a .gitattributes that is a symbolic link (above). The rule is
+# install-hooks.sh's for .claude, written out here for the reason the LF rule
+# is (that script is a control path).
+#
+# >>> dir_link — byte-identical in install-hooks.sh and install-skills.sh:
+# neither sources the other, and hooks/tests/claude-link.sh compares the two
+# (WU-IAENG-457).
+# dir_link <path> — 0 when <path> is a link as -L reports it (Git Bash
+# reports a junction so too), LINK_TO then set to where it leads, flattened
+# for the terminal: its physical path or, when it leads to no directory, the
+# link's own text. 1 otherwise: a missing path is not a link.
+dir_link() {
+  LINK_TO=""
+  [ -L "$1" ] || return 1
+  LINK_TO="$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P)" || LINK_TO="$(readlink "$1" 2>/dev/null)"
+  flat "${LINK_TO:-a path that cannot be read}"; LINK_TO="$FLAT"
+  return 0
+}
+# <<< dir_link
+# LINKED: each linked path, relative to the project, one per line.
+LINKED=""
+REFUSE=0
+# link_rule <path relative to the project> — that path, decided: a run
+# refuses a link (it exits 1 once every path is decided), and --check records
+# a fault for it. Nothing behind a link already decided is looked at.
+link_rule() {
+  local rel="$1"
+  under_link "$rel" && return 0
+  dir_link "$PROJECT/$rel" || return 0
+  LINKED="$LINKED$rel"$'\n'
+  if [ "$CHECK" -eq 1 ]; then
+    record skill fault "$rel" "it is a link to $LINK_TO; a run refuses to write through it: replace the link with a directory of this project's own"
+    return 0
+  fi
+  {
+    echo "! $rel is a link to $LINK_TO, not a directory of this project's own. Not changed."
+    echo "  Writing the skills there would change the skills of everything that uses $LINK_TO."
+    echo "  Replace the link with a directory of this project's own, and re-run."
+  } >&2
+  REFUSE=1
+}
+# under_link <path relative to the project> — 0 when it is a linked path or
+# lies under one: nothing behind a link is read.
+under_link() {
+  local rel
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    case "$1" in "$rel"|"$rel"/*) return 0 ;; esac
+  done <<< "$LINKED"
+  return 1
+}
+if [ "$LIST" -eq 0 ]; then
+  link_rule .claude
+  link_rule .claude/skills
+  for skill_dir in "$SRC"/*/; do
+    [ -d "$skill_dir" ] || continue
+    name="$(basename "$skill_dir")"
+    wanted "$name" && link_rule ".claude/skills/$name"
+  done
+  if [ "$CHECK" -eq 0 ] && [ -L "$ATTR" ]; then
+    {
+      echo "! .gitattributes is a link to $(attr_link_to). Not changed: git does not read a .gitattributes that is a symbolic link."
+      echo "  Replace the link with a file of this project's own, and re-run, which adds this line to it: $LF_RULE"
+    } >&2
+    REFUSE=1
+  fi
+  [ "$REFUSE" -eq 1 ] && exit 1
+fi
 
 INSTALLED=0
 SKIPPED=0
@@ -247,6 +346,7 @@ for skill_dir in "$SRC"/*/; do
     continue
   fi
 
+  under_link ".claude/skills/$name" && continue
   skill_state "$skill_dir" "$dest"
   if [ "$CHECK" -eq 1 ]; then
     src_rel="${skill_dir%/}"
@@ -290,7 +390,9 @@ if [ "$FOUND" -eq 0 ]; then
 fi
 
 if [ "$CHECK" -eq 1 ]; then
-  if lf_rule_present; then
+  if [ -L "$ATTR" ]; then
+    record gitattributes fault .gitattributes "it is a link to $(attr_link_to), and git does not read a .gitattributes that is a symbolic link; a run refuses to append to it: replace the link with a file of this project's own holding $LF_RULE"
+  elif lf_rule_present; then
     record gitattributes present .gitattributes "$LF_RULE"
   else
     record gitattributes missing .gitattributes "$LF_RULE"

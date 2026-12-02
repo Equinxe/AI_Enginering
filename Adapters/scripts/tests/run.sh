@@ -116,6 +116,23 @@ $line"
   git commit -q -m "$msg"
 }
 
+# index_path <path> [<lines>] — stages a file of <lines> lines (default 1) at
+# <path> straight into the index, without creating it on disk (WU-IAENG-428).
+# The name reaches git byte for byte through stdin, never through argv or the
+# filesystem: Windows cannot hold a newline or a double quote in a file name,
+# and a non-ASCII argument may be re-encoded on its way to a native git. Git
+# for Windows refuses such a name in the index while core.protectNTFS is on,
+# because it could not be checked out there; it is never checked out here. A
+# path made this way exists only in the index and the next commit, so a
+# fixture never runs `git add -A` or `commit -a` after it, which would stage
+# its deletion.
+index_path() {
+  local blob
+  git config core.protectNTFS false
+  blob="$(seq "${2:-1}" | git hash-object -w --stdin)" || return 1
+  printf '100644 %s\t%s\0' "$blob" "$1" | git update-index -z --index-info
+}
+
 # expect <expected-exit> <description> -- <command...>
 expect() {
   local want="$1"; shift
@@ -148,6 +165,21 @@ expect_output() {
     return 0
   fi
   printf '   FAIL output does not contain: %s\n' "$1"
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# expect_line <line> — the previous command's output has a line equal to
+# <line> from its first byte to its last (grep -x). A line that only contains
+# it, or that holds a byte <line> does not, does not match (WU-IAENG-395).
+expect_line() {
+  TOTAL=$((TOTAL + 1))
+  if grep -qxF -- "$1" <<< "$LAST_OUTPUT"; then
+    [ -n "$VERBOSE" ] && printf '   ok   output has the line: %s\n' "$1"
+    return 0
+  fi
+  printf '   FAIL output has no line equal to: %s\n' "$1"
   printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
   FAILED=$((FAILED + 1))
   return 1
@@ -261,6 +293,34 @@ block_end() {
 }
 
 section() { printf '\n== %s\n' "$1"; }
+
+# strip_eol_cr — stdin to stdout, with the carriage return that ends a line
+# removed and every other one kept (Standards/CODE_QUALITY_STANDARD.md, The
+# Check Convention, Shell Scripts rule 3); `sed $'s/\r$//'` written inline is
+# the same rule. Until issue #327 the reads that use it, sbp_payload included,
+# removed every carriage return (`tr -d '\r'`), one inside a value too, so a
+# case could not see one that a script under test left there.
+# Git for Windows' sed drops a CRLF's CR on input, so there a CR just before it goes too: a\r\r\n gives a\n.
+strip_eol_cr() { sed $'s/\r$//'; }
+
+# The helper's own cases. The expected values are rule 3's, written by hand,
+# never the helper's output. Compared byte for byte: the trailing "." keeps
+# what a command substitution drops, a final newline everywhere and, in Git
+# for Windows' bash, a CR before it, so a CR left on the last line still shows.
+section "strip_eol_cr — only the carriage return that ends a line is removed (WU-IAENG-405, #327)"
+
+CR405=$'\r'
+LF405=$'\n'
+SHOWN_CR405='\r'
+SHOWN_LF405='\n'
+# shown405 <value> — the value with each CR and LF written as \r and \n.
+shown405() { local s="${1//"$CR405"/"$SHOWN_CR405"}"; printf '%s' "${s//"$LF405"/"$SHOWN_LF405"}"; }
+EOL405_MID="$(printf 'Employee: Platform Engi\rneer\r\n' | strip_eol_cr; printf .)"
+expect 0 "strip_eol_cr keeps a carriage return inside a value (got: $(shown405 "$EOL405_MID"))" -- \
+  test "$EOL405_MID" = "Employee: Platform Engi${CR405}neer${LF405}."
+EOL405_END="$(printf 'one\r\ntwo\r\n' | strip_eol_cr; printf .)"
+expect 0 "strip_eol_cr removes the carriage return that ends each line (got: $(shown405 "$EOL405_END"))" -- \
+  test "$EOL405_END" = $'one\ntwo\n.'
 
 # ------------------------------------------------- check-work-units.sh ------
 
@@ -588,6 +648,46 @@ git add -A && git commit -qm "regenerate"
 expect 0 "2000 lines in a linguist-generated file do not count" -- bash "$CHECK_SIZE" "$BASE" HEAD
 expect_output "1 generated"
 
+# WU-IAENG-428 — the exclusion looks a file up by its name as git stores it.
+# git diff --numstat without -z printed a non-ASCII or newline name as a
+# quoted C string ("gen-d\303\251.txt"), check-attr read the quotes literally,
+# found no attribute, and the generated file was counted. The 2000 lines are
+# over the 1500 limit, so a counted file shows as a finding.
+new_repo size-generated-names
+printf 'gen-* linguist-generated=true\n' > .gitattributes
+git add -A && git commit -qm "declare the generated files"
+BASE="$(git rev-parse HEAD)"
+index_path $'gen-d\303\251.txt' 2000 && git commit -qm "regenerate a file with a non-ASCII name"
+expect 0 "a generated file with a non-ASCII name does not count" -- bash "$CHECK_SIZE" "$BASE" HEAD
+expect_line "Files changed: 1 (1 generated, 0 binary — excluded)"
+expect_line "Lines to review: 0 (limit 1500)"
+BASE="$(git rev-parse HEAD)"
+index_path $'gen-two\nlines.txt' 2000 && git commit -qm "regenerate a file with a newline in its name"
+expect 0 "a generated file with a newline in its name does not count" -- bash "$CHECK_SIZE" "$BASE" HEAD
+expect_line "Files changed: 1 (1 generated, 0 binary — excluded)"
+expect_line "Lines to review: 0 (limit 1500)"
+# A tab inside a name. A --numstat -z record is <added> TAB <deleted> TAB
+# <path>, so the path is everything after the second tab: the whole of
+# gen-a<TAB>b.txt, which "gen-*" marks generated, and the whole of
+# src-a<TAB>gen-b.txt, which it does not.
+BASE="$(git rev-parse HEAD)"
+index_path $'gen-a\tb.txt' 2000 && git commit -qm "regenerate a file with a tab in its name"
+expect 0 "a generated file with a tab in its name does not count" -- bash "$CHECK_SIZE" "$BASE" HEAD
+expect_line "Files changed: 1 (1 generated, 0 binary — excluded)"
+expect_line "Lines to review: 0 (limit 1500)"
+BASE="$(git rev-parse HEAD)"
+index_path $'src-a\tgen-b.txt' 2000 && git commit -qm "a reviewable file with a tab in its name"
+expect 1 "the text after a tab in a name is not read as the whole name" -- bash "$CHECK_SIZE" "$BASE" HEAD
+expect_line "Files changed: 1 (0 generated, 0 binary — excluded)"
+expect_line "Lines to review: 2000 (limit 1500)"
+# A trailing space is part of the name: "notes.gen " does not end in ".gen".
+printf '*.gen linguist-generated=true\n' >> .gitattributes
+git add .gitattributes && git commit -qm "declare *.gen generated"
+BASE="$(git rev-parse HEAD)"
+index_path 'notes.gen ' 2000 && git commit -qm "a reviewable file whose name ends in a space"
+expect 1 "a trailing space is kept in a diffed name" -- bash "$CHECK_SIZE" "$BASE" HEAD
+expect_line "Lines to review: 2000 (limit 1500)"
+
 expect 2 "wrong argument count is a usage error" -- bash "$CHECK_SIZE"
 
 # ------------------------------------------ check-review-recorded.sh --------
@@ -911,10 +1011,10 @@ expect 1 "publish closing text no longer says the back-merge is conditional" -- 
 # longer describes Step 11.
 RELEASE_MD_388="$SCRIPTS/../../Workflows/RELEASE.md"
 awk '/^## Step 11 /{f=1; print; next} f && (/^#/ || /^---\r?$/){exit} f' "$RELEASE_MD_388" \
-  | tr -d '\r' | tr -s ' \n' '  ' > "$WORK/release-step11.txt"
+  | strip_eol_cr | tr -s ' \n' '  ' > "$WORK/release-step11.txt"
 # The step's title, read from its heading rather than restated, so the
 # closing text is held to whatever RELEASE.md calls the step.
-title_388="$(sed -n 's/^## Step 11 — //p' "$RELEASE_MD_388" | tr -d '\r')"
+title_388="$(sed -n 's/^## Step 11 — //p' "$RELEASE_MD_388" | strip_eol_cr)"
 expect 0 "RELEASE.md Step 11 heading holds: Step 11 — Release retrospective" -- \
   test "$title_388" = "Release retrospective"
 expect 0 "publish closing text names Step 11 by RELEASE.md's title: Step 11 $title_388" -- \
@@ -1248,6 +1348,131 @@ echo same-edit > src/auth/login.js && git commit -qam "the base branch lands the
 expect 1 "a sensitive edit the base has since duplicated is still attributed to the change" -- bash "$CHECK_MAP" --range "$RM_MAIN" feature-auth .
 expect_output "Sensitive paths touched: src/auth/login.js"
 
+# WU-IAENG-428 — a path is classified by its name, whatever bytes it holds.
+# Without -z, git prints a name holding a byte outside ASCII, a control
+# character, a double quote or a backslash as a quoted C string (docs/dé.md as
+# "docs/d\303\251.md"), and the zone patterns were matched against that quoted
+# form instead of the name. The expected levels are the fixture map's, read by
+# hand: the first zone whose glob matches the whole name.
+risk_project rm-range-nonascii; sound_risk_map
+git commit -q -m "map"
+RM_BASE="$(git rev-parse HEAD)"
+index_path $'src/auth/d\303\251.js' && git commit -q -m "a module with a non-ASCII name"
+expect 1 "a path with a non-ASCII name is classified by its zone" -- bash "$CHECK_MAP" --range "$RM_BASE" HEAD .
+expect_line $'Sensitive paths touched: src/auth/d\303\251.js'
+
+risk_project rm-range-quote; sound_risk_map
+git commit -q -m "map"
+RM_BASE="$(git rev-parse HEAD)"
+index_path 'src/auth/say "hi".js' && git commit -q -m "a module with a double quote in its name"
+expect 1 "a path with a double quote in its name is classified by its zone" -- bash "$CHECK_MAP" --range "$RM_BASE" HEAD .
+expect_line 'Sensitive paths touched: src/auth/say "hi".js'
+
+# A newline: the name is one path, matched whole.
+risk_project rm-range-newline; sound_risk_map
+git commit -q -m "map"
+RM_BASE="$(git rev-parse HEAD)"
+index_path $'src/auth/two\nlines.js' && git commit -q -m "a module with a newline in its name"
+expect 1 "a path with a newline in its name is classified by its zone" -- bash "$CHECK_MAP" --range "$RM_BASE" HEAD .
+expect_line "Files changed: 1 — highest change zone: sensitive"
+# A printed name stays on one line: its LF shows as \n (and a CR as \r, below),
+# as validate-framework.sh's show prints them (WU-IAENG-397).
+expect_line 'Sensitive paths touched: src/auth/two\nlines.js'
+
+risk_project rm-range-cr; sound_risk_map
+git commit -q -m "map"
+RM_BASE="$(git rev-parse HEAD)"
+index_path $'src/auth/car\rriage.js' && git commit -q -m "a module with a carriage return in its name"
+expect 1 "a path with a carriage return in its name is classified by its zone" -- bash "$CHECK_MAP" --range "$RM_BASE" HEAD .
+expect_line 'Sensitive paths touched: src/auth/car\rriage.js'
+
+# ...and a line inside the name is not a path of its own. This one is under
+# docs/ (routine); its second line alone would match "src/auth/*".
+risk_project rm-range-newline-whole; sound_risk_map
+git commit -q -m "map"
+RM_BASE="$(git rev-parse HEAD)"
+index_path $'docs/notes\nsrc/auth/x.md' && git commit -q -m "a note with a newline in its name"
+expect 0 "a line inside a name does not match a zone on its own" -- bash "$CHECK_MAP" --range "$RM_BASE" HEAD .
+expect_line "Files changed: 1 — highest change zone: routine"
+
+# ...nor does its first line decide alone. With a suffix glob, "notes/two"
+# matches only "*" (standard), while the whole name matches "notes/*.md"
+# (routine).
+risk_project rm-range-newline-first; sound_risk_map
+sed -i 's|- pattern: "docs/\*"|- pattern: "notes/*.md"|' .ia-engineering/risk-map.yml
+git add .ia-engineering/risk-map.yml && git commit -q -m "map"
+RM_BASE="$(git rev-parse HEAD)"
+index_path $'notes/two\nlines.md' && git commit -q -m "a note with a newline in its name"
+expect 0 "a name's first line alone does not decide its zone" -- bash "$CHECK_MAP" --range "$RM_BASE" HEAD .
+expect_line "Files changed: 1 — highest change zone: routine"
+
+# A leading space is part of the name: " src/auth/lead.js" lies under a
+# top-level directory named " src", so only "*" matches it.
+risk_project rm-range-lead-space; sound_risk_map
+git commit -q -m "map"
+RM_BASE="$(git rev-parse HEAD)"
+index_path ' src/auth/lead.js' && git commit -q -m "a module under a directory whose name starts with a space"
+expect 0 "a leading space is kept in a changed name" -- bash "$CHECK_MAP" --range "$RM_BASE" HEAD .
+expect_line "Files changed: 1 — highest change zone: standard"
+expect 0 "--explain keeps a leading space in a name" -- bash "$CHECK_MAP" --explain .
+expect_line " src/auth/lead.js standard"
+
+# A renamed file is classified by both its old and its new path, as
+# check-pr-size.sh already lists it.
+risk_project rm-range-rename; sound_risk_map
+git commit -q -m "map"
+RM_BASE="$(git rev-parse HEAD)"
+git mv src/auth/login.js docs/login.js && git commit -q -m "rename the module"
+expect 1 "a renamed file is classified by both its old and its new path" -- bash "$CHECK_MAP" --range "$RM_BASE" HEAD .
+expect_line "Files changed: 2 — highest change zone: sensitive"
+expect_line "Sensitive paths touched: src/auth/login.js"
+
+# A space was always read whole; pinned so the -z reading keeps it so.
+risk_project rm-range-space; sound_risk_map
+git commit -q -m "map"
+RM_BASE="$(git rev-parse HEAD)"
+echo x > "src/auth/two words.js" && git add -A && git commit -q -m "a module with a space in its name"
+expect 1 "a path with a space in its name is classified by its zone" -- bash "$CHECK_MAP" --range "$RM_BASE" HEAD .
+expect_line "Sensitive paths touched: src/auth/two words.js"
+
+# Validation reads the tracked names the same way. A zone whose only file has
+# such a name is live, and --explain prints the name as it is.
+risk_project rm-live-nonascii; sound_risk_map
+sed -i 's|- pattern: "docs/\*"|- pattern: "notes/*"|' .ia-engineering/risk-map.yml
+git add .ia-engineering/risk-map.yml
+index_path $'notes/d\303\251.md'
+expect 0 "a zone whose only tracked file has a non-ASCII name is live" -- bash "$CHECK_MAP" .
+expect_output "Risk Map is sound"
+expect 0 "--explain prints a non-ASCII name as it is, with its zone's level" -- bash "$CHECK_MAP" --explain .
+expect_line $'notes/d\303\251.md routine'
+
+# "notes/*.md" matches the whole name; neither of its two lines alone would.
+risk_project rm-live-newline; sound_risk_map
+sed -i 's|- pattern: "docs/\*"|- pattern: "notes/*.md"|' .ia-engineering/risk-map.yml
+git add .ia-engineering/risk-map.yml
+index_path $'notes/two\nlines.md'
+expect 0 "a zone whose only tracked file has a newline in its name is live" -- bash "$CHECK_MAP" .
+expect_output "Risk Map is sound"
+expect 0 "--explain prints a name with a newline on one line, at its whole name's level" -- bash "$CHECK_MAP" --explain .
+expect_line 'notes/two\nlines.md routine'
+
+# A trailing space is part of the name too: "notes/a.md " does not end in
+# ".md", so "notes/*.md" matches no tracked file.
+risk_project rm-live-trailing-space; sound_risk_map
+sed -i 's|- pattern: "docs/\*"|- pattern: "notes/*.md"|' .ia-engineering/risk-map.yml
+git add .ia-engineering/risk-map.yml
+index_path 'notes/a.md '
+expect 1 "a trailing space is kept in a tracked name" -- bash "$CHECK_MAP" .
+expect_output "zone 'notes/*.md' matches no tracked file"
+
+# The present-but-untracked advice reads the untracked names the same way.
+risk_project rm-untracked-nonascii; sound_risk_map
+sed -i 's|- pattern: "docs/\*"|- pattern: "staged-later/*"|' .ia-engineering/risk-map.yml
+mkdir -p staged-later; echo report > $'staged-later/r\303\251sum\303\251.md'   # deliberately NOT staged
+git add .ia-engineering/risk-map.yml
+expect 1 "a zone matching only an untracked non-ASCII file says stage it, not remove it" -- bash "$CHECK_MAP" .
+expect_output "not tracked yet"
+
 expect 2 "an unknown option is a usage error" -- bash "$CHECK_MAP" --nope .
 
 # ------------------------------------------- setup-project-bootstrap.sh -----
@@ -1509,24 +1734,55 @@ cat > "$SBP_BIN/gh" <<'FAKEGH'
 #!/usr/bin/env bash
 # Fake gh for setup-branch-protection.sh. A call with `--input -` saves its
 # body to $SBP_DATA/<api path with / as _>.json; the reads answer as a repo
-# whose branches exist, with no ruleset and auto-deletion already off.
+# whose branches exist, with no ruleset and auto-deletion already off. Since
+# WU-IAENG-433 the reads answer raw JSON, as `gh api` does with no filter: the
+# script reads every answer with jq itself, and a call with a filter is an
+# unexpected one. The branches are unprotected (404, as gh reports it), the
+# repository is public with main as its default branch, the GitHub Actions
+# app's id is 15368, and a read-back of a branch's required checks answers
+# what its PUT saved. A protection PUT with both `contexts` and `checks`, or
+# neither, is refused with a 422, as GitHub refuses it.
 printf '%s\n' "$*" >> "$SBP_DATA/calls"
 [ "${1:-}" = api ] || exit 90
 case "$*" in
   *"--input -"*)
     for a in "$@"; do case "$a" in repos/*) p="$a" ;; esac; done
-    cat > "$SBP_DATA/$(printf '%s' "$p" | tr '/' '_').json" ;;
-  *".delete_branch_on_merge"*) echo false ;;
-  "api repos/o/r/rulesets -q "*) : ;;
-  "api repos/o/r/branches/"*) : ;;
+    f="$SBP_DATA/$(printf '%s' "$p" | tr '/' '_').json"
+    cat > "$f"
+    # GitHub refuses a protection whose required_status_checks holds both
+    # contexts and checks, or neither (google/go-github#2276 and #2976,
+    # sigmavirus24/github3.py#1112): a 422, and nothing saved.
+    case "$p" in
+      */protection)
+        if ! jq -e '.required_status_checks as $r | $r == null or (($r | has("contexts")) != ($r | has("checks")))' \
+          "$f" > /dev/null 2>&1; then
+          rm -f "$f"
+          echo '{"message":"Invalid request.","status":"422"}'
+          echo 'gh: Invalid request. More than one subschema in "oneOf" matched. (HTTP 422)' >&2
+          exit 1
+        fi ;;
+    esac ;;
+  "api repos/o/r") echo '{"default_branch":"main","visibility":"public","delete_branch_on_merge":false}' ;;
+  "api apps/github-actions") echo '{"id":15368,"slug":"github-actions"}' ;;
+  "api repos/o/r/rulesets --paginate") echo '[]' ;;
+  "api repos/o/r/branches/"*"/protection/required_status_checks")
+    p="${2%/required_status_checks}"
+    jq -c '.required_status_checks' "$SBP_DATA/${p//\//_}.json" ;;
+  "api repos/o/r/branches/"*"/protection")
+    echo '{"message":"Branch not protected","status":"404"}'
+    echo 'gh: Branch not protected (HTTP 404)' >&2
+    exit 1 ;;
+  "api repos/o/r/branches/main" | "api repos/o/r/branches/develop") : ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 91 ;;
 esac
 FAKEGH
 chmod +x "$SBP_BIN/gh"
 
-# sbp_payload <file> — the body with all whitespace removed, so a case can
-# match a key and its value whatever the heredoc's indentation.
-sbp_payload() { tr -d ' \t\r\n' < "$SBP_DATA/$1"; }
+# sbp_payload <file> — the body with its spaces, tabs and line breaks removed,
+# so a case can match a key and its value whatever the heredoc's indentation.
+# A carriage return goes only where it ends a line (strip_eol_cr): one inside
+# a value the script sent is data, and stays visible to the case.
+sbp_payload() { strip_eol_cr < "$SBP_DATA/$1" | tr -d ' \t\n'; }
 
 # sbp_has <file> <needle> <description>
 sbp_has() {
@@ -1564,10 +1820,43 @@ fi
 
 # Off GitHub the script configures nothing and prints the checklist a human
 # follows; that checklist must not tell them to make develop strict either.
+#
+# "Nothing was changed" is checked, not taken from the message (issue #329):
+# the off-GitHub run must make no gh call at all. The shim's call log is
+# emptied first, and the GitHub run above must have filled it, or an empty log
+# afterwards would prove nothing.
+SBP_LOGGED=no
+[ -s "$SBP_DATA/calls" ] && SBP_LOGGED=yes
+: > "$SBP_DATA/calls"
 echo none > .ia-engineering/host
 expect 1 "setup-branch-protection.sh off GitHub prints the checklist and changes nothing" -- env PATH="$SBP_BIN:$PATH" SBP_DATA="$SBP_DATA" bash "$SBP"
 expect_output "require the branch to be up to date with its base before merging, on main"
 expect_output "and release/* only: NOT on develop"
+TOTAL=$((TOTAL + 1))
+if [ "$SBP_LOGGED" = yes ] && [ ! -s "$SBP_DATA/calls" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   off GitHub, setup-branch-protection.sh makes no gh call\n'
+else
+  printf '   FAIL off GitHub, setup-branch-protection.sh made a gh call, or the shim logged nothing on GitHub\n'
+  printf '        shim logged the GitHub run: %s; calls logged off GitHub:\n' "$SBP_LOGGED"
+  sed 's/^/        | /' "$SBP_DATA/calls"
+  FAILED=$((FAILED + 1))
+fi
+
+# strict_for() refuses a branch with no decided strict value, rather than
+# guessing one (issue #329). Its only caller loops over main and develop, so
+# no run of the script reaches the refusal; the function is extracted from the
+# script and called alone, as the validate-framework.sh functions are below.
+# release/* is the likely wrong addition to that loop: its ruleset sets strict.
+SBP_HARNESS="$WORK/sbp-strict-for.sh"
+{
+  echo 'set -uo pipefail'
+  sed -n '/^strict_for() {/,/^}/p' "$SBP"
+  cat <<'HARNESS'
+strict_for "$1"
+HARNESS
+} > "$SBP_HARNESS"
+expect 1 "strict_for refuses a branch with no decided strict value" -- bash "$SBP_HARNESS" release/v1.0.0
+expect_output "strict_for: no strict value decided for branch 'release/v1.0.0'"
 
 # ------------------------------------------------- generate-agents.sh -------
 #
@@ -2329,6 +2618,169 @@ write_wu_registry WU-DEMO-001 WU-DEMO-002
 msg415 "$WORK/git415.txt" "Work Unit: WU-DEMO-002"
 expect 0 "git commit <paths> resolves against the registry those paths stage" -- git commit -q -F "$WORK/git415.txt" Registry/work-units.yml x.txt
 expect 0 "and creates the commit" -- test "$(git rev-list --count HEAD)" = "$((N415 + 1))"
+
+# ---- a merge commit-msg cannot classify still has its claims checked (WU-IAENG-429) --
+#
+# Issue #408, case S4-24 of the v0.0.15 acceptance. On a merge it could not
+# classify, the hook printed "cannot classify this merge locally; CI will."
+# and exited 0 before any rule ran. `git merge --allow-unrelated-histories` is
+# such a merge: `git merge-tree` refuses unrelated histories and exits 128. So
+# `Work Unit: WU-DEMO-999` was merged locally while the Work Unit Exists check
+# refused the same commit, and an `Employee:` line naming no Employee passed
+# as well.
+#
+# Checking a claim needs no classification. Each expected verdict has one of
+# two sources:
+#   - A REFUSAL: the rule of the CI checks, which validate a claim present
+#     on a merge whatever the merge's kind (check-work-units.sh,
+#     SEC-IAENG-313-02; check-employee-trailers.sh). These are also the
+#     hook's own verdicts on a clean merge carrying the same lines (above).
+#   - An ACCEPTANCE of a merge with no Employee line, or with no claim: the
+#     design decision of WU-IAENG-429 (issue #408). The hook requires no
+#     trailer of a merge it cannot classify, and leaves that to CI. That
+#     verdict is not CI's: on unrelated histories, check-employee-trailers.sh
+#     cannot classify the merge either, and fails closed (exit 2) on one that
+#     carries no Employee line.
+# A merge with no claim is accepted with the warning, as before.
+
+section "git-hooks/commit-msg — a merge it cannot classify still has its claims checked (WU-IAENG-429, #408)"
+
+# orph429 — a branch `orph` whose root commit shares no history with main.
+# main is checked out again.
+orph429() {
+  git checkout -q --orphan orph
+  git rm -rqf .
+  echo other > other.txt && git add other.txt && git commit -q -m "chore: other root"
+  git checkout -q main
+}
+
+# msg429 <file> <line...> — a merge message, each line in a paragraph of its own.
+msg429() {
+  local f="$1" l
+  shift
+  {
+    printf 'Merge branch orph\n'
+    for l in "$@"; do printf '\n%s\n' "$l"; done
+  } > "$f"
+}
+
+mk415 cm429-unrelated
+orph429
+git merge -q --no-commit --no-ff --allow-unrelated-histories orph > /dev/null 2>&1
+# The premise, asserted: the hook's classifier cannot classify this merge. If a
+# later git merged unrelated histories by default, this section would fail
+# here rather than quietly test a merge the hook can classify.
+MT429=0
+git merge-tree --write-tree --no-messages HEAD orph > /dev/null 2>&1 || MT429=$?
+expect 0 "premise: git merge-tree exits above 1 on these unrelated histories (it exited $MT429)" -- test "$MT429" -gt 1
+
+msg429 "$WORK/m429.txt" "Work Unit: WU-DEMO-999"
+expect 1 "an unregistered Work Unit claim on a merge the hook cannot classify is refused (S4-24)" -- bash "$HOOK415" "$WORK/m429.txt"
+expect_output "claims 'WU-DEMO-999', which is not in the staged Registry/work-units.yml"
+expect_output "commit-msg: rejected — the 'Work Unit:' claim does not resolve"
+msg429 "$WORK/m429.txt" "Work Unit: WU-DEMO"
+expect 1 "a malformed Work Unit claim on the same merge is refused" -- bash "$HOOK415" "$WORK/m429.txt"
+expect_output "is empty or not a Work Unit id"
+msg429 "$WORK/m429.txt" "Work Unit: WU-DEMO-001" "Work Unit: WU-DEMO-001"
+expect 1 "two Work Unit claims on the same merge are refused" -- bash "$HOOK415" "$WORK/m429.txt"
+expect_output "rejected — 2 'Work Unit:' lines at column 0"
+msg429 "$WORK/m429.txt" "Employee: executor"
+expect 1 "an Employee line naming no Employee on the same merge is refused" -- bash "$HOOK415" "$WORK/m429.txt"
+expect_output "commit-msg: rejected — 'Employee: executor' is not a recognized Employee."
+msg429 "$WORK/m429.txt" "Work Unit: WU-DEMO-001"
+expect 0 "a registered claim on the same merge, with no Employee line, is accepted" -- bash "$HOOK415" "$WORK/m429.txt"
+expect_output "cannot classify this merge locally; CI will."
+msg429 "$WORK/m429.txt" "Work Unit: WU-DEMO-001" "Employee: DevOps Engineer"
+expect 0 "a registered claim and a valid Employee line on the same merge are accepted" -- bash "$HOOK415" "$WORK/m429.txt"
+msg429 "$WORK/m429.txt"
+expect 0 "the same merge with no claim is still accepted, with the warning" -- bash "$HOOK415" "$WORK/m429.txt"
+expect_output "cannot classify this merge locally; CI will."
+git merge --abort
+
+# Through git itself, hooks wired as install.sh wires them: S4-24's own
+# command. git keeps the merge in progress when commit-msg refuses it.
+git config core.hooksPath "$SCRIPTS/../git-hooks"
+H429="$(git rev-parse HEAD)"
+msg429 "$WORK/git429.txt" "Work Unit: WU-DEMO-999"
+expect 1 "git merge --allow-unrelated-histories refuses the unregistered claim (S4-24)" -- \
+  git merge --allow-unrelated-histories --no-ff -F "$WORK/git429.txt" orph
+expect_output "claims 'WU-DEMO-999', which is not in the staged Registry/work-units.yml"
+expect 0 "and creates no merge" -- test "$(git rev-parse HEAD)" = "$H429"
+git merge --abort
+msg429 "$WORK/git429.txt" "Work Unit: WU-DEMO-001"
+expect 0 "the same merge with a registered claim is created" -- \
+  git merge --allow-unrelated-histories --no-ff -F "$WORK/git429.txt" orph
+expect 0 "and its second parent is orph" -- test "$(git rev-parse HEAD^2)" = "$(git rev-parse orph)"
+
+# With no claim there is nothing to check, so no roster is looked up, as on a
+# clean merge and as before: a hook copied away from its framework, with no
+# roster to find, still accepts the merge, with the warning.
+new_repo cm429-no-roster
+orph429
+git merge -q --no-commit --no-ff --allow-unrelated-histories orph > /dev/null 2>&1
+msg429 "$WORK/m429.txt"
+expect 0 "the same merge with no claim needs no roster" -- env -u IAENG_REGISTRY -u IAENG_FRAMEWORK bash "$COPIED415" "$WORK/m429.txt"
+expect_output "cannot classify this merge locally; CI will."
+git merge --abort
+
+# Git older than 2.38 (#408 left it unverified; no such git was run here).
+# Its merge-tree has no --write-tree: the builtin calls usage() unless it is
+# given exactly three arguments, and usage() exits 129 (git v2.37.0,
+# builtin/merge-tree.c and usage.c). The hook gives it four, so every merge
+# of two parents is one it cannot classify. The shim answers merge-tree as
+# that git does and hands every other command to the real git. On such a git
+# an ordinary merge still has its claims checked.
+REAL_GIT429="$(command -v git)"
+mkdir -p "$WORK/shim-git237"
+cat > "$WORK/shim-git237/git" <<SHIM
+#!/usr/bin/env bash
+if [ "\$1" = "merge-tree" ]; then
+  echo "usage: git merge-tree <base-tree> <branch1> <branch2>" >&2
+  exit 129
+fi
+exec "$REAL_GIT429" "\$@"
+SHIM
+chmod +x "$WORK/shim-git237/git"
+
+mk415 cm429-old-git
+git checkout -qb side
+echo side > side.txt && git add -A && git commit -q -m "side work"
+git checkout -q main
+echo main > main.txt && git add -A && git commit -q -m "main work"
+git merge -q --no-commit --no-ff side > /dev/null 2>&1
+printf "Merge branch 'side'\n\nWork Unit: WU-DEMO-999\n" > "$WORK/m429.txt"
+expect 1 "git < 2.38 (merge-tree as it answers): an unregistered claim on an ordinary merge is refused" -- \
+  env PATH="$WORK/shim-git237:$PATH" bash "$HOOK415" "$WORK/m429.txt"
+expect_output "cannot classify this merge locally; CI will."
+expect_output "claims 'WU-DEMO-999', which is not in the staged Registry/work-units.yml"
+printf "Merge branch 'side'\n\nEmployee: executor\n" > "$WORK/m429.txt"
+expect 1 "git < 2.38: an Employee line naming no Employee on an ordinary merge is refused" -- \
+  env PATH="$WORK/shim-git237:$PATH" bash "$HOOK415" "$WORK/m429.txt"
+expect_output "cannot classify this merge locally; CI will."
+expect_output "commit-msg: rejected — 'Employee: executor' is not a recognized Employee."
+printf "Merge branch 'side'\n\nWork Unit: WU-DEMO-001\n" > "$WORK/m429.txt"
+expect 0 "git < 2.38: a registered claim on an ordinary merge is accepted, with the warning" -- \
+  env PATH="$WORK/shim-git237:$PATH" bash "$HOOK415" "$WORK/m429.txt"
+expect_output "cannot classify this merge locally; CI will."
+printf "Merge branch 'side'\n" > "$WORK/m429.txt"
+expect 0 "git < 2.38: an ordinary merge with no claim is accepted, with the warning" -- \
+  env PATH="$WORK/shim-git237:$PATH" bash "$HOOK415" "$WORK/m429.txt"
+expect_output "cannot classify this merge locally; CI will."
+git merge --abort
+
+# An ordinary commit, no merge in progress, still takes neither exit this
+# Work Unit changed: the clean-or-unknown exit for a message with no claim,
+# and the clean-or-unknown exit after Rule 4 for one with no Employee line
+# (PR #444 review, round 1). The oracle is Core/MAIN_AGENT_CONDUCT.md,
+# Dispatch Discipline: every commit names its Employee. Widening either exit
+# to every kind but `authored` would let these through.
+mk415 cm429-ordinary
+printf 'chore(x): an ordinary commit\n' > "$WORK/m429.txt"
+expect 1 "an ordinary commit with no claim at all is still refused for its missing Employee line" -- bash "$HOOK415" "$WORK/m429.txt"
+expect_output "commit-msg: rejected — missing 'Employee: <Name>' trailer."
+printf 'chore(x): an ordinary commit\n\nWork Unit: WU-DEMO-001\n' > "$WORK/m429.txt"
+expect 1 "an ordinary commit with a registered claim and no Employee line is still refused" -- bash "$HOOK415" "$WORK/m429.txt"
+expect_output "commit-msg: rejected — missing 'Employee: <Name>' trailer."
 
 # -------- check-work-units.sh --message: each refusal's reason (WU-IAENG-415) --
 #
@@ -3683,6 +4135,10 @@ expect 1 "the roster is a control path" -- "${CP_RUN[@]}" 'Registry/employees.ym
 expect 0 "another registry file is not" -- "${CP_RUN[@]}" 'Registry/work-units.yml\n'
 expect 1 "an allow file is a control path" -- "${CP_RUN[@]}" '.ia-engineering/suppression.allow\n'
 expect 1 "the risk map is a control path" -- "${CP_RUN[@]}" '.ia-engineering/risk-map.yml\n'
+expect 1 "the accepted drift entries are a control path (WU-IAENG-456)" -- "${CP_RUN[@]}" '.ia-engineering/drift-accepted.tsv\n'
+expect_output "control path touched: .ia-engineering/drift-accepted.tsv"
+expect 1 "... in any case spelling" -- "${CP_RUN[@]}" '.IA-Engineering/Drift-Accepted.TSV\n'
+expect 0 "... and a file merely named after them is not" -- "${CP_RUN[@]}" '.ia-engineering/drift-accepted.tsv.md\ndocs/drift-accepted.tsv\n'
 expect 1 "the root ignore file is a control path" -- "${CP_RUN[@]}" '.gitignore\n'
 expect 1 "the root attributes file is a control path" -- "${CP_RUN[@]}" '.gitattributes\n'
 expect 1 "an attributes file at depth is a control path" -- "${CP_RUN[@]}" 'vendor/lib/deep/.gitattributes\n'
@@ -4257,8 +4713,8 @@ for chain_name in Feature Review Architecture; do
   expect_output "ok${CHAIN_TAB}$chain_name Chain: diagram and Registry agree step for step"
 done
 
-tr -d '\r' < "$CHAIN_ROOT/Core/AGENT_CHAINS.md" > "$CHAIN_FIX/real.md"
-tr -d '\r' < "$CHAIN_ROOT/Registry/chains.yml" > "$CHAIN_FIX/real.yml"
+strip_eol_cr < "$CHAIN_ROOT/Core/AGENT_CHAINS.md" > "$CHAIN_FIX/real.md"
+strip_eol_cr < "$CHAIN_ROOT/Registry/chains.yml" > "$CHAIN_FIX/real.yml"
 awk '{ printf "%s\r\n", $0 }' "$CHAIN_FIX/real.md" > "$CHAIN_FIX/real-crlf.md"
 awk '{ printf "%s\r\n", $0 }' "$CHAIN_FIX/real.yml" > "$CHAIN_FIX/real-crlf.yml"
 CHAIN_CR="$(tr -cd '\r' < "$CHAIN_FIX/real-crlf.md" | wc -c | tr -d ' ')"
@@ -6608,7 +7064,7 @@ expect 0 "launcher: it runs Git for Windows' own bin\\bash.exe" -- \
   grep -qF '"%IAENG_GITROOT%\bin\bash.exe"' "$LAUNCHER"
 # Outside rem comments and echoed messages, `bash` may appear only as the
 # resolved bin\bash.exe.
-L_CODE="$(tr -d '\r' < "$LAUNCHER" 2>/dev/null \
+L_CODE="$(strip_eol_cr < "$LAUNCHER" 2>/dev/null \
   | grep -viE '^[[:space:]]*(@?rem|::|echo)([[:space:]]|$)')"
 expect 1 "launcher: no bare bash (PATH lookup reaches WSL in PowerShell and cmd)" -- \
   grep -iE '(^|[^\\a-z_.-])bash(\.exe)?([^a-z_.-]|$)' <<< "$L_CODE"
@@ -8687,6 +9143,98 @@ expect 0 "after the printed remedy, --check from the linked worktree is current 
 expect_output "git-hooks${T}current${T}core.hooksPath${T}$GHP_414b"
 cd "$WORK" || exit 1
 
+section "install.sh — the pre-commit probe counts only a refusal of its document (WU-IAENG-404, issue #348)"
+
+# install.sh stages iaeng-install-probe.xlsx in a throwaway index and runs the
+# installed pre-commit hook. It read any non-zero exit as a refusal, so a
+# scanner that could not evaluate (data-policy-scan.sh exit 2) and a hook that
+# could not find its scanner (exit 1, nothing scanned) were reported as a hook
+# that refuses a staged document, and install.sh exited 0. A refusal is now
+# exit 1 with the probe document refused in the hook's output; anything else
+# non-zero is a fault. Each fault case below failed on develop 5213806:
+# install.sh exited 0 and printed the refusal line.
+adopter_353 probe-404
+SCAN_404="ia-engineering/Adapters/scripts/data-policy-scan.sh"
+REAL_404="$WORK/probe-404-scanner"
+cp "$SCAN_404" "$REAL_404"
+REFUSES_404="pre-commit hook refuses a staged document (Standards/DATA_PROTECTION_STANDARD.md)"
+
+# The real scanner, a finding (exit 1) that names the probe document.
+expect 0 "the real scanner refuses the probe document: install.sh exits 0" -- bash "$INST_353"
+expect_output "$REFUSES_404"
+expect_no_output "the pre-commit hook could not evaluate" "a refusal of the probe document is not reported as a fault"
+
+# The real scanner where it cannot evaluate: its own die(), exit 2, as the
+# issue names it. The wrapper stands where the hook resolves the scanner.
+printf '#!/usr/bin/env bash\nGIT_DIR="%s" exec bash "%s" "$@"\n' "$WORK/probe-404-no-such-git-dir" "$REAL_404" > "$SCAN_404"
+chmod +x "$SCAN_404"
+rm -f "$WORK/probe-404-report.tsv"
+expect 1 "a scanner that could not evaluate (exit 2): install.sh exits 1" -- \
+  env IAENG_INSTALL_REPORT="$WORK/probe-404-report.tsv" bash "$INST_353"
+expect_output "the pre-commit hook could not evaluate a staged .xlsx document: exit 2, which is neither a refusal (1) nor an acceptance (0)"
+expect_output "It said: data-policy: not inside a git work tree"
+expect_no_output "$REFUSES_404" "a scanner that could not evaluate is not reported as a refusal"
+# A git-hooks fault record, which setup-project-bootstrap.sh counts as a hook
+# problem, not a bare warning (PR #422 review, CR F2).
+expect 0 "the fault is recorded as a git-hooks fault on the pre-commit hook" -- \
+  grep -qE -- "^git-hooks${T}fault${T}[^${T}]*/pre-commit${T}the pre-commit hook could not evaluate a staged \.xlsx document: exit 2," "$WORK/probe-404-report.tsv"
+
+# The scanner refused the document and then exited 2: the exit status is the
+# verdict (Check Convention, shell rule 1), and 2 says the scan did not finish.
+printf '#!/usr/bin/env bash\nbash "%s" "$@"\nexit 2\n' "$REAL_404" > "$SCAN_404"
+expect 1 "the probe document refused but the scanner exits 2: install.sh exits 1" -- bash "$INST_353"
+expect_output "the pre-commit hook could not evaluate a staged .xlsx document: exit 2, which is neither a refusal (1) nor an acceptance (0)"
+expect_output "It said: data-policy: REFUSED  iaeng-install-probe.xlsx"
+expect_no_output "$REFUSES_404" "a refusal line under exit 2 is not reported as a refusal"
+
+# The hook cannot find its scanner: it exits 1, the finding's code, having
+# scanned nothing. It refuses every commit and evaluates none.
+rm -f "$SCAN_404"
+expect 1 "the hook cannot locate its scanner (exit 1, nothing scanned): install.sh exits 1" -- bash "$INST_353"
+expect_output "the pre-commit hook could not evaluate a staged .xlsx document: exit 1, but its output does not refuse iaeng-install-probe.xlsx"
+expect_output "It said: pre-commit: rejected — cannot locate Adapters/scripts/data-policy-scan.sh."
+expect_no_output "$REFUSES_404" "a hook with no scanner is not reported as a refusal"
+
+# The quoted first line is the hook's own output, printed to the terminal:
+# its control characters become spaces, as in a record (SEC-IAENG-422-01).
+cat > "$SCAN_404" <<'EOF'
+#!/usr/bin/env bash
+printf '\033]0;PWNED\a\033[31mRED\n' >&2
+exit 2
+EOF
+chmod +x "$SCAN_404"
+expect 1 "a hook whose first line carries terminal escapes: install.sh exits 1" -- bash "$INST_353"
+expect_output "It said:  ]0;PWNED  [31mRED"
+expect_no_output $'\033' "no ESC from the hook's output reaches the terminal"
+expect_no_output $'\a' "no BEL from the hook's output reaches the terminal"
+
+# A refusal is of the probe document, by its whole name: a scanner that
+# refuses other documents only, one of them named with the probe's name as a
+# prefix, has not refused it (PR #422 review, QA Q3).
+cat > "$SCAN_404" <<'EOF'
+#!/usr/bin/env bash
+printf 'data-policy: REFUSED  other.xlsx\n    office document\n' >&2
+printf 'data-policy: REFUSED  iaeng-install-probe.xlsx.bak\n    office document\n' >&2
+exit 1
+EOF
+expect 1 "the scanner refuses other documents only (exit 1): install.sh exits 1" -- bash "$INST_353"
+expect_output "the pre-commit hook could not evaluate a staged .xlsx document: exit 1, but its output does not refuse iaeng-install-probe.xlsx"
+expect_no_output "$REFUSES_404" "a refusal of other documents is not reported as a refusal of the probe document"
+
+# Exit 0 stays what it was: the document accepted, here by an allow file that
+# names it, with the real scanner back in place.
+cp "$REAL_404" "$SCAN_404"
+chmod +x "$SCAN_404"
+mkdir -p .ia-engineering
+printf '^iaeng-install-probe\\.xlsx$\n' > .ia-engineering/data-policy.allow
+expect 1 "the probe document allowed (exit 0): install.sh exits 1" -- bash "$INST_353"
+expect_output "the pre-commit hook ACCEPTED a staged .xlsx document"
+expect_no_output "$REFUSES_404" "an accepted document is not reported as a refusal"
+rm -f .ia-engineering/data-policy.allow
+expect 0 "the allow file removed: the real scanner refuses the probe document again" -- bash "$INST_353"
+expect_output "$REFUSES_404"
+cd "$WORK" || exit 1
+
 section "setup-project-bootstrap.sh — the closing message names its cause (WU-IAENG-353, issue #262)"
 
 # DEF-IAENG-REL014-02: a re-run whose only problem is Adapter files that differ
@@ -8694,13 +9242,15 @@ section "setup-project-bootstrap.sh — the closing message names its cause (WU-
 adopter_353 boot-262-differs
 bash "$BOOT_353" generic >/dev/null 2>&1
 commit_353 "chore(adopt): install the Adapters"
+# Two workflows: the pull request template is the project's own once it
+# differs, kept and never a problem (WU-IAENG-445, issue #472).
 printf '# a local edit\n' >> .github/workflows/pr-validation.yml
-printf '\na local line\n' >> .github/PULL_REQUEST_TEMPLATE.md
+printf '# a local line\n' >> .github/workflows/data-policy.yml
 commit_353 "chore(ci): edit two installed Adapters"
 expect 1 "a re-run with two differing Adapters exits 1" -- bash "$BOOT_353" generic
 expect_output "2 installed file(s) differ from the framework's Adapter and were left untouched:"
 expect_output "      review: diff ia-engineering/Adapters/github-actions/pr-validation.yml .github/workflows/pr-validation.yml"
-expect_output "    .github/PULL_REQUEST_TEMPLATE.md"
+expect_output "    .github/workflows/data-policy.yml"
 expect_output "--force is the wrong tool for one file"
 expect_output "setup-project-bootstrap.sh --check"
 expect_output "commit-msg hook accepts a valid Employee trailer"
@@ -8715,6 +9265,118 @@ expect 1 "a first bootstrap over a shadowed project hook exits 1" -- bash "$BOOT
 expect_output "1 git hook problem(s)"
 expect_output "core.hooksPath now shadows"
 expect_no_output "differ from the framework's Adapter" "no differing-file wording when no file differs"
+
+section "setup-project-bootstrap.sh — the closing report follows the project it finds (issue #453, WU-IAENG-436)"
+
+# report_436 <label> — the closing report of a dry run in the repository the
+# shell is in. --dry-run writes nothing and still prints the report, which is
+# what is under test here; the exit status belongs to the install half and is
+# asserted elsewhere.
+report_436() {
+  TOTAL=$((TOTAL + 1))
+  LAST_OUTPUT="$(bash "$SCRIPTS/setup-project-bootstrap.sh" generic --dry-run 2>&1)"
+  if grep -qF -- "--- Remaining Coverage Checklist items" <<< "$LAST_OUTPUT"; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s: the closing report is printed\n' "$1"
+    return 0
+  fi
+  printf '   FAIL %s: no closing report\n' "$1"
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# A new project: no main on a remote and no CLAUDE.md. The report keeps the
+# lines a new project follows.
+new_repo boot-436-new
+report_436 "a new project"
+expect_output "git push -u origin main && git branch develop && git push -u origin develop"
+expect_output "  CLAUDE.md              from Templates/PROJECT_CLAUDE.md, before Onboarding Step 4"
+expect_output "  SESSION_STATE.md       after the adoption commit:"
+expect_no_output "never push it" "a new project is not told that main is on a remote"
+expect_no_output "already present: merge" "a new project is not told to merge into a CLAUDE.md it lacks"
+
+# An existing repository: main on a remote and a CLAUDE.md of its own. pre-push
+# refuses every update of that main, and a CLAUDE.md created from the template
+# could be copied over the project's own contract (#453).
+new_repo boot-436-existing
+git update-ref refs/remotes/origin/main HEAD
+printf '# Our contract\n' > CLAUDE.md
+report_436 "an existing repository"
+expect_output "  main + develop         main is already on a remote (origin/main): never push it, pre-push"
+expect_output "release (Workflows/ONBOARDING.md, The adoption route)"
+expect_no_output "git push -u origin main" "an existing repository is not told to push main"
+expect_output "  CLAUDE.md              already present: merge the Template block of Templates/PROJECT_CLAUDE.md"
+expect_output "into it, never copy the block over it (that file's section \"A project"
+expect_no_output "before Onboarding Step 4" "an existing CLAUDE.md is not created again from the template"
+expect_output "  SESSION_STATE.md       once the adoption's Pull Request is merged and develop pulled:"
+
+# .claude/CLAUDE.md is a project contract too: Claude Code reads either file.
+new_repo boot-436-dotclaude
+mkdir -p .claude
+printf '# Our contract\n' > .claude/CLAUDE.md
+report_436 "a project whose contract is .claude/CLAUDE.md"
+expect_output "  CLAUDE.md              already present: merge the Template block"
+
+# Only <remote>/main itself is main on a remote. A remote branch named
+# feature/main is not.
+new_repo boot-436-lookalike
+git update-ref refs/remotes/origin/feature/main HEAD
+report_436 "a remote branch feature/main only"
+expect_output "git push -u origin main && git branch develop && git push -u origin develop"
+expect_no_output "never push it" "origin/feature/main is not taken for main on a remote"
+
+# An existing repository whose default branch is master. The hooks, the checks
+# and Workflows/RELEASE.md name main, so the report names the branch and stops
+# at the Director instead of telling a new project to push main. The default
+# is read from <remote>/HEAD, which a clone records.
+new_repo boot-436-master
+git update-ref refs/remotes/origin/master HEAD
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
+report_436 "an existing repository whose default branch is master"
+expect_output "  main + develop         the remote's default branch is origin/master, not main: the hooks,"
+expect_output "Director's decision (Workflows/ONBOARDING.md, The adoption route)"
+expect_no_output "git push -u origin main" "a repository on master is not told to push main"
+expect_no_output "never push it" "a repository on master is not given the route that needs main"
+expect_output "  SESSION_STATE.md       once the adoption's Pull Request is merged and develop pulled:"
+
+# A default that is neither main nor master: only <remote>/HEAD can say so,
+# since the no-HEAD fallback below looks for master (review of PR #465, M3).
+new_repo boot-436-trunk
+git update-ref refs/remotes/origin/trunk HEAD
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+report_436 "an existing repository whose default branch is trunk"
+expect_output "  main + develop         the remote's default branch is origin/trunk, not main: the hooks,"
+expect_no_output "git push -u origin main" "a repository on trunk is not told to push main"
+
+# A clone made before its remote renamed master to main keeps origin/HEAD on
+# master, since git fetch does not move it. With origin/main present, the
+# report says how to refresh the record before anyone stops on it (m2).
+new_repo boot-436-stale-head
+git update-ref refs/remotes/origin/main HEAD
+git update-ref refs/remotes/origin/master HEAD
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
+report_436 "a stale origin/HEAD on master, with origin/main present"
+expect_output "origin/HEAD names origin/master, yet origin/main exists: run"
+expect_output "git remote set-head origin --auto, then this script again"
+expect_no_output "never push it" "a stale default is not taken for the route"
+
+# The same with no <remote>/HEAD recorded (a remote added by hand): a
+# <remote>/master with no <remote>/main is the default branch.
+new_repo boot-436-master-nohead
+git update-ref refs/remotes/origin/master HEAD
+report_436 "master on a remote with no <remote>/HEAD"
+expect_output "the remote's default branch is origin/master, not main"
+
+# A default branch of develop is part of the framework's model: with main on
+# the remote, the route applies.
+new_repo boot-436-default-develop
+git update-ref refs/remotes/origin/main HEAD
+git update-ref refs/remotes/origin/develop HEAD
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/develop
+report_436 "a default branch of develop, with main on the remote"
+expect_output "main is already on a remote (origin/main): never push it"
+expect_no_output "not main: the hooks" "a default of develop is not refused"
+cd "$WORK" || exit 1
 
 section "install-hooks.sh / install-skills.sh --check — the same decisions, reported, nothing written (WU-IAENG-357)"
 
@@ -8762,7 +9424,7 @@ SNAP_357A="$(snapshot_353)"
 expect 3 "install-hooks.sh --check without a settings.json is drift (exit 3)" -- bash "$HK_357" --check
 expect_output "settings${T}absent${T}.claude/settings.json${T}a run writes it from settings.example.json"
 expect_output "gitattributes${T}missing${T}.gitattributes${T}$HOOKS_RULE_357"
-expect_output "# install-hooks.sh --check: 2 to act on. 1 settings item(s): 1 absent; 0 hook entries; 0 statusLine(s); 1 .gitattributes rule(s): 1 missing; 0 fault(s). absent/missing: re-run $HK_357 without --force"
+expect_output "# install-hooks.sh --check: 2 to act on. 1 settings item(s): 1 absent; 0 hook entries; 0 statusLine(s); 0 permission rule(s); 1 .gitattributes rule(s): 1 missing; 0 fault(s). absent/missing: re-run $HK_357 without --force"
 expect 3 "install-skills.sh --check without skills is drift (exit 3)" -- bash "$SK_357" --check
 expect_output "skill${T}absent${T}.claude/skills/dashboard${T}ia-engineering/Adapters/ai-runtimes/claude-code/skills/dashboard"
 expect_output "skill${T}absent${T}.claude/skills/create-project${T}"
@@ -8788,7 +9450,7 @@ expect 0 "install-hooks.sh --check on an installed project exits 0" -- bash "$HK
 expect_output "settings${T}current${T}.claude/settings.json${T}the template, rendered for framework root ia-engineering"
 expect_output "hook${T}present${T}.claude/settings.json${T}PreToolUse [Bash]: block-escape-hatches.sh"
 expect_output "hook${T}present${T}.claude/settings.json${T}Stop: dashboard-refresh.sh"
-expect_output "# install-hooks.sh --check: 0 to act on. 1 settings item(s): 1 current; 8 hook entries: 8 present; 1 statusLine(s): 1 present; 1 .gitattributes rule(s): 1 present; 0 fault(s)."
+expect_output "# install-hooks.sh --check: 0 to act on. 1 settings item(s): 1 current; 8 hook entries: 8 present; 1 statusLine(s): 1 present; 1 permission rule(s): 1 present; 1 .gitattributes rule(s): 1 present; 0 fault(s)."
 expect_output "statusline${T}present${T}.claude/settings.json${T}context-statusline.sh"
 expect 0 "install-hooks.sh --check --quiet on an installed project exits 0" -- bash "$HK_357" --check --quiet
 expect_empty_357 "install-hooks.sh --check --quiet prints nothing when nothing needs acting on"
@@ -8845,7 +9507,7 @@ jq_edit_357 '.hooks.Stop |= map(select([.hooks[].command] | any(test("dashboard-
 expect 3 "a missing framework entry alone is drift (exit 3)" -- bash "$HK_357" --check
 expect_output "settings${T}customized${T}.claude/settings.json"
 expect_output "hook${T}absent${T}.claude/settings.json${T}Stop: dashboard-refresh.sh"
-expect_output "# install-hooks.sh --check: 1 to act on. 1 settings item(s): 1 customized; 8 hook entries: 7 present, 1 absent; 1 statusLine(s): 1 present; 1 .gitattributes rule(s): 1 present; 0 fault(s). absent/missing:"
+expect_output "# install-hooks.sh --check: 1 to act on. 1 settings item(s): 1 customized; 8 hook entries: 7 present, 1 absent; 1 statusLine(s): 1 present; 1 permission rule(s): 1 present; 1 .gitattributes rule(s): 1 present; 0 fault(s). absent/missing:"
 expect 3 "--check --quiet keeps the missing entry" -- bash "$HK_357" --check --quiet
 expect_output "hook${T}absent${T}.claude/settings.json${T}Stop: dashboard-refresh.sh"
 expect_no_output "${T}present${T}" "--check --quiet leaves out the present entries"
@@ -8939,7 +9601,9 @@ git checkout -q -- .claude .gitattributes
 # --- faults: never read as current ------------------------------------------------
 printf '{ "hooks": { "Stop": [ }' > .claude/settings.json
 expect 1 "a settings.json that is not JSON is a fault (exit 1)" -- bash "$HK_357" --check
-expect_output "settings${T}fault${T}.claude/settings.json${T}it is not one JSON object with an object 'hooks'"
+# The reason names jq's own parse error (WU-IAENG-437), whose wording is
+# jq's and differs between versions: only the reason's fixed start is matched.
+expect_output "settings${T}fault${T}.claude/settings.json${T}jq cannot read it as JSON ("
 expect_output "1 fault(s). fault: read the fault record(s)"
 expect 1 "--check --quiet keeps the fault" -- bash "$HK_357" --check --quiet
 expect_output "settings${T}fault${T}"
@@ -8999,6 +9663,17 @@ new_repo fw-358
 cp -R "$SCRIPTS/.." ./Adapters
 cp -R "$SCRIPTS/../../Registry" ./Registry
 cp "$SCRIPTS/../../.gitattributes" ./.gitattributes
+# The drift check compares the Employees' agents too (WU-IAENG-434), so the
+# fixture holds the Employee definitions, with a roster of one Employee to
+# keep each generation short, and install_358 generates the agents, as the
+# fresh-clone procedure does. An installed adopter is clean only with them.
+cp -R "$SCRIPTS/../../Employees" ./Employees
+awk '/^  - name: /{ seen = 1; keep = ($0 == "  - name: DevOps Engineer") } !seen || keep' \
+  "$SCRIPTS/../../Registry/employees.yml" > Registry/employees.yml
+# Every agent states the one-suite rule read from the brief template
+# (WU-IAENG-453): a generation needs that template.
+mkdir -p Templates
+cp "$SCRIPTS/../../Templates/EMPLOYEE_BRIEF.md" Templates/EMPLOYEE_BRIEF.md
 head -n 60 Adapters/github-actions/pr-validation.yml > "$V1_358/pr-validation.yml"
 head -n 8 Adapters/ai-runtimes/claude-code/skills/dashboard/SKILL.md > "$V1_358/SKILL.md"
 cp "$V1_358/pr-validation.yml" Adapters/github-actions/pr-validation.yml
@@ -9031,6 +9706,7 @@ install_358() {
   bash ./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh generic >/dev/null 2>&1
   bash ./ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh >/dev/null 2>&1
   bash ./ia-engineering/Adapters/ai-runtimes/claude-code/install-skills.sh >/dev/null 2>&1
+  bash ./ia-engineering/Adapters/ai-runtimes/generate-agents.sh >/dev/null 2>&1
 }
 
 # fields_358 — every record line of the previous output has four fields.
@@ -9071,6 +9747,11 @@ git -C ia-engineering checkout -q v2
 expect 0 "an upgrade checked out but not committed" -- bash "$DRIFT_358" --format tsv
 expect_output "version${T}uncommitted${T}ia-engineering${T}the checkout is not the commit the project recorded (gitlink +)"
 git add ia-engineering && commit_353 "chore(adopt): upgrade the framework to v2"
+# The agents are regenerated, as the upgrade note says: since WU-IAENG-445
+# (#471) each records the framework commit it was generated from, so the one
+# generated at v1 is stale at v2. That case has its own section; this one
+# keeps to the version and the files.
+bash ./ia-engineering/Adapters/ai-runtimes/generate-agents.sh >/dev/null 2>&1
 
 expect 1 "DEF-01: after the upgrade, --strict reports drift (exit 1)" -- bash "$DRIFT_358" --format tsv --strict
 expect_output "version${T}tagged${T}ia-engineering${T}v2 ("
@@ -9129,12 +9810,12 @@ git checkout -q -- .github/ISSUE_TEMPLATE/config.yml
 # The statusline records of install-hooks.sh --check (WU-IAENG-379): absent
 # is drift; a project statusLine kept unwrapped, or one in settings.local.json
 # that shadows the project's, is information and adds nothing to act on.
-jq 'del(.statusLine)' .claude/settings.json | tr -d '\r' > st.tmp && mv st.tmp .claude/settings.json
+jq 'del(.statusLine)' .claude/settings.json | strip_eol_cr > st.tmp && mv st.tmp .claude/settings.json
 expect 1 "a settings.json without the statusLine is drift" -- bash "$DRIFT_358" --format tsv --strict
 expect_output "config${T}absent${T}statusLine: context-statusline.sh${T}re-run ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh: it installs the context statusLine"
 expect_output "# check-framework-drift: 5 to act on, 0 indeterminate."
 git checkout -q -- .claude/settings.json
-jq '.statusLine = {type: "command", command: "Write-Output hi", shell: "powershell"}' .claude/settings.json | tr -d '\r' > st.tmp && mv st.tmp .claude/settings.json
+jq '.statusLine = {type: "command", command: "Write-Output hi", shell: "powershell"}' .claude/settings.json | strip_eol_cr > st.tmp && mv st.tmp .claude/settings.json
 expect 1 "a PowerShell project statusLine kept unwrapped is information" -- bash "$DRIFT_358" --format tsv --strict
 expect_output "config${T}near-miss${T}statusLine: the project statusLine is kept as it is (it runs under powershell)"
 expect_output "# check-framework-drift: 4 to act on, 0 indeterminate."
@@ -9144,6 +9825,27 @@ expect 1 "a statusLine in settings.local.json is information, not drift" -- bash
 expect_output "config${T}near-miss${T}.claude/settings.local.json: statusLine echo mine: Claude Code runs this one instead"
 expect_output "# check-framework-drift: 4 to act on, 0 indeterminate."
 rm -f .claude/settings.local.json
+
+# The permission records of install-hooks.sh --check (WU-IAENG-458): present
+# is named by its rule; absent is drift, with the re-run remedy, never the
+# subject a missing settings.json gets; an allow rule for the denied tool is
+# information and adds nothing to act on.
+jq '.permissions.deny -= ["PowerShell"]' .claude/settings.json | strip_eol_cr > st.tmp && mv st.tmp .claude/settings.json
+expect 1 "a settings.json without the PowerShell deny is drift" -- bash "$DRIFT_358" --format tsv --strict
+expect_output "config${T}absent${T}permissions.deny: PowerShell${T}re-run ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh: it adds the rule and keeps the project's other permissions"
+expect_no_output "config${T}absent${T}.claude/settings.json${T}" "a missing rule is not reported as a missing settings.json"
+expect_output "# check-framework-drift: 5 to act on, 0 indeterminate."
+expect 0 "the text format names the rule, with the re-run remedy" -- bash "$DRIFT_358"
+expect_output "  config  absent         permissions.deny: PowerShell"
+expect_output "          -> re-run ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh: it adds the rule"
+git checkout -q -- .claude/settings.json
+jq '.permissions.allow = ["PowerShell(Get-*)"]' .claude/settings.json | strip_eol_cr > st.tmp && mv st.tmp .claude/settings.json
+expect 1 "an allow rule for the denied PowerShell tool is information" -- bash "$DRIFT_358" --format tsv --strict
+expect_output "config${T}near-miss${T}permissions.allow: PowerShell(Get-*)  (the framework denies the PowerShell tool"
+expect_output "${T}information: the project's rule is kept, and has no effect while the deny is there"
+expect_output "config${T}present${T}permissions.deny: PowerShell${T}"
+expect_output "# check-framework-drift: 4 to act on, 0 indeterminate."
+git checkout -q -- .claude/settings.json
 
 # --- the framework off a tag ----------------------------------------------------------
 # On a side branch of the framework, so the adopters below still see v2 as
@@ -9224,7 +9926,7 @@ cat > .claude/settings.local.json <<'EOF'
 EOF
 expect 1 "a broken path in settings.local.json is drift" -- bash "$DRIFT_358" --format tsv --strict
 expect_output "path${T}ok${T}.claude/hooks/mine.sh${T}"
-expect_output "path${T}broken${T}.claude/hooks/gone.sh${T}not found; named by .claude/settings.local.json (hooks.Stop.0.hooks.1.command)."
+expect_output "path${T}broken${T}.claude/hooks/gone.sh${T}not found; the hook fails, so its check is silently off; named by .claude/settings.local.json (hooks.Stop.0.hooks.1.command)."
 expect_output "path${T}unresolved${T}jq${T}a command looked up on PATH"
 expect_output "path${T}unresolved${T}(inline code)${T}"
 expect_output "path${T}broken${T}.claude/hooks/x [31m FORGED file current.sh${T}"
@@ -9242,7 +9944,7 @@ rm .claude/settings.local.json
 # A hook script deleted from the framework, then the submodule moved.
 mv ia-engineering/Adapters/ai-runtimes/claude-code/hooks/stop-gate.sh stop-gate.moved
 expect 1 "a framework hook script that is gone is a broken path" -- bash "$DRIFT_358" --format tsv --strict
-expect_output "path${T}broken${T}ia-engineering/Adapters/ai-runtimes/claude-code/hooks/stop-gate.sh${T}not found; named by .claude/settings.json"
+expect_output "path${T}broken${T}ia-engineering/Adapters/ai-runtimes/claude-code/hooks/stop-gate.sh${T}not found; the hook fails, so its check is silently off; named by .claude/settings.json"
 mv stop-gate.moved ia-engineering/Adapters/ai-runtimes/claude-code/hooks/stop-gate.sh
 mv ia-engineering ia-moved
 expect 0 "a renamed submodule breaks every framework path" -- bash ./ia-moved/Adapters/scripts/check-framework-drift.sh --format tsv
@@ -10132,13 +10834,17 @@ block_end
 
 # --- release.sh check, condition 5. The other conditions fail in a fixture
 # (no host, no validator, not develop), so the exit is 1 throughout and each
-# case reads condition 5's own line.
+# case reads condition 5's own line. A failing case also reads that the "all
+# accounted for" ok line is absent: without its "nothing missing" guard, the
+# report printed it beside the failure and every case still passed (QA
+# Engineer, PR #496 round 2, Note 2).
 frag_release_repo frag-cond5
 printf '### Added\n\n- x\n' > changelog.d/WU-T-2.md
 git add -A && git commit -q -m "fixture"
 expect 1 "condition 5: a Work Unit with no fragment and only a mention in the section fails" -- \
   bash Adapters/scripts/release.sh check --milestone Testing
 expect_output "1 of 3 Work Units for 'Testing' have no changelog fragment, entry or exemption: WU-T-3"
+expect_output_absent "Work Units for 'Testing' accounted for"
 
 printf 'No changelog entry: tests only\n' > changelog.d/WU-T-3.md
 git add -A && git commit -q -m "fixture: exemption"
@@ -10176,12 +10882,239 @@ expect 1 "condition 5: a wrapped bullet's first-line group, an empty-reason and 
   bash Adapters/scripts/release.sh check --milestone Testing
 expect_output "2 of 3 Work Units for 'Testing' have no changelog fragment, entry or exemption: WU-T-2 WU-T-3"
 
+# Without changelog.d/ the section alone accounts (Workflows/RELEASE.md Step
+# 2: a repository without it writes CHANGELOG.md directly). WU-T-1 is named
+# there; WU-T-2 and WU-T-3 are not, so the condition still fails, and names
+# them (WU-IAENG-447: before, the missing directory was the whole verdict).
+# This fixture fails other conditions too (no origin, no validator), so its
+# exit 1 says nothing about condition 5: the line is read with its "FAIL  "
+# prefix. Without it, the case passed with that line turned into an ok
+# (Code Reviewer, PR #496, mutant M8b).
 frag_release_repo frag-cond5-nodir
 rm -rf changelog.d
 git add -A && git commit -q -m "fixture"
-expect 1 "condition 5: a missing changelog.d/ is a failure, not a pass" -- \
+expect 1 "condition 5 without changelog.d/: Work Units not named in the section fail it" -- \
   bash Adapters/scripts/release.sh check --milestone Testing
-expect_output "FAIL  changelog.d/ is missing"
+expect_output "FAIL  2 of 3 Work Units for 'Testing' are not named in '## [Unreleased] - Testing': WU-T-2 WU-T-3"
+expect_output_absent "FAIL  changelog.d/ is missing"
+
+# --- release.sh in an adopting project (WU-IAENG-447, issue #469). The
+# framework is a SUBMODULE at ia-engineering/, as Workflows/ONBOARDING.md
+# installs it, and release.sh runs the way an adopter runs it: by the
+# relative path ./ia-engineering/Adapters/scripts/release.sh, from the
+# project's root. Before the fix the script took the framework's directory
+# as the repository under release, so it reviewed the submodule (a detached
+# HEAD, the framework's VERSION.md and milestone) and never the project. Its
+# host lookup recomputed its own directory from that relative path after
+# changing directory, and reported resolve-host.sh missing.
+#
+# The fixture framework has its own version (v9.9.9) and an unreleased
+# milestone (FrameworkNext), so a check that reviews the framework says so in
+# its output. Its validate-framework.sh passes only when run from the
+# framework's root, which is where the adopter's Framework Validation check
+# runs it.
+
+section "release.sh in an adopting project — the project's release, not the framework's (WU-IAENG-447, #469)"
+
+new_repo fw-447
+mkdir -p Adapters/scripts Registry
+cp "$SCRIPTS/release.sh" "$FRAG_PARSER" "$SCRIPTS/resolve-host.sh" Adapters/scripts/
+cp -R "$SCRIPTS/hosts" Adapters/scripts/hosts
+cat > Adapters/scripts/validate-framework.sh <<'EOF'
+#!/usr/bin/env bash
+# Fixture: passes only when run from the framework's root.
+[ -f Adapters/scripts/release.sh ] && grep -q '^\*\*v9\.9\.9\*\*$' VERSION.md
+EOF
+# The fixture's host answers as a forge with green CI and no open defect
+# would, so a project that meets every condition passes Step 1 outright and
+# the closing line can be read. The rules stay release.sh's own.
+printf '#!/usr/bin/env bash\necho success\n' > Adapters/scripts/hosts/none/ci-conclusion.sh
+printf '#!/usr/bin/env bash\nexit 0\n' > Adapters/scripts/hosts/none/open-bugs.sh
+printf '# Version\n\n**v9.9.9**\n' > VERSION.md
+printf '# Changelog\n\n## [9.9.9] - Framework\n\n### Added\n\n- a line (WU-F-0)\n- another line (WU-F-0)\n' > CHANGELOG.md
+printf 'work_units:\n  - id: WU-F-1\n    employee: Release Manager\n    title: t\n    milestone: FrameworkNext\n' > Registry/work-units.yml
+git add -A && git commit -q -m "framework fixture"
+FW_447="$PWD"
+
+# adopter_447 <name> — a project whose main predates the adoption, on a
+# develop that holds the fixture framework as a submodule and two Bootstrap
+# Work Units, with a bare origin; leaves the shell inside it.
+adopter_447() {
+  new_repo "$1"
+  git init -q --bare "$WORK/$1-origin.git"
+  git remote add origin "$WORK/$1-origin.git"
+  git switch -q -c develop
+  git -c protocol.file.allow=always submodule add -q "$FW_447" ia-engineering >/dev/null 2>&1
+  mkdir -p Registry
+  printf 'work_units:\n' > Registry/work-units.yml
+  local id
+  for id in WU-P-1 WU-P-2; do
+    printf '  - id: %s\n    employee: DevOps Engineer\n    title: t\n    milestone: Bootstrap\n' "$id" >> Registry/work-units.yml
+  done
+  git add -A
+  git commit -q -m "chore(adoption): adopt
+
+Work Unit: WU-P-1
+
+Employee: DevOps Engineer"
+  echo "# Project" > CLAUDE.md
+  git add -A
+  git commit -q -m "docs(adoption): CLAUDE.md
+
+Work Unit: WU-P-2
+
+Employee: DevOps Engineer"
+}
+
+# rel_447_first_changelog — the CHANGELOG.md an adopting project writes before
+# its first release: no version section yet, its Bootstrap Work Units named.
+rel_447_first_changelog() {
+  cat > CHANGELOG.md <<'EOF'
+# Changelog
+
+## [Unreleased] - Bootstrap
+
+### Added
+
+- IA Engineering adopted (WU-P-1)
+- CLAUDE.md (WU-P-2)
+EOF
+  git add -A && git commit -q -m "docs: start the changelog"
+  git push -q origin develop > /dev/null 2>&1
+}
+
+adopter_447 rel-447-first
+rel_447_first_changelog
+REL_447_ROOT="$(cd "$(git rev-parse --show-toplevel)" && pwd)"
+expect 0 "adopter, first release, Step 1: release.sh run from the project root passes" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check
+expect_line "Repository: $REL_447_ROOT"
+expect_output "Framework:  "
+expect_line "   ok    on develop"
+expect_line "   ok    in sync with origin/develop"
+expect_output "no version released yet"
+expect_output "Ready for Step 2, the first release's"
+expect_output_absent "could not read the current version"
+expect_output "all 2 registered Work Units for 'Bootstrap' are on develop"
+expect_output "all 2 Work Units for 'Bootstrap' named in '## [Unreleased] - Bootstrap'"
+expect_output_absent "resolve-host.sh is missing"
+expect_output "ok    validate-framework.sh passes"
+expect_output_absent "v9.9.9"
+expect_output_absent "FrameworkNext"
+
+# From a subdirectory of the project, the same project.
+mkdir -p sub
+cd sub || exit 1
+expect 0 "adopter: release.sh run from a subdirectory reviews the same project" -- \
+  bash ../ia-engineering/Adapters/scripts/release.sh check
+expect_line "Repository: $REL_447_ROOT"
+expect_output_absent "resolve-host.sh is missing"
+cd .. || exit 1
+rmdir sub
+
+# The two relaxed readings keep their failures. Each case below is this same
+# project, which passed above, with one thing changed, so its exit 1 and the
+# single unmet condition can come only from the reading under test. Without
+# them, either reading could pass everything and no case would notice (Code
+# Reviewer, PR #496, mutants M8b and M2b).
+#
+# No changelog.d/: a merged Work Unit that the section does not name fails
+# condition 5, and the release is not ready. No "all named" ok line may say
+# otherwise beside that failure: without the "nothing missing" guard on that
+# line, the report printed both, and every case still passed (QA Engineer and
+# Code Reviewer, PR #496 round 2, mutant M12). The string cannot match the
+# FAIL line, which reads "are not named in".
+sed '/(WU-P-2)$/d' CHANGELOG.md > CHANGELOG.tmp && mv CHANGELOG.tmp CHANGELOG.md
+git add -A && git commit -q -m "fixture: WU-P-2 not named"
+git push -q origin develop > /dev/null 2>&1
+expect 1 "adopter, first release: a Work Unit the section does not name fails Step 1" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check
+expect_output "FAIL  1 of 2 Work Units for 'Bootstrap' are not named in '## [Unreleased] - Bootstrap': WU-P-2"
+expect_output_absent "Work Units for 'Bootstrap' named in"
+expect_line "   1 condition(s) not met."
+expect_output_absent "Ready for Step 2"
+rel_447_first_changelog
+
+# A VERSION.md whose version cannot be read is not a first release, even with
+# no version section yet: only an absent VERSION.md is.
+printf '# Version\n\nv0.1.0\n' > VERSION.md
+git add -A && git commit -q -m "fixture: VERSION.md without its version line"
+git push -q origin develop > /dev/null 2>&1
+expect 1 "adopter, first release: a VERSION.md with no **vX.Y.Z** line fails Step 1" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check
+expect_line "   FAIL  could not read the current version from VERSION.md"
+expect_line "   1 condition(s) not met."
+expect_output_absent "no version released yet"
+rm VERSION.md
+git add -A && git commit -q -m "fixture: VERSION.md removed"
+git push -q origin develop > /dev/null 2>&1
+
+# Step 2 of the first release: VERSION.md created, the section versioned.
+printf '# Version\n\n**v0.1.0**\n' > VERSION.md
+sed 's/^## \[Unreleased\] - Bootstrap$/## [0.1.0] - Bootstrap/' CHANGELOG.md > CHANGELOG.tmp && mv CHANGELOG.tmp CHANGELOG.md
+git add -A && git commit -q -m "chore(release): v0.1.0"
+git push -q origin develop > /dev/null 2>&1
+expect 0 "adopter, first release, after Step 2: the project's version and section" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check --milestone Bootstrap
+expect_output "ok    VERSION.md says v0.1.0"
+expect_output "ok    CHANGELOG.md section for v0.1.0 present"
+expect_output "all 2 Work Units for 'Bootstrap' named in '## [0.1.0] - Bootstrap'"
+expect_output "Ready for Step 3"
+expect_output_absent "no version released yet"
+
+# Without --milestone the versioned section marks Bootstrap released, as it
+# does for any milestone after its bump, and the check says so.
+expect 0 "adopter, after Step 2, without --milestone" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check
+expect_output "every registry milestone already has a CHANGELOG.md section"
+
+# A VERSION.md that cannot be read is still a failure once a version section
+# exists: the first-release reading applies only before any.
+rm VERSION.md
+git add -A && git commit -q -m "fixture: VERSION.md lost"
+expect 1 "adopter: no VERSION.md after a version section is a failure" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check --milestone Bootstrap
+expect_output "FAIL  could not read the current version from VERSION.md"
+
+# No CHANGELOG.md: reported, and the check runs to its result. The
+# first-release reading needs a CHANGELOG.md with no version section; a
+# missing one is not that, and no "ok" line may say otherwise beside the
+# failure (Code Reviewer, PR #496, mutant M2c).
+adopter_447 rel-447-nochangelog
+expect 1 "adopter: no CHANGELOG.md is reported and the check runs to its result" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check
+expect_output "FAIL  CHANGELOG.md is missing"
+expect_output_absent "unbound variable"
+expect_output "condition(s) not met"
+expect_output_absent "no version released yet"
+
+# The same in the framework's own layout: before the fix the derivation left
+# n_unreleased unset and `set -u` stopped the run mid-report.
+frag_release_repo frag-447-nochangelog
+rm CHANGELOG.md
+git add -A && git commit -q -m "fixture: no CHANGELOG.md"
+expect 1 "no CHANGELOG.md: the check runs to its result instead of stopping on an unset variable" -- \
+  bash Adapters/scripts/release.sh check
+expect_output_absent "unbound variable"
+expect_output "condition(s) not met"
+expect_output "FAIL  cannot determine which milestone is being released: Registry/work-units.yml or CHANGELOG.md is missing"
+expect_output_absent "no version released yet"
+# The framework's own layout names no separate framework directory.
+expect_output_absent "Framework:  "
+
+# A framework copied into the project rather than added as a submodule
+# (Workflows/ONBOARDING.md Step 1 item 1): the project is still the one
+# released.
+new_repo rel-447-copied
+git switch -q -c develop
+git -C "$FW_447" archive --prefix=ia-engineering/ HEAD | tar -xf -
+rel_447_first_changelog
+REL_447_COPY="$(cd "$(git rev-parse --show-toplevel)" && pwd)"
+expect 1 "adopter with a copied framework: the project is released" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check
+expect_line "Repository: $REL_447_COPY"
+expect_line "   ok    on develop"
+expect_output_absent "v9.9.9"
 
 # --- The Pull Request early warning, on a real history.
 new_repo frag-advisory
@@ -10607,6 +11540,282 @@ sed -i "s/\$/${CR389}/" .ia-engineering/risk-map.yml && git add -A
 expect 0 "check-risk-map: a CRLF map is still sound" -- bash "$MAP389" .
 expect_output "Risk Map is sound"
 
+# ---------- refusal messages: a carriage return in a value is shown as \r ---
+#
+# The cases above refuse a value with a carriage return inside it. The
+# refusal printed that value raw, so in a terminal or a CI log the carriage
+# return sent the cursor back to the start of the line, the rest of the
+# message overwrote the beginning, and the byte that caused the refusal was
+# not visible (issue #337, from the Code Reviewer on #336). Each refusal now
+# prints it as the two characters \r, and only the message changes: the
+# refusals above still compare the raw bytes.
+#
+# The expected lines are each check's refusal text, which this change leaves
+# as it was, with the value spelt as issue #337 specifies: the carriage return
+# as \r. expect_line matches the whole line, so a raw carriage return anywhere
+# in it fails the case, and expect_no_output checks that none is printed on
+# any other line. The check scripts print `::error::` instead of their own
+# prefix when GITHUB_ACTIONS is set, as it is in CI, so each case sets it
+# explicitly: empty for the local form, true for the annotation form.
+
+section "refusal messages show a carriage return inside a value as \\r (WU-IAENG-395, #337)"
+
+VCR395='\r'
+
+# --- git-hooks/commit-msg: the Employee value, the subject, and the Work
+# Unit value its check-work-units.sh --message call refuses
+new_repo cr395-hook
+write_employee_roster "Platform Engineer" "Release Manager"
+write_wu_registry WU-TEST-001
+git add -A && git commit -q -m "registry"
+printf 'fix(cr): x\n\nWork Unit: WU-TEST-001\n\nEmployee: Platform Engi\rneer\n' > msg-emp.txt
+expect 1 "commit-msg: a refused Employee value with a carriage return inside it" -- env GITHUB_ACTIONS= bash "$HOOK389" msg-emp.txt
+expect_line "commit-msg: rejected — 'Employee: Platform Engi${VCR395}neer' is not a recognized Employee."
+expect_no_output "$CR389" "no raw carriage return is printed"
+printf 'fix\r(cr): x\n\nWork Unit: WU-TEST-001\n\nEmployee: Platform Engineer\n' > msg-subject.txt
+expect 1 "commit-msg: a refused subject with a carriage return inside it" -- env GITHUB_ACTIONS= bash "$HOOK389" msg-subject.txt
+expect_line "  Got: fix${VCR395}(cr): x"
+expect_no_output "$CR389" "no raw carriage return is printed"
+printf 'fix(cr): x\n\nWork Unit: WU-TEST-0\r01\n\nEmployee: Platform Engineer\n' > msg-wu.txt
+expect 1 "commit-msg: a refused Work Unit value with a carriage return inside it" -- env GITHUB_ACTIONS= bash "$HOOK389" msg-wu.txt
+expect_line "check-work-units: ERROR: This commit message has a 'Work Unit:' line whose value 'WU-TEST-0${VCR395}01' is empty or not a Work Unit id. The form is WU-<project>-<number> (Templates/WORK_UNIT.md), for example WU-SHOP-042."
+expect_no_output "$CR389" "no raw carriage return is printed"
+
+# --- check-employee-trailers.sh, local and annotation forms
+cr389_emp_repo cr395-emp
+BASE="$(git rev-parse HEAD)"
+printf 'feat: x\n\nEmployee: Platform Engi\rneer\n' > "$WORK/cr395-emp.txt"
+commit_verbatim389 "$WORK/cr395-emp.txt"
+SHA395="$(git rev-parse HEAD)"
+MSG395="has 'Employee: Platform Engi${VCR395}neer', which is not in Registry/employees.yml. A functional or tool label ('executor', 'coder', 'reviewer-bot') is not a valid Employee name — see Core/MAIN_AGENT_CONDUCT.md, 'Naming matters.' If this line is an EXAMPLE quoted in the message body, indent it so it does not start at column 0."
+expect 1 "check-employee-trailers: a refused Employee value with a carriage return inside it" -- env GITHUB_ACTIONS= bash "$EMP389" "$BASE" HEAD
+expect_line "check-employee-trailers: ERROR: Commit $SHA395 $MSG395"
+expect_no_output "$CR389" "no raw carriage return is printed"
+expect 1 "check-employee-trailers: the same refusal as a GitHub annotation" -- env GITHUB_ACTIONS=true bash "$EMP389" "$BASE" HEAD
+expect_line "::error::Commit $SHA395 $MSG395"
+expect_no_output "$CR389" "no raw carriage return is printed"
+
+# --- check-work-units.sh, local and annotation forms
+cr389_wu_repo cr395-wu
+BASE="$(git rev-parse HEAD)"
+printf 'feat: x\n\nWork Unit: WU-TEST-0\r02\n' > "$WORK/cr395-wu.txt"
+commit_verbatim389 "$WORK/cr395-wu.txt"
+SHA395="$(git rev-parse HEAD)"
+MSG395="has a 'Work Unit:' line whose value 'WU-TEST-0${VCR395}02' is empty or not a Work Unit id. The form is WU-<project>-<number> (Templates/WORK_UNIT.md), for example WU-SHOP-042."
+expect 1 "check-work-units: a refused Work Unit value with a carriage return inside it" -- env GITHUB_ACTIONS= bash "$WU389" "$BASE" HEAD
+expect_line "check-work-units: ERROR: Commit $SHA395 $MSG395"
+expect_no_output "$CR389" "no raw carriage return is printed"
+expect 1 "check-work-units: the same refusal as a GitHub annotation" -- env GITHUB_ACTIONS=true bash "$WU389" "$BASE" HEAD
+expect_line "::error::Commit $SHA395 $MSG395"
+expect_no_output "$CR389" "no raw carriage return is printed"
+
+# --- check-risk-map.sh: pattern (local and annotation forms), level, category
+risk_project cr395-map-pattern; sound_risk_map
+sed -i "s|- pattern: \"src/auth/\\*\"|- pattern: \"src/au${CR389}th/*\"|" .ia-engineering/risk-map.yml && git add -A
+MSG395="zone 'src/au${VCR395}th/*' matches no tracked file. A dead entry reassures without keeping anything — trap 4 in Templates/RISK_MAP.md. Remove it, or fix the pattern."
+expect 1 "check-risk-map: a refused pattern with a carriage return inside it" -- env GITHUB_ACTIONS= bash "$MAP389" .
+expect_line "check-risk-map: ERROR: $MSG395"
+expect_no_output "$CR389" "no raw carriage return is printed"
+expect 1 "check-risk-map: the same refusal as a GitHub annotation" -- env GITHUB_ACTIONS=true bash "$MAP389" .
+expect_line "::error::$MSG395"
+expect_no_output "$CR389" "no raw carriage return is printed"
+
+risk_project cr395-map-level; sound_risk_map
+sed -i "s/level: sensitive/level: sensi${CR389}tive/" .ia-engineering/risk-map.yml && git add -A
+expect 1 "check-risk-map: a refused level with a carriage return inside it" -- env GITHUB_ACTIONS= bash "$MAP389" .
+expect_line "check-risk-map: ERROR: zone 'src/auth/*' has level 'sensi${VCR395}tive', which is not one of: routine standard sensitive"
+expect_no_output "$CR389" "no raw carriage return is printed"
+
+risk_project cr395-map-category; sound_risk_map
+sed -i "s/    category: authentication/    category: authenti${CR389}cation/" .ia-engineering/risk-map.yml && git add -A
+expect 1 "check-risk-map: a refused category with a carriage return inside it" -- env GITHUB_ACTIONS= bash "$MAP389" .
+expect_line "check-risk-map: ERROR: zone 'src/auth/*' names category 'authenti${VCR395}cation', which is not in the closed list: authentication authorization personal_data payments_and_spend cryptography_and_secrets migrations_and_data_integrity infrastructure_and_ci core_architecture"
+expect_no_output "$CR389" "no raw carriage return is printed"
+
+# ------------ Employee trailer variants git reads are refused (#338) --------
+#
+# Issue #338 (SEC-IAENG-389-01): the commit-msg hook and
+# check-employee-trailers.sh validated only the lines spelt `Employee: ` at
+# column 0, while git's trailer parser also reads the key in any case, with
+# spaces or a tab before the colon, with no space after it, and folds an
+# indented line into the trailer above it. Each variant row below passed both
+# checks, and git log read a name that is not on the roster, or a valid name
+# under a spelling neither check had read.
+#
+# The oracle is git, and the expected readings are issue #338's table, written
+# by hand. Each row first pins what the hook's reader
+# (`git interpret-trailers --parse --no-divider`) and what the CI check's
+# reader, which is usage-dashboard.sh's (`%(trailers:key=Employee,unfold)`),
+# return for the message. Then both checks refuse it with a line naming each
+# trailer no exact line accounts for. Each row keeps an exact line with a
+# valid name, so no other rule refuses it: before this change both checks
+# accepted every row. The legitimate forms below are accepted, as before.
+
+section "Employee trailer variants git reads are refused (WU-IAENG-396, #338)"
+
+HOOK396="$SCRIPTS/../git-hooks/commit-msg"
+EMP396="$SCRIPTS/check-employee-trailers.sh"
+HOOK396_TAIL="as an Employee trailer, and no line of the message is spelt exactly so."
+EMP396_TAIL="as an Employee trailer, and no line of its message is spelt exactly so. This check validates the name on each line spelt 'Employee: <Name>' at column 0; git also reads the key in any case, with spaces or a tab before the colon or no space after it, and folds an indented line into the trailer above it, so a line spelt any other way reaches git log with a name nobody checked (issue #338). Write each Employee trailer as exactly 'Employee: <Name>' on one line, with no indented line under it."
+
+# repo396 <name> — a roster of Platform Engineer and Release Manager and a
+# registry of WU-TEST-001, committed; BASE is that commit.
+repo396() {
+  new_repo "$1"
+  write_employee_roster "Platform Engineer" "Release Manager"
+  write_wu_registry WU-TEST-001
+  git add -A && git commit -q -m "roster and registry"
+  BASE="$(git rev-parse HEAD)"
+}
+
+# row396 <name> <description> <message, printf %b> <git reading> <refused>...
+# A variant row: the two oracles, the hook's refusal, then the message
+# committed and the CI check's refusal, one refusal line per <refused>.
+row396() {
+  local name="$1" desc="$2" body="$3" reading="$4" t sha
+  shift 4
+  repo396 "v396-$name"
+  printf '%b' "$body" > "$WORK/v396-$name.txt"
+  expect 0 "oracle, $desc: git interpret-trailers --parse --no-divider reads it" -- \
+    test "$(git interpret-trailers --parse --no-divider < "$WORK/v396-$name.txt")" = "$reading"
+  expect 1 "commit-msg refuses $desc" -- env GITHUB_ACTIONS= bash "$HOOK396" "$WORK/v396-$name.txt"
+  for t in "$@"; do
+    expect_line "commit-msg: rejected — git reads '$t' $HOOK396_TAIL"
+  done
+  commit_verbatim389 "$WORK/v396-$name.txt"
+  sha="$(git rev-parse HEAD)"
+  expect 0 "oracle, $desc: git log %(trailers:key=Employee,unfold) reads it" -- \
+    test "$(git log -1 --format='%(trailers:key=Employee,unfold)')" = "$reading"
+  expect 1 "check-employee-trailers refuses $desc" -- env GITHUB_ACTIONS= bash "$EMP396" "$BASE" HEAD
+  for t in "$@"; do
+    expect_line "check-employee-trailers: ERROR: Commit $sha: git reads '$t' $EMP396_TAIL"
+  done
+}
+
+# --- The rows of issue #338's table, the tab forms, and a valid name under a
+# variant key: git reads it, so it is refused as well.
+row396 lower "a lowercase key (employee: executor)" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\nemployee: executor\n' \
+  $'Employee: Platform Engineer\nemployee: executor' 'employee: executor'
+row396 no-space "no space after the colon (Employee:executor)" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\nEmployee:executor\n' \
+  $'Employee: Platform Engineer\nEmployee: executor' 'Employee: executor'
+row396 space-colon "a space before the colon (Employee : executor)" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\nEmployee : executor\n' \
+  $'Employee: Platform Engineer\nEmployee: executor' 'Employee: executor'
+row396 tab-colon "a tab before the colon (Employee<TAB>: executor)" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\nEmployee\t: executor\n' \
+  $'Employee: Platform Engineer\nEmployee: executor' 'Employee: executor'
+row396 continuation "a continuation line ( executor)" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\n executor\n' \
+  'Employee: Platform Engineer executor' 'Employee: Platform Engineer executor'
+row396 tab-continuation "a tab continuation line (<TAB>executor)" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\n\texecutor\n' \
+  'Employee: Platform Engineer executor' 'Employee: Platform Engineer executor'
+row396 valid-lower "a valid name under a lowercase key" \
+  'fix(trailer): x\n\nEmployee: Release Manager\nemployee: Platform Engineer\n' \
+  $'Employee: Release Manager\nemployee: Platform Engineer' 'employee: Platform Engineer'
+row396 valid-no-space "a valid name with no space after the colon" \
+  'fix(trailer): x\n\nEmployee: Release Manager\nEmployee:Platform Engineer\n' \
+  $'Employee: Release Manager\nEmployee: Platform Engineer' 'Employee: Platform Engineer'
+# One line accounts for one trailer: git reads Platform Engineer twice, and
+# the message spells it exactly once.
+row396 duplicate "a variant that repeats an exact line of the block" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\nEmployee:Platform Engineer\n' \
+  $'Employee: Platform Engineer\nEmployee: Platform Engineer' 'Employee: Platform Engineer'
+# git log reads a commit with no patch divider: the trailer block after a
+# `---` line is still its trailer block, so the hook reads it the same way.
+row396 divider "a variant after a --- line" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\n\n---\n\nemployee: executor\n' \
+  'employee: executor' 'employee: executor'
+
+# --- Merges. The hook checks a merge before classifying it: a clean merge,
+# which needs no Employee trailer, and a merge the hook cannot classify both
+# carry the variant to git log otherwise.
+mk_merge_repo m396-hook-clean
+git merge -q --no-commit --no-ff side
+printf "Merge branch 'side'\n\nemployee: executor\n" > msg-merge.txt
+expect 1 "commit-msg refuses a variant on a clean merge" -- env GITHUB_ACTIONS= bash "$HOOK396" msg-merge.txt
+expect_line "commit-msg: rejected — git reads 'employee: executor' $HOOK396_TAIL"
+
+S396_REAL_GIT="$(command -v git)"
+mkdir -p "$WORK/shim-396"
+cat > "$WORK/shim-396/git" <<SHIM
+#!/usr/bin/env bash
+# Fails (exit 128) a call whose arguments include the word \$S396_FAIL.
+if [ -n "\${S396_FAIL:-}" ]; then
+  case " \$* " in *" \$S396_FAIL "*) echo "git (WU-IAENG-396 shim): failing '\$*'" >&2; exit 128 ;; esac
+fi
+exec "$S396_REAL_GIT" "\$@"
+SHIM
+chmod +x "$WORK/shim-396/git"
+
+mk_merge_repo m396-hook-unclassified
+git merge -q --no-commit --no-ff side
+printf "Merge branch 'side'\n\nemployee: executor\n" > msg-merge.txt
+expect 1 "commit-msg refuses a variant on a merge it cannot classify" -- \
+  env PATH="$WORK/shim-396:$PATH" S396_FAIL=merge-tree GITHUB_ACTIONS= bash "$HOOK396" msg-merge.txt
+expect_line "commit-msg: rejected — git reads 'employee: executor' $HOOK396_TAIL"
+
+mk_emp_merge_repo m396-ci-clean
+git merge -q --no-ff side -m "Merge branch 'side'
+
+employee: executor"
+SHA396="$(git rev-parse HEAD)"
+expect 1 "check-employee-trailers refuses a variant on a clean merge" -- env GITHUB_ACTIONS= bash "$EMP396" "$BASE" HEAD
+expect_line "check-employee-trailers: ERROR: Commit $SHA396: git reads 'employee: executor' $EMP396_TAIL"
+
+# --- What git cannot read is refused, never passed.
+repo396 f396-hook
+printf 'fix(trailer): x\n\nEmployee: Platform Engineer\n' > "$WORK/f396.txt"
+expect 1 "commit-msg refuses a message git interpret-trailers cannot parse" -- \
+  env PATH="$WORK/shim-396:$PATH" S396_FAIL=interpret-trailers GITHUB_ACTIONS= bash "$HOOK396" "$WORK/f396.txt"
+expect_line "commit-msg: rejected — git interpret-trailers could not parse this message, so the Employee trailers git reads were not checked."
+commit_verbatim389 "$WORK/f396.txt"
+SHA396="$(git rev-parse HEAD)"
+expect 2 "check-employee-trailers: trailers git log cannot read are not evaluated (exit 2)" -- \
+  env PATH="$WORK/shim-396:$PATH" S396_FAIL='--format=%(trailers:key=Employee,unfold)' GITHUB_ACTIONS= bash "$EMP396" "$BASE" HEAD
+expect_line "check-employee-trailers: ERROR: git log could not read the trailers of commit $SHA396, so the Employee trailers git reads were not checked. Failing rather than passing it unexamined."
+
+# --- A refused reading is printed as every refusal of these checks prints a
+# value (WU-IAENG-395, #337): a carriage return inside it as \r, never raw.
+CR396=$'\r'
+VCR396='\r'
+repo396 cr396
+printf 'fix(trailer): x\n\nEmployee: Platform Engineer\nemployee: exec\rutor\n' > "$WORK/cr396.txt"
+expect 1 "commit-msg refuses a variant whose value holds a carriage return" -- env GITHUB_ACTIONS= bash "$HOOK396" "$WORK/cr396.txt"
+expect_line "commit-msg: rejected — git reads 'employee: exec${VCR396}utor' $HOOK396_TAIL"
+expect_no_output "$CR396" "no raw carriage return is printed"
+commit_verbatim389 "$WORK/cr396.txt"
+SHA396="$(git rev-parse HEAD)"
+expect 1 "check-employee-trailers refuses a variant whose value holds a carriage return" -- env GITHUB_ACTIONS= bash "$EMP396" "$BASE" HEAD
+expect_line "check-employee-trailers: ERROR: Commit $SHA396: git reads 'employee: exec${VCR396}utor' $EMP396_TAIL"
+expect_no_output "$CR396" "no raw carriage return is printed"
+
+# --- Legitimate messages: accepted by both checks, as before this change.
+# ok396 <name> <description> <message, printf %b>
+ok396() {
+  repo396 "ok396-$1"
+  printf '%b' "$3" > "$WORK/ok396-$1.txt"
+  expect 0 "commit-msg accepts $2" -- env GITHUB_ACTIONS= bash "$HOOK396" "$WORK/ok396-$1.txt"
+  commit_verbatim389 "$WORK/ok396-$1.txt"
+  expect 0 "check-employee-trailers accepts $2" -- env GITHUB_ACTIONS= bash "$EMP396" "$BASE" HEAD
+}
+ok396 framework-form "the framework's own trailer block (Work Unit, Employee, Co-Authored-By)" \
+  'fix(trailer): x\n\nWork Unit: WU-TEST-001\n\nEmployee: Platform Engineer\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n'
+ok396 two-employees "two Employee trailers, each spelt exactly" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\nEmployee: Release Manager\n'
+ok396 same-twice "the same exact line twice: each line accounts for its own trailer" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\nEmployee: Platform Engineer\n'
+ok396 indented-example "an indented example in the body, which is not a trailer" \
+  'fix(trailer): x\n\nThe rejected commit said:\n    employee: executor\n\nEmployee: Platform Engineer\n'
+ok396 divider "an exact trailer after a --- line" \
+  'fix(trailer): x\n\nnotes\n---\nmore notes\n\nEmployee: Platform Engineer\n'
+# The limit the hook and the script state: a variant whose reading equals an
+# exact line outside the trailer block. git reads only that validated value.
+ok396 reading-equals-body-line "a variant git reads as an exact line of the body (accepted by design)" \
+  'fix(trailer): x\n\nEmployee: Platform Engineer\n\nEmployee:Platform Engineer\n'
+
 # --------- a trailer value that begins with a dash is text (WU-IAENG-427) -----
 #
 # The Employee value is compared with the roster names by `grep -qxF`, and it
@@ -10655,6 +11864,366 @@ BASE="$(git rev-parse HEAD)"
 commit_with "feat: x" "Work Unit: --help"
 expect 1 "check-work-units: 'Work Unit: --help' is refused by the shape test" -- bash "$WU389" "$BASE" HEAD
 expect_output "is empty or not a Work Unit id"
+
+# ---- a grep pattern taken from a variable follows -- (WU-IAENG-461, #482) ----
+#
+# WU-IAENG-427 put -- before every grep pattern taken from a variable, by
+# hand, and nothing kept it so: test code written later called grep without
+# it (issue #482). validate-framework.sh section 24 now refuses such a call
+# in the shipped shell code and in both test suites. These cases run its
+# REAL grep_operand_files, grep_operand_check and grep_operand_section, and
+# its GREP_OPERAND_ROOTS line, extracted as the section 22 and 23 functions
+# are above, on fixture files written with printf (a heredoc body here would
+# be read as code by the very check under test). Each red case is a call a
+# test file could hold; each green case a form that hands the pattern over
+# safely, or is no call at all. grep_operand_section runs with pass, fail
+# and cannot stubbed, so that each record it reads and each guard it holds
+# is seen, and the reader's wrapper runs with an awk that stops early. The
+# validator itself then runs on a checkout of its roots: a call without -- in
+# each root is refused, and a missing root is not evaluated. The last cases
+# copy the real script and hook test suites, which pass, then add one call
+# without -- to each: the copy fails at that line.
+
+section "validate-framework.sh — a grep pattern taken from a variable follows -- (WU-IAENG-461, #482)"
+
+GO461_HARNESS="$WORK/grep-operand-harness.sh"
+{
+  echo 'set -uo pipefail'
+  # The validator runs these under LC_ALL=C, exported on its first lines.
+  echo 'export LC_ALL=C'
+  sed -n '/^grep_operand_files() {/,/^}/p' "$SCRIPTS/validate-framework.sh"
+  sed -n '/^grep_operand_check() {/,/^}/p' "$SCRIPTS/validate-framework.sh"
+  sed -n '/^grep_operand_section() {/,/^}/p' "$SCRIPTS/validate-framework.sh"
+  sed -n '/^GREP_OPERAND_ROOTS=(/p' "$SCRIPTS/validate-framework.sh"
+  cat <<'HARNESS'
+pass() { printf 'pass: %s\n' "$1"; }
+fail() { printf 'fail: %s\n' "$1"; [ -z "${2:-}" ] || printf '  %s\n' "$2"; }
+cannot() { printf 'not evaluated: %s\n' "$1"; [ -z "${2:-}" ] || printf '  %s\n' "$2"; }
+case "$1" in
+  files) cd "$2" || exit 2; shift 2; grep_operand_files "$@" ;;
+  roots) cd "$2" || exit 2; grep_operand_files "${GREP_OPERAND_ROOTS[@]}" ;;
+  check) shift; grep_operand_check "${GO_ALLOW-}" "$@" ;;
+  section) cd "$2" || exit 2; shift 2; grep_operand_section "${GO_ALLOW-}" "$@" ;;
+  records)
+    shift
+    grep_operand_check() { printf '%s' "$GO_RECORDS"; return "$GO_STATUS"; }
+    grep_operand_section "" "$@" ;;
+esac
+HARNESS
+} > "$GO461_HARNESS"
+GO461_REAL="$(cd "$SCRIPTS/../.." && pwd)"
+GO461_DIR="$WORK/go461"
+T461=$'\t'
+N461=$'\n'
+CR461=$'\r'
+SQ461="'"
+rm -rf "$GO461_DIR"
+mkdir -p "$GO461_DIR"
+
+for go461_fn in grep_operand_files grep_operand_check grep_operand_section; do
+  expect 0 "grep operand check: $go461_fn is extracted from the validator" -- \
+    grep -q -- "^$go461_fn() {" "$GO461_HARNESS"
+done
+expect 0 "grep operand check: GREP_OPERAND_ROOTS is read from the validator" -- \
+  grep -qx 'GREP_OPERAND_ROOTS=(.*)' "$GO461_HARNESS"
+
+# go461 <exit> <what> <line>... — writes the lines to case.sh and checks it,
+# with $GO_ALLOW as the allow-list.
+# go461_fail <file:line> <call> — the output names that call at that line.
+# go461_total <calls> <protected> <allowed> — the closing record, one file.
+GO_ALLOW=""
+go461() {
+  local want="$1" what="$2"
+  shift 2
+  printf '%s\n' "$@" > case.sh
+  expect "$want" "grep operand check: $what" -- env GO_ALLOW="$GO_ALLOW" bash "$GO461_HARNESS" check case.sh
+}
+go461_fail() {
+  expect_output "$(printf 'fail\t%s: %s\t' "$1" "$2")"
+}
+go461_total() {
+  expect_line "$(printf 'total\t1\t%s\t%s\t%s' "$1" "$2" "$3")"
+}
+
+cd "$GO461_DIR" || exit 1
+
+# Each fixture line is written in double quotes with every dollar escaped:
+# it is the text of a call, never expanded here.
+
+# --- Red: the pattern comes from a variable, and no -- comes before it.
+go461 1 "a variable pattern with no -- is refused" "grep -qF \"\$x\" \"\$f\""
+go461_fail case.sh:1 "grep -qF \"\$x\""
+go461_total 1 0 0
+go461 1 "an expansion inside the pattern is refused" "grep -c \"^\$x\" \"\$f\""
+go461_fail case.sh:1 "grep -c \"^\$x\""
+go461 1 "a command substitution as the pattern is refused" "grep -q \"\$(printf x)\" \"\$f\""
+go461_fail case.sh:1 "grep -q \"\$(printf x)\""
+go461 1 "a call inside a substitution inside double quotes is read" "n=\"\$(cut -f1 \"\$f\" | grep -c \"\$x\")\""
+go461_fail case.sh:1 "grep -c \"\$x\""
+go461 1 "the word after -m is its count, the next one the pattern" "grep -m 1 \"\$x\" \"\$f\""
+go461_fail case.sh:1 "grep -m 1 \"\$x\""
+go461 1 "a redirection before the pattern is passed over" "grep 2>/dev/null -q \"\$x\" \"\$f\""
+go461_fail case.sh:1 "grep 2>/dev/null -q \"\$x\""
+go461 1 "a call continued on the next line is read, at the line of grep" \
+  'if true; then :; fi' "if grep -qF \\" "    \"\$x\" \"\$f\"; then :; fi"
+go461_fail case.sh:2 "grep -qF \"\$x\""
+go461 1 "grep run by a test helper is a call" "check \"label\" grep -qF \"\$x\" \"\$f\""
+go461_fail case.sh:1 "grep -qF \"\$x\""
+go461 1 "every call of a line is read" "grep -qF -- \"\$a\" \"\$f\" && grep -qF \"\$b\" \"\$f\" && ! grep -q \"\$c\" \"\$f\""
+go461_fail case.sh:1 "grep -qF \"\$b\""
+go461_fail case.sh:1 "grep -q \"\$c\""
+go461_total 3 1 0
+go461 1 "a tab in the call is printed as \\t, so the record keeps its fields" "grep -qF \"a${T461}\$x\" \"\$f\""
+go461_fail case.sh:1 "grep -qF \"a\\t\$x\""
+go461_total 1 0 0
+# Each form of expansion the section names, one case each: ${...}, the
+# positional and special parameters, and backticks outside and inside
+# double quotes.
+go461 1 "an expansion in braces is refused" "grep -c \"^\${x}\" \"\$f\""
+go461_fail case.sh:1 "grep -c \"^\${x}\""
+GO461_LINES=()
+for go461_p in 0 1 9 @ '*' '#' '?' '!'; do
+  GO461_LINES+=("grep -q \"\$$go461_p\" \"\$f\"")
+done
+go461 1 "\$0 to \$9, \$@, \$*, \$#, \$? and \$! are refused" "${GO461_LINES[@]}"
+go461_total 8 0 0
+go461_n=0
+for go461_p in 0 1 9 @ '*' '#' '?' '!'; do
+  go461_n=$((go461_n + 1))
+  go461_fail "case.sh:$go461_n" "grep -q \"\$$go461_p\""
+done
+go461 1 "backticks as the pattern are refused" "grep -q \`printf x\` \"\$f\""
+go461_fail case.sh:1 "grep -q \`printf x\`"
+go461 1 "backticks inside double quotes are refused" "grep -q \"\`printf x\`\" \"\$f\""
+go461_fail case.sh:1 "grep -q \"\`printf x\`\""
+go461 1 "egrep and fgrep are calls" "egrep -q \"\$x\" \"\$f\"" "fgrep -q \"\$x\" \"\$f\""
+go461_fail case.sh:1 "egrep -q \"\$x\""
+go461_fail case.sh:2 "fgrep -q \"\$x\""
+go461 1 "any word spelled grep is a call, an argument too" "echo grep \"\$x\""
+go461_fail case.sh:1 "grep \"\$x\""
+# Each option the section says takes the next word, short and long: the word
+# after that one is the pattern. The value is a literal, so an option read as
+# taking none leaves a literal pattern, and the call passes.
+GO461_OPTS=(-A -B -C -D -d -m --max-count --after-context --before-context --context --label
+  --include --exclude --exclude-dir --exclude-from --devices --directories --binary-files --group-separator)
+GO461_LINES=()
+for go461_o in "${GO461_OPTS[@]}"; do
+  GO461_LINES+=("grep $go461_o v \"\$x\" \"\$f\"")
+done
+go461 1 "each option that takes a value takes the next word, and the pattern follows it" "${GO461_LINES[@]}"
+go461_total 19 0 0
+go461_n=0
+for go461_o in "${GO461_OPTS[@]}"; do
+  go461_n=$((go461_n + 1))
+  go461_fail "case.sh:$go461_n" "grep $go461_o v \"\$x\""
+done
+go461 1 "-m takes the next word only at the end of its cluster" \
+  "grep -qm 1 \"\$x\" \"\$f\"" "grep -m1 \"\$x\" file.txt"
+go461_fail case.sh:1 "grep -qm 1 \"\$x\""
+go461_fail case.sh:2 "grep -m1 \"\$x\""
+go461 1 "an option with no value, or its value after =, leaves the next word the pattern" \
+  "grep --ignore-case \"\$x\" file.txt" "grep --max-count=1 \"\$x\" file.txt" "grep -i \"\$x\" file.txt"
+go461_fail case.sh:1 "grep --ignore-case \"\$x\""
+go461_fail case.sh:2 "grep --max-count=1 \"\$x\""
+go461_fail case.sh:3 "grep -i \"\$x\""
+# Continued lines: an odd run of trailing backslashes continues a line, an
+# even run does not, a line that holds only a comment never does, and the
+# carriage return of a CRLF line is removed before the test.
+go461 1 "a line that ends in an even run of backslashes is not continued" \
+  "x=a\\\\" "grep -q \"\$x\" \"\$f\""
+go461_fail case.sh:2 "grep -q \"\$x\""
+go461 1 "a comment line that ends in a backslash is not joined to the next" \
+  "# a note \\" "grep -q \"\$x\" \"\$f\""
+go461_fail case.sh:2 "grep -q \"\$x\""
+go461 1 "a CRLF line that ends in a backslash is continued" \
+  "if grep -qF \\${CR461}" "    \"\$x\" \"\$f\"; then :; fi${CR461}"
+go461_fail case.sh:1 "grep -qF \"\$x\""
+
+# --- Green: the pattern is handed over safely, is a literal, or is no call.
+go461 0 "a pattern after -- passes" "grep -qF -- \"\$x\" \"\$f\""
+go461_total 1 1 0
+go461 0 "a pattern given with -e, -e in a cluster, --regexp= or -f passes" \
+  "grep -e \"\$x\" \"\$f\"" "grep -qe \"\$x\" \"\$f\"" "grep --regexp=\"\$x\" \"\$f\"" "grep -f \"\$list\" \"\$f\""
+go461_total 4 4 0
+go461 0 "a literal pattern passes: single quotes, an escaped dollar, an ANSI-C string, an anchoring dollar" \
+  "grep -q ${SQ461}\$x${SQ461} \"\$f\"" "grep -q \"\\\$x\" \"\$f\"" "grep -q \$${SQ461}\\t${SQ461} \"\$f\"" "grep -c \"^\$\" \"\$f\""
+go461_total 4 0 0
+go461 0 "the word after -m is its count, also from a variable" "grep -m \"\$n\" -- \"\$x\" \"\$f\""
+go461 0 "a word from a variable directly before -- holds options" "grep \"\$flags\" -- \"\$re\" \"\$f\""
+go461 0 "a comment, and grep named inside a string, are no calls" \
+  "# grep -q \"\$x\" \"\$f\"" "echo \"grep -q \$x\"" "grep -c . \"\$f\""
+go461_total 1 0 0
+
+# --- The allow-list names calls, and an entry that names none fails.
+GO_ALLOW="case.sh${T461}grep -qF \"\$x\""
+go461 0 "a call named in the allow-list passes, and is counted" "grep -qF \"\$x\" \"\$f\""
+go461_total 1 0 1
+go461 1 "an allow-list entry that names no call fails" "grep -qF -- \"\$x\" \"\$f\""
+expect_output "GREP_OPERAND_ALLOW names a call no file holds: case.sh\\tgrep -qF \"\$x\""
+GO_ALLOW=""
+
+# --- Not evaluated (exit 2): no file, no call, a file that cannot be read.
+expect 2 "grep operand check: no file given is not evaluated" -- bash "$GO461_HARNESS" check
+expect_output "no shell file was given to read"
+go461 2 "a file with no grep call is not evaluated" 'echo none'
+expect_output "no grep call was found in 1 shell file(s)"
+expect 2 "grep operand check: a file that cannot be read is not evaluated" -- \
+  bash "$GO461_HARNESS" check case.sh absent.sh
+expect_output "absent.sh could not be read"
+
+# --- The files read: every .sh file and every git hook under the roots, in
+# byte order, and nothing else. B.sh comes before a.sh in byte order only.
+mkdir -p sel/Adapters/git-hooks sel/Adapters/scripts/hooks
+for go461_f in git-hooks/pre-commit git-hooks/lib.sh git-hooks/README.md git-hooks/Pre_Commit \
+  scripts/a.sh scripts/B.sh scripts/notes.txt scripts/hooks/pre-push; do
+  printf '%s\n' ':' > "sel/Adapters/$go461_f"
+done
+expect 0 "grep operand check: the file list of a fixture is read" -- \
+  bash "$GO461_HARNESS" files sel Adapters/git-hooks Adapters/scripts
+GO461_OUT="$LAST_OUTPUT"
+GO461_WANT="Adapters/git-hooks/lib.sh${N461}Adapters/git-hooks/pre-commit${N461}Adapters/scripts/B.sh${N461}Adapters/scripts/a.sh"
+expect 0 "grep operand check: the file list is the .sh files and the git hooks, in byte order (got: ${GO461_OUT//"$N461"/, })" -- \
+  test "$GO461_OUT" = "$GO461_WANT"
+# The validator's own roots (its GREP_OPERAND_ROOTS line) list both test
+# suites and the git hooks of this repository.
+expect 0 "grep operand check: the validator's roots list their shell files" -- \
+  bash "$GO461_HARNESS" roots "$GO461_REAL"
+for go461_f in "$GO461_REAL"/Adapters/ai-runtimes/claude-code/hooks/tests/*.sh "$GO461_REAL/Adapters/scripts/tests/run.sh"; do
+  expect_line "${go461_f#"$GO461_REAL"/}"
+done
+for go461_f in commit-msg pre-commit pre-push; do
+  expect_line "Adapters/git-hooks/$go461_f"
+done
+
+# --- The section's verdict: grep_operand_section, with pass, fail and cannot
+# stubbed, on roots under sec/: a pass carries its denominator, a finding is
+# a finding and not also not evaluated (the validator would exit 2, not 1),
+# and a missing root, no call and no file each leave no pass. With every
+# root missing, no directory is read: find given no root walks the current
+# directory, here sec/stray, whose stray.sh holds a call without --.
+mkdir -p sec/clean sec/found sec/nocall sec/empty sec/stray
+printf '%s\n' "grep -qF -- \"\$x\" \"\$f\"" > sec/clean/a.sh
+printf '%s\n' "grep -qF \"\$x\" \"\$f\"" > sec/found/b.sh
+printf '%s\n' 'echo none' > sec/nocall/c.sh
+printf '%s\n' "grep -qF \"\$x\" \"\$f\"" > sec/stray/stray.sh
+expect 0 "grep operand section: a clean root runs" -- bash "$GO461_HARNESS" section sec clean
+expect_line "pass: every grep pattern taken from a variable follows -- or -e: 1 grep calls in 1 shell files, 1 after -- or -e, 0 named in GREP_OPERAND_ALLOW"
+expect 0 "grep operand section: a root with a finding runs" -- bash "$GO461_HARNESS" section sec clean found
+expect_line "fail: found/b.sh:1: grep -qF \"\$x\""
+expect_output_absent "pass: "
+expect_output_absent "not evaluated"
+expect 0 "grep operand section: a root that does not exist runs" -- bash "$GO461_HARNESS" section sec clean absent
+expect_line "not evaluated: grep operand scan roots do not exist: absent; "
+expect_output_absent "pass: "
+expect 0 "grep operand section: every root missing runs" -- bash "$GO461_HARNESS" section sec/stray absent other
+expect_line "not evaluated: grep operand scan roots do not exist: absent; other; "
+expect_line "not evaluated: no shell file was given to read"
+expect_output_absent "stray.sh"
+expect_output_absent "pass: "
+expect 0 "grep operand section: a root with no grep call runs" -- bash "$GO461_HARNESS" section sec nocall
+expect_line "not evaluated: no grep call was found in 1 shell file(s)"
+expect_output_absent "pass: "
+expect 0 "grep operand section: a root with no shell file runs" -- bash "$GO461_HARNESS" section sec empty
+expect_line "not evaluated: no shell file was given to read"
+expect_output_absent "pass: "
+# Then on records a stub reader prints, with the status it returns: each arm
+# of the record loop, and the guard for a run that ends with no verdict.
+# go461_records <what> <records> <status>
+go461_records() {
+  expect 0 "grep operand section: $1" -- env GO_RECORDS="$2" GO_STATUS="$3" bash "$GO461_HARNESS" records sec/clean
+}
+GO461_TOTAL="total${T461}2${T461}7${T461}5${T461}1${N461}"
+go461_records "a total, status 0, passes with its fields in place" "$GO461_TOTAL" 0
+expect_line "pass: every grep pattern taken from a variable follows -- or -e: 7 grep calls in 2 shell files, 5 after -- or -e, 1 named in GREP_OPERAND_ALLOW"
+go461_records "a fail record is a finding, whatever the status" "fail${T461}m${T461}d${N461}$GO461_TOTAL" 0
+expect_line "fail: m"
+expect_output_absent "pass: "
+expect_output_absent "not evaluated"
+go461_records "an error record is not evaluated, whatever the status" "error${T461}e${T461}d${N461}$GO461_TOTAL" 0
+expect_line "not evaluated: e"
+expect_output_absent "pass: "
+go461_records "a record it cannot read is not evaluated" "bogus${T461}x${N461}$GO461_TOTAL" 0
+expect_line "not evaluated: grep_operand_check printed a record this section cannot read"
+expect_line "  bogus x"
+expect_output_absent "pass: "
+go461_records "a total with a non-zero status is no verdict" "$GO461_TOTAL" 1
+expect_line "not evaluated: the grep operand check produced no verdict"
+expect_output_absent "pass: "
+go461_records "no record at all is no verdict" "" 0
+expect_line "not evaluated: the grep operand check produced no verdict"
+expect_output_absent "pass: "
+
+# --- The reader's wrapper, with an awk that prints what it is given and
+# stops: no closing total is not evaluated, whatever awk's status, and an
+# error record awk printed is kept, not doubled.
+GO461_AWK="$WORK/go461-awk"
+mkdir -p "$GO461_AWK"
+printf '%s\n' '#!/usr/bin/env bash' "printf '%s' \"\${GO_AWK_OUT-}\"" "exit \"\${GO_AWK_STATUS:-0}\"" > "$GO461_AWK/awk"
+chmod +x "$GO461_AWK/awk"
+# go461_awk <what> <output> <status>
+go461_awk() {
+  expect 2 "grep operand check: $1" -- \
+    env PATH="$GO461_AWK:$PATH" GO_AWK_OUT="$2" GO_AWK_STATUS="$3" bash "$GO461_HARNESS" check case.sh
+}
+go461_awk "an awk that exits 0 with no closing total is not evaluated" "" 0
+expect_output "the grep operand reader stopped (exit 0) before its closing total"
+go461_awk "an awk that exits 1 on a finding, with no closing total, is not evaluated" "fail${T461}m${T461}d${N461}" 1
+expect_output "the grep operand reader stopped (exit 1) before its closing total"
+go461_awk "an error record awk printed is kept, and not doubled" "error${T461}e${T461}d${N461}" 2
+expect_line "error${T461}e${T461}d"
+expect_output_absent "the grep operand reader stopped"
+
+# --- The validator itself, on a checkout of its three roots and nothing
+# else: its other sections have no input, so each run exits 2, and only
+# section 24's lines are read. A call without -- in each root is refused,
+# with no "no verdict" line beside the findings, the clean checkout passes
+# over its 5 files (the validator, the allow-list's hook and the three seeded
+# files), and a missing root is not evaluated.
+new_repo go461-validator
+mkdir -p Adapters/scripts/tests Adapters/git-hooks Adapters/ai-runtimes/claude-code/hooks/tests
+cp "$SCRIPTS/validate-framework.sh" Adapters/scripts/
+printf '%s\n' "grep -qiE \"\${FAST_RE[@]}\" \"\$f\"" > Adapters/ai-runtimes/claude-code/hooks/block-inline-suppression.sh
+GO461_SEEDED=(Adapters/git-hooks/pre-commit Adapters/scripts/tests/run.sh Adapters/ai-runtimes/claude-code/hooks/tests/drift.sh)
+for go461_f in "${GO461_SEEDED[@]}"; do
+  printf '%s\n' '#!/usr/bin/env bash' "grep -qF \"\$want\" \"\$out\"" > "$go461_f"
+done
+expect 2 "grep operand check: the validator runs on a checkout of its roots" -- \
+  bash Adapters/scripts/validate-framework.sh --verbose
+for go461_f in "${GO461_SEEDED[@]}"; do
+  expect_line "   FAIL  $go461_f:2: grep -qF \"\$want\""
+done
+expect_output_absent "every grep pattern taken from a variable follows -- or -e:"
+expect_output_absent "the grep operand check produced no verdict"
+for go461_f in "${GO461_SEEDED[@]}"; do
+  printf '%s\n' '#!/usr/bin/env bash' "grep -qF -- \"\$want\" \"\$out\"" > "$go461_f"
+done
+expect 2 "grep operand check: the validator runs on a clean checkout of its roots" -- \
+  bash Adapters/scripts/validate-framework.sh --verbose
+expect_output "   ok    every grep pattern taken from a variable follows -- or -e: "
+expect_output " grep calls in 5 shell files, "
+mv Adapters/git-hooks moved-git-hooks
+expect 2 "grep operand check: the validator runs on a checkout with a root missing" -- \
+  bash Adapters/scripts/validate-framework.sh --verbose
+expect_line "   FAIL  not evaluated: grep operand scan roots do not exist: Adapters/git-hooks; "
+expect_output_absent "every grep pattern taken from a variable follows -- or -e:"
+cd "$GO461_DIR" || exit 1
+
+# --- The test suites are in the set the validator reads, and a call added
+# to one without -- is refused there.
+mkdir -p Adapters/scripts/tests Adapters/ai-runtimes/claude-code/hooks/tests
+cp "$GO461_REAL/Adapters/scripts/tests/run.sh" Adapters/scripts/tests/run.sh
+cp "$GO461_REAL/Adapters/ai-runtimes/claude-code/hooks/tests/drift.sh" Adapters/ai-runtimes/claude-code/hooks/tests/drift.sh
+GO461_SUITES=(Adapters/scripts/tests/run.sh Adapters/ai-runtimes/claude-code/hooks/tests/drift.sh)
+expect 0 "grep operand check: the real script and hook test suites pass" -- \
+  bash "$GO461_HARNESS" check "${GO461_SUITES[@]}"
+for go461_f in "${GO461_SUITES[@]}"; do
+  go461_n="$(wc -l < "$go461_f" | tr -d ' ')"
+  printf '%s\n' "grep -qF \"\$want\" \"\$out\"" >> "$go461_f"
+  expect 1 "grep operand check: a call without -- added to ${go461_f##*/} is refused" -- \
+    bash "$GO461_HARNESS" check "${GO461_SUITES[@]}"
+  go461_fail "$go461_f:$((go461_n + 1))" "grep -qF \"\$want\""
+done
+cd "$HERE" || exit 1
 
 # ------- a condition not evaluated exits 2, never 1 (WU-IAENG-390, #331) ------
 #
@@ -10822,6 +12391,11 @@ expect_output "Could not compute the merge base"
 expect 2 "check-risk-map: a failed git diff is not evaluated (exit 2)" -- \
   "${G390[@]}" G390_FAIL="diff --name-only" bash "$SCRIPTS/check-risk-map.sh" --range "$RM390_BASE" HEAD .
 expect_output "git diff failed"
+# The path listings are kept in files (WU-IAENG-428); without a place for them
+# nothing is classified.
+expect 2 "check-risk-map: no scratch directory is not evaluated (exit 2)" -- \
+  env TMPDIR="$WORK/rm428-no-such-tmp" bash "$SCRIPTS/check-risk-map.sh" --range "$RM390_BASE" HEAD .
+expect_output "cannot create a scratch directory"
 # The record is there; a log that could not be read must not report it absent.
 expect 2 "check-risk-map: a commit log that cannot be read is not a missing record (exit 2)" -- \
   "${G390[@]}" G390_FAIL="log --format=%B" bash "$SCRIPTS/check-risk-map.sh" --range "$RM390_BASE" HEAD .
@@ -10835,6 +12409,9 @@ expect 0 "check-pr-size: a small change is within the limit" -- bash "$SCRIPTS/c
 expect 2 "check-pr-size: a failed git diff is not evaluated (exit 2)" -- \
   "${G390[@]}" G390_FAIL="diff --numstat" bash "$SCRIPTS/check-pr-size.sh" "$BASE" HEAD
 expect_output "git diff failed"
+expect 2 "check-pr-size: no scratch directory is not evaluated (exit 2)" -- \
+  env TMPDIR="$WORK/size428-no-such-tmp" bash "$SCRIPTS/check-pr-size.sh" "$BASE" HEAD
+expect_output "Could not create a scratch directory"
 git commit -q --allow-empty -m "changes nothing"
 expect 2 "check-pr-size: commits that cannot be counted are not evaluated (exit 2)" -- \
   "${G390[@]}" G390_FAIL="rev-list --count" bash "$SCRIPTS/check-pr-size.sh" HEAD~1 HEAD
@@ -10910,6 +12487,3547 @@ expect 2 "validate-framework: a checkout whose inputs are missing is not evaluat
   bash Adapters/scripts/validate-framework.sh
 expect_output "FAIL  not evaluated: Registry/employees.yml is missing"
 expect_output "could not be evaluated"
+
+# ---- A carriage return is removed only where it ends a line (WU-IAENG-397) --
+#
+# Standards/CODE_QUALITY_STANDARD.md, The Check Convention, Shell Scripts,
+# rule 3: one inside a value is data. validate-framework.sh, install-hooks.sh,
+# usage-dashboard.sh and check-review-recorded.sh removed every one (issue
+# #326), so a value with a CR inside read the same as the value without it.
+# Each case below puts a CR inside a value and expects the reader to keep it,
+# and keeps or adds a CRLF input, whose line-ending CR must still go.
+#
+# Every expected value is written into the fixture here, by hand, never read
+# back from the code under test (Standards/TESTING_STANDARD.md, Independent
+# Oracle). Git for Windows' awk, sed, grep and $(...) drop a CR that ends a
+# line on their own, so on a Windows run the CRLF cases can pass without the
+# strip: they prove it on the Linux runner. The CR-inside cases are red on the
+# base code on both.
+#
+# Sites with no observable effect, and why (Falsifiability item 6):
+#   validate-framework.sh, the metadata fields, CHANGELOG versions, VERSION.md's
+#   **vX.Y.Z** and the current version: grep -o of a pattern with no CR in it.
+#   The glossary letters: '^# [A-Z]\r?$' admits no CR inside the letter. The
+#   front-page counts: the five patterns match letters, digits and spaces.
+#   install-hooks.sh, merge_settings and the merged file: jq's JSON escapes a CR
+#   inside a string. The added, present and updated labels and the statusLine
+#   state: built from the framework's template and literals. A CR that ends a
+#   line in jq's output is written only by jq on Windows, never on the runner.
+
+section "Check Convention shell rule 3 — only a line-ending carriage return is removed (WU-IAENG-397, #326)"
+
+CR397=$'\r'
+T397=$'\t'
+# What validate-framework.sh prints for a CR inside a value: the two characters
+# \r on a terminal line (SEC-IAENG-397-01). The function cases below run the
+# readers with a stub fail(), so their records hold the raw CR.
+VCR397='\r'
+
+# show_397 <text> — the text with its control characters made visible: a raw
+# CR in a failure message would draw the rest of its line over the start.
+show_397() { printf '%s\n' "$1" | cat -v | sed 's/^/        | /'; }
+
+# expect_line_397 <description> <line> — the previous output holds a line equal
+# to <line>, byte for byte, a carriage return inside it included.
+expect_line_397() {
+  TOTAL=$((TOTAL + 1))
+  case $'\n'"$LAST_OUTPUT"$'\n' in
+    *$'\n'"$2"$'\n'*)
+      [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
+      return 0 ;;
+  esac
+  printf '   FAIL %s\n        expected a line equal to:\n' "$1"
+  show_397 "$2"
+  printf '        in the output:\n'
+  show_397 "$LAST_OUTPUT"
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# expect_same_397 <description> <text> — the previous output is exactly <text>.
+expect_same_397() {
+  TOTAL=$((TOTAL + 1))
+  if [ "$LAST_OUTPUT" = "$2" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
+    return 0
+  fi
+  printf '   FAIL %s\n        expected:\n' "$1"
+  show_397 "$2"
+  printf '        got:\n'
+  show_397 "$LAST_OUTPUT"
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# expect_contains_397 <description> <text> — the previous output contains
+# <text>, compared by the shell, so a carriage return in it is a byte like any
+# other and no grep reads it as a line ending.
+expect_contains_397() {
+  TOTAL=$((TOTAL + 1))
+  case "$LAST_OUTPUT" in
+    *"$2"*)
+      [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
+      return 0 ;;
+  esac
+  printf '   FAIL %s\n        expected the output to contain:\n' "$1"
+  show_397 "$2"
+  printf '        in the output:\n'
+  show_397 "$LAST_OUTPUT"
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# expect_has_397 <description> <file> <text> — <file> contains <text>.
+expect_has_397() {
+  TOTAL=$((TOTAL + 1))
+  if grep -qF -- "$3" "$2"; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
+    return 0
+  fi
+  printf '   FAIL %s\n        %s does not contain: %s\n' "$1" "$2" "$3"
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# A fixture is written once, with <CR> where a value holds a carriage return,
+# and rendered one of two ways:
+#   inner_397 <file...> — each <CR> becomes a CR inside its line; LF endings.
+#   crlf_397 <file...>  — each line ends in CRLF and each <CR> is deleted: the
+#                         same values, with only a line-ending CR.
+# Never both CRs in one file. Git for Windows' grep, reading a file that has a
+# CRLF line, removes every CR in it, the one inside a value too (GNU grep's
+# DOS text mode; -U turns it off), so that case would never reach the script.
+inner_397() {
+  local f
+  for f in "$@"; do
+    awk '{ gsub(/<CR>/, "\r"); print }' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  done
+}
+crlf_397() {
+  local f
+  for f in "$@"; do
+    awk '{ gsub(/<CR>/, ""); printf "%s\r\n", $0 }' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  done
+}
+
+# --- check-review-recorded.sh: the author header.
+CDIR="$WORK/comments-397-cr-login"
+rm -rf "$CDIR"
+comment "$CDIR" 1 "review${CR397}bot" "Decision: approved"
+expect 1 "check-review-recorded: a CR inside the author login is part of it, so review<CR>bot is not reviewbot" -- \
+  env IAENG_REVIEW_BOT_LOGIN=reviewbot bash "$CHECK_REVIEW" "$CDIR"
+expect_output "skipped for author: 1"
+CDIR="$WORK/comments-397-crlf"
+rm -rf "$CDIR"; mkdir -p "$CDIR"
+printf 'author: reviewbot\r\nDecision: approved\r\n' > "$CDIR/1.txt"
+expect 0 "check-review-recorded: a CRLF comment file is still attributed to its login" -- \
+  env IAENG_REVIEW_BOT_LOGIN=reviewbot bash "$CHECK_REVIEW" "$CDIR"
+expect_output "decision found in 1.txt (author: reviewbot)"
+
+# --- validate-framework.sh: the functions, extracted as above.
+VF397_HARNESS="$WORK/vf397-harness.sh"
+VF397_FNS="flatten_roster employee_tier_from_file employee_name_from_file has_line check_inventory check_enum_completeness changelog_fragment_check changelog_fragment_advisory annotate"
+{
+  cat <<'STUBS'
+set -uo pipefail
+pass() { printf "ok\t%s\n" "$1"; }
+fail() { printf "fail\t%s\t%s\n" "$1" "${2:-}"; }
+cannot() { printf "error\t%s\t%s\n" "$1" "${2:-}"; }
+STUBS
+  for fn397 in $VF397_FNS; do
+    sed -n "/^$fn397() {/,/^}/p" "$VF"
+  done
+  cat <<'HARNESS'
+fn="$1"; shift
+"$fn" "$@"
+HARNESS
+} > "$VF397_HARNESS"
+VF397_MISSING=""
+for fn397 in $VF397_FNS; do
+  grep -q -- "^$fn397() {" "$VF397_HARNESS" || VF397_MISSING="$VF397_MISSING $fn397"
+done
+expect 0 "validate-framework: every function these cases call is extracted (missing:${VF397_MISSING:- none})" -- \
+  test -z "$VF397_MISSING"
+
+VF397_FIX="$WORK/vf397-functions"
+rm -rf "$VF397_FIX"; mkdir -p "$VF397_FIX"
+cat > "$VF397_FIX/roster-inner.yml" <<'EOF'
+employees:
+  - name: Platform Eng<CR>ineer
+    file: Employees/DevOps/PLATFORM_<CR>ENGINEER.md
+    category: Dev<CR>Ops
+    tier: Standard Exe<CR>cution
+  - name: Technical Writer
+    file: Employees/Documentation/TECHNICAL_WRITER.md
+    category: Documentation
+    tier: Standard Execution
+EOF
+cp "$VF397_FIX/roster-inner.yml" "$VF397_FIX/roster-crlf.yml"
+inner_397 "$VF397_FIX/roster-inner.yml"
+crlf_397 "$VF397_FIX/roster-crlf.yml"
+expect 0 "validate-framework flatten_roster: runs on a roster with a CR inside each field" -- \
+  env ROSTER="$VF397_FIX/roster-inner.yml" bash "$VF397_HARNESS" flatten_roster
+expect_same_397 "validate-framework flatten_roster: each field keeps the CR inside it" \
+  "Platform Eng${CR397}ineer${T397}Employees/DevOps/PLATFORM_${CR397}ENGINEER.md${T397}Dev${CR397}Ops${T397}Standard Exe${CR397}cution
+Technical Writer${T397}Employees/Documentation/TECHNICAL_WRITER.md${T397}Documentation${T397}Standard Execution"
+expect 0 "validate-framework flatten_roster: runs on a CRLF roster" -- \
+  env ROSTER="$VF397_FIX/roster-crlf.yml" bash "$VF397_HARNESS" flatten_roster
+expect_same_397 "validate-framework flatten_roster: each field loses the CR that ends its line" \
+  "Platform Engineer${T397}Employees/DevOps/PLATFORM_ENGINEER.md${T397}DevOps${T397}Standard Execution
+Technical Writer${T397}Employees/Documentation/TECHNICAL_WRITER.md${T397}Documentation${T397}Standard Execution"
+
+printf '# Platform Eng<CR>ineer\n\nDefault Complexity Tier: Standard Exe<CR>cution\n' > "$VF397_FIX/inner.md"
+cp "$VF397_FIX/inner.md" "$VF397_FIX/crlf.md"
+inner_397 "$VF397_FIX/inner.md"
+crlf_397 "$VF397_FIX/crlf.md"
+expect 0 "validate-framework employee_name_from_file: runs" -- bash "$VF397_HARNESS" employee_name_from_file "$VF397_FIX/inner.md"
+expect_same_397 "validate-framework employee_name_from_file: a CR inside the H1 is kept" "Platform Eng${CR397}ineer"
+expect 0 "validate-framework employee_name_from_file: runs on CRLF" -- bash "$VF397_HARNESS" employee_name_from_file "$VF397_FIX/crlf.md"
+expect_same_397 "validate-framework employee_name_from_file: the line-ending CR is removed" "Platform Engineer"
+expect 0 "validate-framework employee_tier_from_file: runs" -- bash "$VF397_HARNESS" employee_tier_from_file "$VF397_FIX/inner.md"
+expect_same_397 "validate-framework employee_tier_from_file: a CR inside the tier is kept" "Standard Exe${CR397}cution"
+expect 0 "validate-framework employee_tier_from_file: runs on CRLF" -- bash "$VF397_HARNESS" employee_tier_from_file "$VF397_FIX/crlf.md"
+expect_same_397 "validate-framework employee_tier_from_file: the line-ending CR is removed" "Standard Execution"
+
+# check_inventory reads git ls-files and VERSION.md from the working directory.
+new_repo vf397-inventory
+mkdir -p Docs
+printf '# Alpha Doc\n' > Docs/A.md
+printf '# Beta<CR>Doc\n' > Docs/B.md
+printf '### Docs\n\n- [x] Alpha Doc\n- [x] BetaDoc\n' > VERSION.md
+crlf_397 Docs/A.md
+inner_397 Docs/B.md
+expect 0 "validate-framework check_inventory: runs" -- bash "$VF397_HARNESS" check_inventory Docs Docs ""
+# Exact: the CRLF "Alpha Doc" is not missing, only the one with a CR inside.
+expect_line_397 "validate-framework check_inventory: an H1 with a CR inside is not the listed title; a CRLF one is" \
+  "fail${T397}VERSION.md's Docs list is missing: Beta${CR397}Doc; ${T397}Every document under Docs/ is listed there by its H1 title. Governance/CONTRIBUTING.md requires the inventory updated in the same Work Unit that adds the document."
+
+# check_enum_completeness: the enumeration ends at ")", so no line-ending CR is
+# ever in it; a CR inside it now reaches the message instead of vanishing.
+rm -rf "$VF397_FIX/enum"; mkdir -p "$VF397_FIX/enum/Core"
+printf '# A\n' > "$VF397_FIX/enum/Core/A.md"
+printf '# B\n' > "$VF397_FIX/enum/Core/B.md"
+printf '# C\n' > "$VF397_FIX/enum/Core/C.md"
+printf 'Completed\n\n- Core (A, B<CR>, C, D)\n' > "$VF397_FIX/enum/README.md"
+inner_397 "$VF397_FIX/enum/README.md"
+cd "$VF397_FIX/enum" || exit 1
+expect 0 "validate-framework check_enum_completeness: runs" -- bash "$VF397_HARNESS" check_enum_completeness Core Core
+expect_line_397 "validate-framework check_enum_completeness: the enumeration it quotes keeps its inner CR" \
+  "fail${T397}README's Core enumeration lists 4 entries but Core/ holds 3 files${T397}A file was added to or dropped from Core/ without the README enumeration following it. Compare 'Core (A, B${CR397}, C, D)' against Core/*.md."
+
+# changelog_fragment_check: the registered ids.
+rm -rf "$VF397_FIX/frag"; mkdir -p "$VF397_FIX/frag/changelog.d"
+printf '# Changelog Fragments\n' > "$VF397_FIX/frag/changelog.d/README.md"
+printf '### Fixed\n\n- a fix\n' > "$VF397_FIX/frag/changelog.d/WU-T-12.md"
+printf '### Fixed\n\n- another fix\n' > "$VF397_FIX/frag/changelog.d/WU-T-3.md"
+printf 'work_units:\n  - id: WU-T-1<CR>2\n  - id: WU-T-3\n' > "$VF397_FIX/frag/inner.yml"
+cp "$VF397_FIX/frag/inner.yml" "$VF397_FIX/frag/crlf.yml"
+inner_397 "$VF397_FIX/frag/inner.yml"
+crlf_397 "$VF397_FIX/frag/crlf.yml"
+expect 0 "validate-framework changelog_fragment_check: runs" -- \
+  bash "$VF397_HARNESS" changelog_fragment_check "$VF397_FIX/frag/changelog.d" "$VF397_FIX/frag/inner.yml" "$SCRIPTS/changelog-fragment.awk"
+expect_line_397 "validate-framework changelog_fragment_check: an id registered with a CR inside does not register the fragment" \
+  "fail${T397}$VF397_FIX/frag/changelog.d/WU-T-12.md names WU-T-12, which $VF397_FIX/frag/inner.yml does not register${T397}A fragment is the changelog entry of one registered Work Unit: register it, or rename the fragment to the Work Unit it belongs to."
+expect_line_397 "validate-framework changelog_fragment_check: both fragments were evaluated" "total${T397}2"
+expect 0 "validate-framework changelog_fragment_check: runs on a CRLF registry" -- \
+  bash "$VF397_HARNESS" changelog_fragment_check "$VF397_FIX/frag/changelog.d" "$VF397_FIX/frag/crlf.yml" "$SCRIPTS/changelog-fragment.awk"
+expect_same_397 "validate-framework changelog_fragment_check: ids on CRLF lines register both fragments" "total${T397}2"
+
+# changelog_fragment_advisory: the Work Unit trailers of the Pull Request.
+new_repo vf397-advisory
+mkdir -p changelog.d
+printf '### Fixed\n\n- a fix\n' > changelog.d/WU-T-12.md
+printf '### Fixed\n\n- another fix\n' > changelog.d/WU-T-3.md
+git add -A && git commit -q -m "fragments"
+VF397_BASE="$(git rev-parse HEAD)"
+printf 'feat: inner\n\nWork Unit: WU-T-1\r2\n' > "$WORK/vf397-msg1.txt"
+printf 'feat: crlf\n\nWork Unit: WU-T-3\r\n' > "$WORK/vf397-msg2.txt"
+git commit -q --allow-empty --cleanup=verbatim -F "$WORK/vf397-msg1.txt"
+git commit -q --allow-empty --cleanup=verbatim -F "$WORK/vf397-msg2.txt"
+expect 0 "validate-framework changelog_fragment_advisory: runs" -- \
+  bash "$VF397_HARNESS" changelog_fragment_advisory changelog.d "$VF397_BASE" HEAD
+expect_same_397 "validate-framework changelog_fragment_advisory: a trailer id with a CR inside has no fragment; a CRLF one has" \
+  "WU-T-1${CR397}2"
+
+# chain_diagram_drift (section 22), both operands; its CRLF cases are above.
+awk '$0 == "      - employee: SRE Engineer" { print "      - employee: SRE Eng\rineer"; next } { print }' \
+  "$CHAIN_FIX/base.yml" > "$CHAIN_FIX/cr397.yml"
+expect 1 "validate-framework chain_diagram_drift: a Registry step with a CR inside its name is not the diagram's step" -- \
+  bash "$CHAIN_HARNESS" "$CHAIN_FIX/base.md" "$CHAIN_FIX/cr397.yml"
+expect_contains_397 "validate-framework chain_diagram_drift: the Registry step is quoted with its CR" \
+  "records \"employee: SRE Eng${CR397}ineer\""
+awk '$0 == "SRE Engineer" { print "SRE Eng\rineer"; next } { print }' \
+  "$CHAIN_FIX/base.md" > "$CHAIN_FIX/cr397.md"
+expect 1 "validate-framework chain_diagram_drift: a diagram step with a CR inside its name is not the Registry's step" -- \
+  bash "$CHAIN_HARNESS" "$CHAIN_FIX/cr397.md" "$CHAIN_FIX/base.yml"
+expect_contains_397 "validate-framework chain_diagram_drift: the diagram step is quoted with its CR" \
+  "draws \"employee: SRE Eng${CR397}ineer\""
+
+# --- validate-framework.sh: the sections that read inline, on a framework
+# template written here with a CR inside one value per reader, rendered once
+# with that CR and once CRLF. VERSION.md's own CRs are a third fixture: a CR
+# inside its codename would change what the README and CLAUDE.md lines are
+# compared with.
+VF397_TPL="$WORK/vf397-template"
+rm -rf "$VF397_TPL"
+mkdir -p "$VF397_TPL"
+cd "$VF397_TPL" || exit 1
+mkdir -p Adapters/scripts Adapters/dockerfiles Core Employees/DevOps Employees/Documentation Registry Workflows
+cat > Registry/employees.yml <<'EOF'
+employees:
+  - name: Platform Engineer
+    file: Employees/DevOps/PLATFORM_ENGINEER.md
+    category: DevOps
+    tier: Standard Execution
+  - name: Technical Writer
+    file: Employees/Documentation/TECHNICAL_WRITER.md
+    category: Documentation
+    tier: Standard Execution
+EOF
+vf397_employee() { # <title> <mission heading>
+  printf '# %s\n\n# %s\n\n# Responsibilities\n\n# Authority\n\n# Standards Applied\n\n- Standards First\n\n# Inputs\n\n# Process\n\n# Outputs\n\n# Definition of Done\n\n# Escalation Rules\n\n# Failure Modes\n\n# Metadata\n\nOwner: IA Engineering\n\nVersion: 0.0.1\n\nStatus: Draft\n\nDefault Complexity Tier: Standard Execution\n' "$1" "$2"
+}
+vf397_employee "Platform Engineer" "Mis<CR>sion" > Employees/DevOps/PLATFORM_ENGINEER.md
+vf397_employee "Technical Writer" "Mission" > Employees/Documentation/TECHNICAL_WRITER.md
+cat > Registry/chains.yml <<'EOF'
+chains:
+
+  - name: Probe Chain
+    workflow: Workflows/PROBE.md
+    steps:
+      - employee: Platform Engineer
+      - employee: Technical Writer
+      - gate: Director
+
+  - name: Other Chain
+    workflow: Workflows/PRO<CR>BE.md
+    steps:
+      - employee: Platform Eng<CR>ineer
+EOF
+printf '# Agent Chains\n\n# Probe Chain\n\n# Other Chain\n\n# Unlisted Ch<CR>ain\n' > Core/AGENT_CHAINS.md
+printf '# Probe Workflow\n\n## Step 1 — One\n\n## Step 2 — Two\n' > Workflows/PROBE.md
+{
+  printf '# Twelve Workflow\n'
+  for n397 in 1 2 3 4 5 6 7 8 9 10 11 12; do printf '\n## Step %s — Step\n' "$n397"; done
+} > Workflows/TWELVE.md
+cat > Registry/workflows.yml <<'EOF'
+workflows:
+  - name: Probe
+    file: Workflows/PROBE.md
+    step_count: 2
+  - name: Twelve
+    file: Workflows/TWELVE.md
+    step_count: 1<CR>2
+  - name: Ghost
+    file: Workflows/PRO<CR>BE.md
+    step_count: 1
+EOF
+cat > Registry/work-units.yml <<'EOF'
+work_units:
+  - id: WU-T-1
+    employee: Platform Engineer
+  - id: WU-T-2
+    employee: Technical Writer
+  - id: WU-T-2
+    employee: Technical Writer
+  - id: WU-T-10
+    employee: Platform Engineer
+  - id: WU-T-1<CR>0
+    employee: Platform Eng<CR>ineer
+EOF
+printf 'VALID_STACKS="node py<CR>thon"\n' > Adapters/scripts/setup-project-bootstrap.sh
+printf 'FROM scratch\n' > Adapters/dockerfiles/node.Dockerfile
+printf 'FROM scratch\n' > Adapters/dockerfiles/python.Dockerfile
+printf '# Version\n\nCurrent Version\n\n**v9.9.9**\n\nCodename\n\n**Probe**\n\n## Next Milestone\n\n**Sequel**, targeting v9.9.10.\n' > VERSION.md
+printf '# Probe Framework\n\n## Current Status\n\nv9.9.9 - Pro<CR>be\n\nCompleted\n\nPlanned\n\n- Seq<CR>uel, targeting v9.9.10\n\n---\n' > README.md
+printf '# Probe Framework\n\n# Current Version\n\nv9.9.9 — Pr<CR>obe\n\nNext: **Seque<CR>l**, targeting v9.9.10.\n\n# Repository\n' > CLAUDE.md
+VF397_TEXT=(Employees/DevOps/PLATFORM_ENGINEER.md Employees/Documentation/TECHNICAL_WRITER.md Registry/employees.yml
+  Registry/chains.yml Core/AGENT_CHAINS.md Workflows/PROBE.md Workflows/TWELVE.md Registry/workflows.yml
+  Registry/work-units.yml Adapters/scripts/setup-project-bootstrap.sh VERSION.md README.md CLAUDE.md)
+
+# vf397_fixture <repository> <inner_397|crlf_397> — a repository holding the
+# template, rendered, beside the validator under test.
+vf397_fixture() {
+  new_repo "$1"
+  cp -R "$VF397_TPL/." .
+  "$2" "${VF397_TEXT[@]}"
+  cp "$VF" Adapters/scripts/validate-framework.sh
+  VF397_CRS="$(cat "${VF397_TEXT[@]}" | tr -cd '\r' | wc -c | tr -d ' ')"
+  VF397_LFS="$(cat "${VF397_TEXT[@]}" | tr -cd '\n' | wc -c | tr -d ' ')"
+}
+
+vf397_fixture vf397-sections inner_397
+expect 0 "validate-framework sections: the fixture holds 13 CRs, each inside a line ($VF397_CRS CR, $VF397_LFS LF)" -- \
+  test "$VF397_CRS" -eq 13
+# Not a whole framework: most sections cannot evaluate, so the run exits 2.
+expect 2 "validate-framework sections: the fixture run completes" -- bash Adapters/scripts/validate-framework.sh --verbose
+expect_line_397 "validate-framework 6: an Employee heading with a CR inside is not the required section" \
+  "   FAIL  Employees/DevOps/PLATFORM_ENGINEER.md is missing required sections: Mission"
+expect_line_397 "validate-framework 13: a chain step naming an Employee with a CR inside is not that Employee" \
+  "   FAIL  Registry/chains.yml names non-Employees: Platform Eng${VCR397}ineer; "
+expect_line_397 "validate-framework 13: a chain workflow path with a CR inside is not the document" \
+  "   FAIL  Registry/chains.yml references missing workflow documents: Workflows/PRO${VCR397}BE.md; "
+expect_line_397 "validate-framework 13: a chain heading with a CR inside is not a chain" \
+  "   ok    Registry/chains.yml covers every named chain (2 checked)"
+expect_line_397 "validate-framework 14: a workflow path with a CR inside is not the document" \
+  "   FAIL  Registry/workflows.yml references missing documents: Workflows/PRO${VCR397}BE.md; "
+expect_line_397 "validate-framework 14: a step_count with a CR inside is not the number" \
+  "   FAIL  Registry/workflows.yml says Workflows/TWELVE.md has 1${VCR397}2 steps; the document has 12"
+expect_line_397 "validate-framework 14: a Work Unit id with a CR inside is malformed" \
+  "   FAIL  Registry/work-units.yml has malformed IDs: WU-T-1${VCR397}0 "
+expect_line_397 "validate-framework 14: WU-T-1<CR>0 is not a duplicate of WU-T-10" \
+  "   FAIL  Registry/work-units.yml has duplicate IDs: WU-T-2 "
+expect_line_397 "validate-framework 14: a Work Unit owner with a CR inside is not that Employee" \
+  "   FAIL  Registry/work-units.yml credits non-Employees: Platform Eng${VCR397}ineer; "
+expect_line_397 "validate-framework 17: a stack with a CR inside is not the stack" \
+  "   FAIL  stack 'py${VCR397}thon' is in VALID_STACKS but Adapters/dockerfiles/py${VCR397}thon.Dockerfile is missing or empty"
+expect_line_397 "validate-framework 18: a README version line with a CR inside is not VERSION.md's" \
+  "   FAIL  README Current Status says 'v9.9.9 - Pro${VCR397}be' but VERSION.md declares 'v9.9.9 - Probe'"
+expect_line_397 "validate-framework 18: a CLAUDE.md codename with a CR inside is not the codename" \
+  "   FAIL  CLAUDE.md's Current Version section does not name 'v9.9.9 — Probe'"
+expect_line_397 "validate-framework 21: a CLAUDE.md Next: line with a CR inside the milestone does not name it" \
+  "   FAIL  CLAUDE.md's 'Next:' line does not name 'Sequel'"
+expect_line_397 "validate-framework 21: a README Planned section with a CR inside the milestone does not name it" \
+  "   FAIL  README's 'Planned' section does not name 'Sequel'"
+
+# The same template CRLF, its <CR> deleted: every value now reads as written.
+vf397_fixture vf397-sections-crlf crlf_397
+expect 0 "validate-framework sections CRLF: every line of the fixture ends in CRLF ($VF397_CRS CR, $VF397_LFS LF)" -- \
+  test "$VF397_LFS" -gt 0 -a "$VF397_CRS" = "$VF397_LFS"
+expect 2 "validate-framework sections CRLF: the fixture run completes" -- bash Adapters/scripts/validate-framework.sh --verbose
+expect_line_397 "validate-framework 6 CRLF: each Employee has every required section" \
+  "   ok    PLATFORM_ENGINEER.md: all required sections present"
+expect_line_397 "validate-framework 13 CRLF: every chain step names a roster Employee" \
+  "   ok    every chain step names a real Employee or framework role (2 checked)"
+expect_line_397 "validate-framework 13 CRLF: every chain workflow document exists" \
+  "   ok    every chain's workflow document exists"
+expect_line_397 "validate-framework 13 CRLF: the three chain headings are read, so the unlisted one is found" \
+  "   FAIL  Core/AGENT_CHAINS.md defines 'Unlisted Chain' but Registry/chains.yml has no entry"
+expect_line_397 "validate-framework 14 CRLF: every workflow path is a document" \
+  "   ok    every workflow entry points at a real document (3 checked)"
+expect_line_397 "validate-framework 14 CRLF: a step_count is the number" \
+  "   ok    TWELVE.md: step_count 12 matches the document"
+expect_line_397 "validate-framework 14 CRLF: every Work Unit id is well formed" \
+  "   ok    every Work Unit ID matches WU-[project]-[number]"
+expect_line_397 "validate-framework 14 CRLF: duplicates are still found" \
+  "   FAIL  Registry/work-units.yml has duplicate IDs: WU-T-10 WU-T-2 "
+expect_line_397 "validate-framework 14 CRLF: every Work Unit owner is a roster Employee" \
+  "   ok    every Work Unit credits a real Employee"
+expect_line_397 "validate-framework 17 CRLF: the last stack on the line is the stack" \
+  "   ok    stack 'python' has a starter Dockerfile"
+expect_line_397 "validate-framework 18 CRLF: the README version line is VERSION.md's" \
+  "   ok    README Current Status names 'v9.9.9 - Probe', matching VERSION.md"
+expect_line_397 "validate-framework 18 CRLF: CLAUDE.md names the version and the codename" \
+  "   ok    CLAUDE.md Current Version names 'v9.9.9' and 'Probe', matching VERSION.md"
+expect_line_397 "validate-framework 21 CRLF: CLAUDE.md's Next: line names the milestone" \
+  "   ok    CLAUDE.md's 'Next:' line names 'Sequel', matching VERSION.md's Next Milestone"
+expect_line_397 "validate-framework 21 CRLF: README's Planned section names the milestone" \
+  "   ok    README's 'Planned' section names 'Sequel', matching VERSION.md's Next Milestone"
+
+new_repo vf397-version
+mkdir -p Adapters/scripts
+cp "$VF" Adapters/scripts/validate-framework.sh
+# vf397_version <codename token> <milestone token> — VERSION.md with those bold
+# tokens, beside a README and a CLAUDE.md that name Probe and Sequel.
+vf397_version() {
+  printf '# Version\n\nCurrent Version\n\n**v9.9.9**\n\nCodename\n\n**%s**\n\n## Next Milestone\n\n**%s**, targeting v9.9.10.\n' "$1" "$2" > VERSION.md
+  inner_397 VERSION.md
+}
+printf '# Probe Framework\n\n## Current Status\n\nv9.9.9 - Probe\n\nCompleted\n\nPlanned\n\n- Sequel, targeting v9.9.10\n\n---\n' > README.md
+printf '# Probe Framework\n\n# Current Version\n\nv9.9.9 — Probe\n\nNext: **Sequel**, targeting v9.9.10.\n\n# Repository\n' > CLAUDE.md
+vf397_version "Pro<CR>be" "Seq<CR>uel"
+expect 2 "validate-framework VERSION.md: the fixture run completes" -- bash Adapters/scripts/validate-framework.sh --verbose
+expect_line_397 "validate-framework 18: a VERSION.md codename with a CR inside its bold token keeps it" \
+  "   FAIL  README Current Status says 'v9.9.9 - Probe' but VERSION.md declares 'v9.9.9 - Pro${VCR397}be'"
+expect_line_397 "validate-framework 21: a VERSION.md Next Milestone with a CR inside its bold token keeps it" \
+  "   FAIL  CLAUDE.md's 'Next:' line does not name 'Seq${VCR397}uel'"
+# A CR just before the closing '**' is inside the line too: removing a CR at
+# the end of the token, rather than none, would still read it as the
+# codename. On every platform: the readers use read, because Git Bash's $(...)
+# drops a CR before the final newline (QA R1 on PR #437).
+vf397_version "Probe<CR>" "Sequel<CR>"
+expect 2 "validate-framework VERSION.md, CR at the end of the token: the fixture run completes" -- \
+  bash Adapters/scripts/validate-framework.sh --verbose
+expect_line_397 "validate-framework 18: a codename token ending in a CR keeps it" \
+  "   FAIL  README Current Status says 'v9.9.9 - Probe' but VERSION.md declares 'v9.9.9 - Probe${VCR397}'"
+expect_line_397 "validate-framework 21: a milestone token ending in a CR keeps it" \
+  "   FAIL  CLAUDE.md's 'Next:' line does not name 'Sequel${VCR397}'"
+
+# --- validate-framework.sh: how a value it quotes is printed (SEC-IAENG-397-01).
+# A value kept with a CR inside is printed with that CR shown, never raw: as
+# the two characters \r on the terminal line, and as %0D in a workflow command
+# (% as %25 and LF as %0A), so each annotation stays one command.
+expect 0 "validate-framework annotate: runs" -- bash "$VF397_HARNESS" annotate warning "a%b${CR397}c
+d"
+expect_same_397 "validate-framework annotate: %, CR and LF in the data are %25, %0D and %0A" \
+  "::warning::a%25b%0Dc%0Ad"
+# End to end, under GitHub Actions and --verbose: a registry value with a CR
+# inside, one with a %, a CR inside a value quoted in a failure's detail and in
+# a passing line, and a Work Unit id with a CR inside read from a commit
+# message of the Pull Request (the changelog fragment early warning).
+new_repo vf397-annotate
+mkdir -p Adapters/scripts Registry Core
+cp "$VF" Adapters/scripts/validate-framework.sh
+printf 'work_units:\n  - id: WU-T-1<CR>2\n    employee: Platform 100%% Engineer\n' > Registry/work-units.yml
+printf '# Version\n\nCurrent Version\n\n**v9.9.9**\n\nCodename\n\n**Pro<CR>be**\n' > VERSION.md
+printf '# Probe\n\n## Current Status\n\nv9.9.9 - Pro<CR>be\n\nCompleted\n\n- Core (A, B<CR>, C, D)\n' > README.md
+printf '# A\n' > Core/A.md
+printf '# B\n' > Core/B.md
+printf '# C\n' > Core/C.md
+inner_397 Registry/work-units.yml VERSION.md README.md
+git add -A && git commit -q -m "fixture"
+git update-ref refs/remotes/origin/main HEAD
+printf 'feat: a change\n\nWork Unit: WU-T-1\r2\n' > "$WORK/vf397-annotate-msg.txt"
+git commit -q --allow-empty --cleanup=verbatim -F "$WORK/vf397-annotate-msg.txt"
+expect 2 "validate-framework under GitHub Actions: the fixture run completes" -- \
+  env GITHUB_ACTIONS=true GITHUB_BASE_REF=main GITHUB_WORKSPACE="$PWD" bash Adapters/scripts/validate-framework.sh --verbose
+expect_line_397 "validate-framework fail(): a CR inside a value quoted in the detail is shown as \\r" \
+  "         A file was added to or dropped from Core/ without the README enumeration following it. Compare 'Core (A, B${VCR397}, C, D)' against Core/*.md."
+expect_line_397 "validate-framework fail(): and is %0D in the detail part of its ::error:: line" \
+  "::error::README's Core enumeration lists 4 entries but Core/ holds 3 files A file was added to or dropped from Core/ without the README enumeration following it. Compare 'Core (A, B%0D, C, D)' against Core/*.md."
+expect_line_397 "validate-framework pass(): a CR inside a value a passing line quotes is shown as \\r" \
+  "   ok    README Current Status names 'v9.9.9 - Pro${VCR397}be', matching VERSION.md"
+expect_line_397 "validate-framework fail(): a CR inside a value is %0D in its one ::error:: line" \
+  "::error::Registry/work-units.yml has malformed IDs: WU-T-1%0D2  Templates/WORK_UNIT.md defines the format as WU-[project]-[number]."
+expect_line_397 "validate-framework fail(): a % inside a value is %25 in its ::error:: line" \
+  "::error::Registry/work-units.yml credits non-Employees: Platform 100%25 Engineer;  A Work Unit's owner must be a real Employee, matching the 'Employee:' commit trailer the work landed under."
+expect_line_397 "validate-framework fail(): the terminal line shows the CR as \\r" \
+  "   FAIL  Registry/work-units.yml has malformed IDs: WU-T-1${VCR397}2 "
+expect_line_397 "validate-framework fragment warning: a commit's Work Unit id with a CR inside is %0D in its one ::warning:: line" \
+  "::warning::WU-T-1%0D2 has no changelog.d/WU-T-1%0D2.md and this Pull Request does not edit CHANGELOG.md. Add the fragment (changelog.d/README.md), or 'No changelog entry: <reason>'; release.sh check condition 5 blocks the release without one."
+expect_line_397 "validate-framework fragment warning: its terminal line shows the CR as \\r" \
+  "   note  WU-T-1${VCR397}2 has no changelog.d/WU-T-1${VCR397}2.md in this Pull Request"
+TOTAL=$((TOTAL + 1))
+case "$LAST_OUTPUT" in
+  *"$CR397"*)
+    printf '   FAIL validate-framework under GitHub Actions: no carriage return reaches the output raw\n'
+    show_397 "$LAST_OUTPUT"
+    FAILED=$((FAILED + 1)) ;;
+  *) [ -n "$VERBOSE" ] && printf '   ok   validate-framework under GitHub Actions: no carriage return reaches the output raw\n' ;;
+esac
+
+# A printed value with a line break stays on one line: the terminal lines show
+# an LF as \n, as they show a CR as \r. The validator's own pass() and fail(),
+# extracted, in plain mode (0) and --verbose (1), with no annotation.
+LF397=$'\n'
+VLF397='\n'
+VF397_PRINT="$WORK/vf397-print.sh"
+{
+  cat <<'PRINT'
+set -uo pipefail
+CHECKS=0
+FAILURES=0
+VERBOSE="$1"
+shift
+PRINT
+  for fn397 in show annotate pass fail; do
+    sed -n "/^$fn397() {/,/^}/p" "$VF"
+  done
+  cat <<'PRINT'
+"$@"
+PRINT
+} > "$VF397_PRINT"
+expect 0 "validate-framework fail(), plain: runs" -- env GITHUB_ACTIONS= bash "$VF397_PRINT" 0 fail "first${LF397}second"
+expect_same_397 "validate-framework fail(), plain: a printed value with a line break stays on one line" \
+  "   FAIL  first${VLF397}second"
+expect 0 "validate-framework fail(), plain, with a detail: runs" -- \
+  env GITHUB_ACTIONS= bash "$VF397_PRINT" 0 fail "a${LF397}b" "c${LF397}d"
+expect_same_397 "validate-framework fail(), plain: the message and the detail stay on one line each" \
+  "   FAIL  a${VLF397}b${LF397}         c${VLF397}d"
+expect 0 "validate-framework fail(), --verbose: runs" -- env GITHUB_ACTIONS= bash "$VF397_PRINT" 1 fail "first${LF397}second"
+expect_same_397 "validate-framework fail(), --verbose: a printed value with a line break stays on one line" \
+  "   FAIL  first${VLF397}second"
+expect 0 "validate-framework pass(), --verbose: runs" -- env GITHUB_ACTIONS= bash "$VF397_PRINT" 1 pass "first${LF397}second"
+expect_same_397 "validate-framework pass(), --verbose: a printed value with a line break stays on one line" \
+  "   ok    first${VLF397}second"
+expect 0 "validate-framework pass(), plain: runs" -- env GITHUB_ACTIONS= bash "$VF397_PRINT" 0 pass "first${LF397}second"
+expect_same_397 "validate-framework pass(), plain: prints no line at all" ""
+
+# --- usage-dashboard.sh: the five registry readers and the prices, from one
+# template rendered with a CR inside one value each, then CRLF. The JSON in
+# the page writes a CR as the two characters \r.
+U397_TPL="$WORK/usage-397-template"
+rm -rf "$U397_TPL"
+mkdir -p "$U397_TPL/Registry" "$U397_TPL/.ia-engineering/Registry"
+cat > "$U397_TPL/Registry/employees.yml" <<'EOF'
+employees:
+  - name: DevOps Engineer
+    category: DevOps
+  - name: Scrum Mas<CR>ter
+    category: Management
+  - name: Observability Engineer
+    category: DevOps
+EOF
+cat > "$U397_TPL/.ia-engineering/Registry/employees.yml" <<'EOF'
+employees:
+  - name: Domain Exp<CR>ert
+    category: Domain
+EOF
+cat > "$U397_TPL/Registry/chains.yml" <<'EOF'
+chains:
+
+  - name: Probe Chain
+    steps:
+      - employee: DevOps Engineer
+        when: Always
+      - employee: DevOps Eng<CR>ineer
+EOF
+cat > "$U397_TPL/Registry/work-units.yml" <<'EOF'
+work_units:
+  - id: WU-T-1
+    employee: DevOps Engineer
+    title: one
+  - id: WU-T-2
+    employee: DevOps Eng<CR>ineer
+    title: two
+EOF
+printf '# Probe Project\n\n## Active Employees\n\n- DevOps Engineer\n- Observability Eng<CR>ineer\n' > "$U397_TPL/CLAUDE.md"
+printf 'claude-test-1\t1000<CR>000\t2000000\t3000000\t4000000\n' > "$U397_TPL/prices.tsv"
+U397_TEXT=(Registry/employees.yml .ia-engineering/Registry/employees.yml Registry/chains.yml Registry/work-units.yml
+  CLAUDE.md prices.tsv)
+new_repo usage-397
+commit_with "feat: one" "Work Unit: WU-T-1" "" "Employee: DevOps Engineer" \
+  "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+# u397_render <inner_397|crlf_397> — the template rendered into the project.
+u397_render() {
+  cp -R "$U397_TPL/." .
+  "$1" "${U397_TEXT[@]}"
+}
+UPAGE397="$WORK/usage-397-out/inner.html"
+u397_render inner_397
+expect 0 "dashboard: builds the page from registries with a CR inside one value each" -- \
+  bash "$DASH" --project-dir "$PWD" --out "$UPAGE397" --transcripts-dir "$UT" --prices prices.tsv
+expect_has_397 "dashboard: a framework roster name with a CR inside keeps it" "$UPAGE397" \
+  '"name":"Scrum Mas\rter","roster":"framework"'
+expect_has_397 "dashboard: a project roster name with a CR inside keeps it" "$UPAGE397" \
+  '"name":"Domain Exp\rert","roster":"project"'
+expect_has_397 "dashboard: a chain step with a CR inside its name is not the Employee" "$UPAGE397" \
+  '{"n":2,"kind":"employee","name":"DevOps Eng\rineer","conditional":false,'
+expect_has_397 "dashboard: a Work Unit owner with a CR inside is not the Employee" "$UPAGE397" \
+  '"name":"DevOps Engineer","roster":"framework","dispatches":1,"commits_range":1,"commits_all":1,"work_units":1,'
+expect_has_397 "dashboard: a CLAUDE.md Active Employees bullet with a CR inside is not a roster name" "$UPAGE397" \
+  'CLAUDE.md, Active Employees (1 roster Employees)'
+expect_has_397 "dashboard: a price with a CR inside is not a number, so input tokens cost nothing" "$UPAGE397" \
+  ">\$4140<"
+UPAGE397="$WORK/usage-397-out/crlf.html"
+u397_render crlf_397
+expect 0 "dashboard: builds the page from CRLF registries" -- \
+  bash "$DASH" --project-dir "$PWD" --out "$UPAGE397" --transcripts-dir "$UT" --prices prices.tsv
+expect_has_397 "dashboard CRLF: a framework roster name loses its line-ending CR" "$UPAGE397" \
+  '"name":"Scrum Master","roster":"framework"'
+expect_has_397 "dashboard CRLF: a project roster name loses its line-ending CR" "$UPAGE397" \
+  '"name":"Domain Expert","roster":"project"'
+expect_has_397 "dashboard CRLF: a 'when: Always' step is not conditional" "$UPAGE397" \
+  '{"n":1,"kind":"employee","name":"DevOps Engineer","conditional":false,'
+expect_has_397 "dashboard CRLF: both Work Units are the Employee's" "$UPAGE397" \
+  '"name":"DevOps Engineer","roster":"framework","dispatches":1,"commits_range":1,"commits_all":1,"work_units":2,'
+expect_has_397 "dashboard CRLF: both Active Employees bullets are roster names" "$UPAGE397" \
+  'CLAUDE.md, Active Employees (2 roster Employees)'
+expect_has_397 "dashboard CRLF: every price is a number" "$UPAGE397" \
+  ">\$4245<"
+
+# --- install-hooks.sh: what a run prints, and the statusLine settings.local.json sets.
+adopter_353 hk-397
+HK_397="./ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh"
+bash "$HK_397" >/dev/null 2>&1
+commit_353 "chore(adopt): install the runtime hooks"
+jq '.hooks.PreToolUse += [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo hooks/block-escape-hatches.sh\rX"}]}]
+    | .statusLine.command = "my\rstatus.sh"' .claude/settings.json | sed $'s/\r$//' > settings.tmp \
+  && mv settings.tmp .claude/settings.json
+expect 0 "install-hooks: a run merges settings holding a near miss and a statusLine with a CR inside" -- bash "$HK_397"
+expect_line_397 "install-hooks: a CR inside a near-miss command reaches the terminal as a space, never removed" \
+  "    PreToolUse [Bash]: echo hooks/block-escape-hatches.sh X"
+expect_line_397 "install-hooks: a CR inside the project statusLine it chains is shown as a space, never removed" \
+  "    added:   statusLine: context-statusline.sh, chaining the project statusLine my status.sh"
+git checkout -q -- .claude/settings.json
+printf '{"statusLine": {"type": "command", "command": "bash x/hooks/context-statu\\rsline.sh"}}\n' > .claude/settings.local.json
+expect 0 "install-hooks --check: a settings.local.json statusLine is read" -- bash "$HK_397" --check
+expect_output "statusline${T397}shadowed${T397}.claude/settings.local.json${T397}bash x/hooks/context-statu sline.sh: Claude Code runs this one instead of the project statusLine"
+rm .claude/settings.local.json
+
+# --------- generate-agents.sh: an Employee in a worktree (WU-IAENG-430) ------
+#
+# Issue #449. An Employee that Claude Code dispatches with `isolation: worktree`
+# works in a linked git worktree, where an adopter's framework submodule is not
+# initialised: ia-engineering/ is empty. The generated agents named every
+# framework file by its path from the framework root (Core/AGENT_CONDUCT.md),
+# which resolves from no directory of an adopter. On develop 75765ba: 741
+# framework paths named by 42 agents, 741 unresolved from the worktree, so the
+# Code Reviewer and QA reviewed without the Standards they apply.
+#
+# The fixture framework carries the whole document tree, not only Adapters/
+# and Registry/ as fw-353 does: these cases open every file an agent names.
+
+section "generate-agents.sh — an Employee in a linked worktree reads the framework (WU-IAENG-430, #449)"
+
+new_repo fw-430
+for d430 in Core Standards Templates Workflows Employees Registry Adapters Governance; do
+  cp -R "$SCRIPTS/../../$d430" "./$d430"
+done
+cp "$SCRIPTS/../../.gitattributes" ./.gitattributes
+git add -A && git commit -q -m "framework fixture"
+FW_430="$PWD"
+ROSTER_N_430="$(grep -cE '^  - name: ' Registry/employees.yml)"
+
+# The markdown backtick around a path, held in a variable so each pattern that
+# names one is double-quoted: written inside single quotes, shellcheck reads it
+# as an unexpanded command substitution (SC2016), as validate-framework.sh
+# notes for its own REF_PATTERN.
+BT_430='`'
+
+# root_430 <agent> — the framework root an agent tells its Employee to read
+# from, as the agent itself states it, or empty when it states none.
+root_430() { sed -n "s/^Framework root: ${BT_430}\(.*\)${BT_430}\$/\1/p" "$1" | head -n 1; }
+
+# unresolved_430 <agent> — from the working directory, every framework path
+# the agent names, read the way the agent tells its Employee to read it: under
+# the root it states, with an ia-engineering/ prefix dropped, or under the
+# working directory when it states none. Prints each path that does not exist.
+FWPATH_RE_430='(ia-engineering/)?(Core|Standards|Templates|Workflows|Registry|Employees|Governance|Adapters)/[A-Za-z0-9_./-]*'
+unresolved_430() {
+  local root p
+  root="$(root_430 "$1")"
+  [ -n "$root" ] || root="."
+  grep -oE -- "$FWPATH_RE_430" "$1" | while IFS= read -r p; do
+    p="${p%.}"; p="${p%,}"; p="${p#ia-engineering/}"
+    [ -e "$root/$p" ] || printf '%s: %s/%s\n' "${1##*/}" "$root" "$p"
+  done
+}
+
+# The adopter as README documents it: the framework a submodule at
+# ia-engineering/, the agents generated from the main checkout, then a linked
+# worktree as Claude Code creates one for an Employee. The runtime reads a
+# worktree subagent's definition from the main checkout's .claude/agents/.
+#
+# Its directory name holds a space, an accented letter and two CJK characters,
+# as a real user's folder does (C:/Users/Jérôme/..., Développement/). Under
+# the C locale cygpath wrote é as the byte \351 and cut the path off at 日本,
+# so every root named a directory that does not exist (Code Reviewer F1 on
+# PR #456). On Linux and macOS, where there is no cygpath, these are the same
+# checks on a path with the same bytes.
+ADOPTER_430="adopter-430 é日本"
+MOVED_430="adopter-430-moved é日本"
+new_repo "$ADOPTER_430"
+git -c protocol.file.allow=always submodule add -q "$FW_430" ia-engineering >/dev/null 2>&1
+git commit -q -m "chore(adopt): add the framework submodule"
+MAIN_430="$PWD"
+expect 0 "adopter: the agents are generated from the main checkout" -- \
+  bash ./ia-engineering/Adapters/ai-runtimes/generate-agents.sh
+GEN_OUT_430="$LAST_OUTPUT"
+git worktree add -q "$WORK/adopter-430-wt" -b feature/wt-430 >/dev/null 2>&1
+cd "$WORK/adopter-430-wt" || exit 1
+
+# The premise. Initialised, the cases below would pass for a reason that is
+# not the fix.
+TOTAL=$((TOTAL + 1))
+if [ -d ia-engineering ] && [ -z "$(ls -A ia-engineering)" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   the linked worktree has an empty ia-engineering/ (the premise)\n'
+else
+  printf '   FAIL the linked worktree ia-engineering/ is missing or not empty: the cases test nothing\n'
+  FAILED=$((FAILED + 1))
+fi
+
+# The acceptance case. Fails if one framework path any generated agent names
+# does not resolve from the worktree. Counted against the roster and with at
+# least one path per agent, so an empty or pathless output cannot pass.
+AGENTS_430=0
+PATHLESS_430=0
+UNRES_430=""
+for a430 in "$MAIN_430"/.claude/agents/*.md; do
+  [ -f "$a430" ] || continue
+  AGENTS_430=$((AGENTS_430 + 1))
+  grep -qE -- "$FWPATH_RE_430" "$a430" || PATHLESS_430=$((PATHLESS_430 + 1))
+  # $(...) drops the last newline: put it back, or one agent's last line and
+  # the next one's first are counted as one.
+  u430="$(unresolved_430 "$a430")"
+  [ -n "$u430" ] && UNRES_430="$UNRES_430$u430"$'\n'
+done
+TOTAL=$((TOTAL + 1))
+if [ "$AGENTS_430" -eq "$ROSTER_N_430" ] && [ "$PATHLESS_430" -eq 0 ] && [ -z "$UNRES_430" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   worktree: every framework path of all %s agents resolves\n' "$AGENTS_430"
+else
+  printf '   FAIL worktree: %s agents for %s roster Employees, %s naming no framework path, %s path(s) unresolved\n' \
+    "$AGENTS_430" "$ROSTER_N_430" "$PATHLESS_430" "$(printf '%s' "$UNRES_430" | grep -c .)"
+  printf '%s\n' "$UNRES_430" | head -n 5 | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+fi
+
+# The root named is the main checkout's framework, by identity: the one git
+# runs the hooks from (WU-IAENG-414), never a path inside this worktree.
+BADROOT_430=""
+for a430 in "$MAIN_430"/.claude/agents/*.md; do
+  r430="$(root_430 "$a430")"
+  if [ -z "$r430" ] || ! [ "$r430" -ef "$MAIN_430/ia-engineering" ]; then
+    BADROOT_430="$BADROOT_430 ${a430##*/}=${r430:-none}"
+  fi
+done
+TOTAL=$((TOTAL + 1))
+if [ -z "$BADROOT_430" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   every agent names the main checkout framework as its root\n'
+else
+  printf '   FAIL agents naming no root or another one:%s\n' "$(printf '%s' "$BADROOT_430" | cut -c1-300)"
+  FAILED=$((FAILED + 1))
+fi
+
+# Written as the runtime's file tools open it. Under Git Bash, pwd says /c/...
+# or /tmp/..., spellings only MSYS reads; a Windows path has a drive letter.
+ROOT_430="$(root_430 "$MAIN_430/.claude/agents/devops-engineer.md")"
+TOTAL=$((TOTAL + 1))
+if command -v cygpath >/dev/null 2>&1; then NATIVE_RE_430='^[A-Za-z]:/'; else NATIVE_RE_430='^/'; fi
+if grep -qE -- "$NATIVE_RE_430" <<< "$ROOT_430"; then
+  [ -n "$VERBOSE" ] && printf '   ok   the root is a native absolute path: %s\n' "$ROOT_430"
+else
+  printf '   FAIL the root %s is not a native absolute path (%s)\n' "${ROOT_430:-<none>}" "$NATIVE_RE_430"
+  FAILED=$((FAILED + 1))
+fi
+LAST_OUTPUT="$GEN_OUT_430"
+expect_output "  framework root, named in every agent: $ROOT_430"
+
+# The framework repository's own agents are unchanged: no section, no root,
+# and --check stays green there. Whether a project is the framework is a
+# question of identity, not of roster, so this copy of the fixture keeps two
+# Employees: each full pass costs minutes on a loaded Windows machine.
+mkdir -p "$WORK/fw-430-self"
+cp -R "$FW_430/Adapters" "$FW_430/Employees" "$FW_430/Registry" "$WORK/fw-430-self/"
+# The brief template holds the one-suite rule every agent states (WU-IAENG-453).
+mkdir -p "$WORK/fw-430-self/Templates"
+cp "$FW_430/Templates/EMPLOYEE_BRIEF.md" "$WORK/fw-430-self/Templates/"
+awk '/^  - name: /{ n++ } n <= 2' "$FW_430/Registry/employees.yml" > "$WORK/fw-430-self/Registry/employees.yml"
+cd "$WORK/fw-430-self" || exit 1
+expect 0 "framework: the agents are generated" -- bash Adapters/ai-runtimes/generate-agents.sh
+expect_no_output "framework root, named in every agent" "framework: the summary names no framework root"
+TOTAL=$((TOTAL + 1))
+if [ "$(find .claude/agents -name '*.md' | grep -c .)" -eq 2 ] \
+  && ! grep -lE '^## Where the Framework Is$|^Framework root: ' .claude/agents/*.md >/dev/null 2>&1; then
+  [ -n "$VERBOSE" ] && printf '   ok   framework: its own agents carry no framework location section\n'
+else
+  printf '   FAIL framework: its own agents carry a framework location section, or were not written\n'
+  FAILED=$((FAILED + 1))
+fi
+expect 0 "framework: --check stays green" -- bash Adapters/ai-runtimes/generate-agents.sh --check
+
+# ...and byte for byte where the section would go. On 75765ba the header's
+# last line is followed by one blank line and the first Employee section,
+# "## Mission". A generator that prints even an empty section there adds a
+# line to every framework agent, which the checks above do not see, and every
+# framework clone's --check then blames Employees/ (Code Reviewer F3).
+LAYOUT_BAD_430=""
+for a430 in .claude/agents/*.md; do
+  awk -v hdr="trailer, and the commit-msg hook validates that name against the roster." '
+    $0 == hdr && !at { at = NR; next }
+    at && NR == at + 1 { l1 = $0 }
+    at && NR == at + 2 { l2 = $0; exit }
+    END { exit (at && l1 == "" && l2 == "## Mission") ? 0 : 1 }
+  ' "$a430" || LAYOUT_BAD_430="$LAYOUT_BAD_430 ${a430##*/}"
+done
+TOTAL=$((TOTAL + 1))
+if [ -z "$LAYOUT_BAD_430" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   framework: the header is followed by one blank line and ## Mission, as on 75765ba\n'
+else
+  printf '   FAIL framework: the lines after the header changed in:%s\n' "$LAYOUT_BAD_430"
+  FAILED=$((FAILED + 1))
+fi
+
+# The framework outside the project: --project names a directory that does not
+# contain it. The walk up from the framework reaches the filesystem root and
+# must stop there; with that stop deleted it never ends (Code Reviewer F2), so
+# the run is bounded. The agents name the framework itself, in the outside
+# wording, with no prefix to drop.
+mkdir -p "$WORK/outside-430"
+expect 0 "outside: the generator terminates within 120 s and writes the agents" -- \
+  timeout 120 bash Adapters/ai-runtimes/generate-agents.sh --project "$WORK/outside-430"
+OUT_AGENT_430="$(find "$WORK/outside-430/.claude/agents" -name '*.md' 2>/dev/null | head -n 1)"
+OUT_ROOT_430="$(root_430 "${OUT_AGENT_430:-/dev/null}")"
+TOTAL=$((TOTAL + 1))
+if [ -n "$OUT_ROOT_430" ] && [ "$OUT_ROOT_430" -ef "$WORK/fw-430-self" ] \
+  && grep -qxF "This project uses IA Engineering from outside its own tree. Read every" "$OUT_AGENT_430" \
+  && ! grep -qF "This project imports IA Engineering at" "$OUT_AGENT_430"; then
+  [ -n "$VERBOSE" ] && printf '   ok   outside: the root is the framework, in the outside wording\n'
+else
+  printf '   FAIL outside: root %s, or not the outside wording, in %s\n' "${OUT_ROOT_430:-<none>}" "${OUT_AGENT_430:-<no agent>}"
+  FAILED=$((FAILED + 1))
+fi
+
+# A root that would not name the framework is refused and nothing is written
+# (F1). A cygpath first on PATH that answers with another directory stands in
+# for the C-locale conversion that wrote D\351veloppement; it works the same on
+# a platform with no cygpath of its own.
+mkdir -p "$WORK/fakebin-430" "$WORK/refuse-430"
+printf '#!/bin/sh\necho /nonexistent-430/ia-engineering\n' > "$WORK/fakebin-430/cygpath"
+chmod +x "$WORK/fakebin-430/cygpath"
+expect 2 "a framework root that names another directory is refused" -- \
+  env PATH="$WORK/fakebin-430:$PATH" bash Adapters/ai-runtimes/generate-agents.sh --project "$WORK/refuse-430"
+expect_output "generate-agents.sh: cannot write the framework root as a path that names it."
+TOTAL=$((TOTAL + 1))
+if [ -e "$WORK/refuse-430/.claude/agents" ]; then
+  printf '   FAIL a refused framework root still wrote agents\n'
+  FAILED=$((FAILED + 1))
+else
+  [ -n "$VERBOSE" ] && printf '   ok   a refused framework root writes no agent\n'
+fi
+
+# --check after the project moves: every agent names the old root. A
+# Strategic tier now mapped to another model makes the Strategic agents
+# differ in their mapping too. Neither is blamed on Employees/. The command is
+# the remedy the section prints, run as printed from the main checkout: a
+# wrong path of the framework inside the project fails it with 127. The
+# expected new root is the validated old one with the move applied.
+cd "$MAIN_430" || exit 1
+REGEN_430="$(sed -n "s/^${BT_430}\(\.\/[^${BT_430}]*generate-agents\.sh\)${BT_430}\.\$/\1/p" .claude/agents/devops-engineer.md | head -n 1)"
+cd "$WORK" || exit 1
+mv "$ADOPTER_430" "$MOVED_430"
+cd "$WORK/$MOVED_430" || exit 1
+mkdir -p .ia-engineering
+printf 'map=strategic=b-model\n' > .ia-engineering/tier-map
+MOVED_ROOT_430="${ROOT_430%"/$ADOPTER_430/ia-engineering"}/$MOVED_430/ia-engineering"
+expect 1 "--check after a move, run as the section prints it: every agent is stale" -- \
+  bash "${REGEN_430:-<no command printed>}" --check
+expect_output "Result: 0 current, $ROSTER_N_430 stale or missing"
+expect_output "devops-engineer.md (framework location only: on disk $ROOT_430; resolved $MOVED_ROOT_430)"
+expect_output "software-architect.md (mapping and framework location: on disk opus, effort: high, root $ROOT_430; resolved b-model, effort: high, root $MOVED_ROOT_430)"
+expect_output "  $ROSTER_N_430 name a framework root other than this one ($MOVED_ROOT_430):"
+expect_no_output "out of date with Employees/" "--check: a framework root difference is not blamed on Employees/"
+
+section "Every clone has its Employees, current, or is told (WU-IAENG-434, #411, #412, #418)"
+
+# pass_434 / fail_434 <label> [detail] — one check, counted.
+pass_434() { TOTAL=$((TOTAL + 1)); [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"; return 0; }
+fail_434() {
+  TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1))
+  printf '   FAIL %s\n' "$1"
+  [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/        | /'
+  return 0
+}
+T434=$'\t'
+BT434='`'
+# The bench's paths. The adopter's directory name holds a space, an accented
+# letter and two CJK characters, as a real user's folder does
+# (C:/Users/Jérôme/...).
+FW_434="$WORK/fw-434"
+AD_NAME_434="adopter-434 é日本"
+AD_434="$WORK/$AD_NAME_434"
+COPY_434="$WORK/adopter-434-copy é日本"
+G_434=./ia-engineering/Adapters/ai-runtimes/generate-agents.sh
+REGEN_CMD_434="./ia-engineering/Adapters/ai-runtimes/generate-agents.sh --target claude-code"
+# ss_434 <project> — session-start.sh's output in LAST_OUTPUT, run as Claude
+# Code runs it, with the drift check out of the way: a
+# `timeout` first on PATH that runs nothing (the drift check has its own bench,
+# hooks/tests/drift.sh), and the user cache inside the test directory.
+ss_434() {
+  LAST_OUTPUT="$(cd "$1" && env CLAUDE_PROJECT_DIR="$1" XDG_CACHE_HOME="$WORK/cache-434" \
+    PATH="$WORK/notimeout-434:$PATH" bash ./ia-engineering/Adapters/ai-runtimes/claude-code/hooks/session-start.sh </dev/null 2>&1)"
+}
+# regen_line — the command printed after "Regenerate" by the last --check run.
+regen_line() { sed -n '/^  Regenerate/{n;s/^    //;p;}' <<< "$LAST_OUTPUT" | head -n 1; }
+# root_434 <agent> — the framework root an agent names, or nothing.
+root_434() { sed -n "s/^Framework root: ${BT434}\(.*\)${BT434}\$/\1/p" "$1" | head -n 1; }
+
+# --- the bench -----------------------------------------------------------------
+# The framework fixture, with a roster of three Employees, two at Strategic
+# Judgment and one at Standard Execution: a 42-Employee generation costs
+# minutes on a loaded Windows machine, and every case below generates. Then the
+# adopter, as README documents it: the framework a submodule at ia-engineering/.
+new_repo fw-434
+for d434 in Core Standards Templates Workflows Employees Registry Adapters Governance; do
+  cp -R "$SCRIPTS/../../$d434" "./$d434"
+done
+cp "$SCRIPTS/../../.gitattributes" ./.gitattributes
+awk '/^  - name: /{ seen = 1; keep = ($0 ~ /^  - name: (Software Architect|Solution Architect|DevOps Engineer)$/) } !seen || keep' \
+  "$SCRIPTS/../../Registry/employees.yml" > Registry/employees.yml
+git add -A && git commit -q -m "framework fixture, three Employees"
+if [ "$(grep -cE '^  - name: ' Registry/employees.yml)" -eq 3 ]; then
+  pass_434 "bench: the fixture roster has three Employees"
+else
+  fail_434 "bench: the fixture roster has three Employees" "$(grep -E '^  - name: ' Registry/employees.yml)"
+fi
+new_repo "$AD_NAME_434"
+git -c protocol.file.allow=always submodule add -q "$FW_434" ia-engineering >/dev/null 2>&1
+git commit -q -m "chore(adopt): add the framework submodule"
+mkdir -p "$WORK/notimeout-434"
+printf '#!/bin/sh\nexit 0\n' > "$WORK/notimeout-434/timeout"
+chmod +x "$WORK/notimeout-434/timeout"
+
+# --- #418: a relative --project or --roster is read from where it was run ----
+cd "$AD_434" || exit 1
+mkdir -p .ia-engineering sub-434
+printf 'map=standard=adopter-model\n' > .ia-engineering/tier-map
+expect 0 "#418: --project . from the adopter root resolves the mapping" -- bash "$G_434" --project . --print-tier-map
+expect_line "# mapping: file ($AD_434/.ia-engineering/tier-map)"
+expect 0 "#418: --project . --dry-run" -- bash "$G_434" --project . --dry-run
+expect_line "  project: $AD_434"
+expect_line "  output:  $AD_434/.claude/agents"
+expect 0 "#418: --project sub-434 --dry-run" -- bash "$G_434" --project sub-434 --dry-run
+expect_line "  project: $AD_434/sub-434"
+mkdir -p roster-434
+printf '%s\n' "# Mission" "" "The Probe Lead tests names." > roster-434/PROBE.md
+printf '%s\n' "employees:" "  - name: Probe Lead" "    file: roster-434/PROBE.md" \
+  "    category: Testing" "    tier: Standard Execution" > roster-434/extra.yml
+expect 0 "#418: a relative --roster is read from the directory it was run from" -- \
+  bash "$G_434" --roster roster-434/extra.yml --dry-run
+expect_output "  project roster: $AD_434/roster-434/extra.yml (1 Domain Employee(s))"
+LAST_OUTPUT="$(cd "$AD_434" && env -u CLAUDE_PROJECT_DIR XDG_CACHE_HOME="$WORK/cache-434" \
+  PATH="$WORK/notimeout-434:$PATH" bash ./ia-engineering/Adapters/ai-runtimes/claude-code/hooks/session-start.sh </dev/null 2>&1)"
+expect_output "Tier map in force — mapping: file ("
+expect_output "map=strategic=opus,standard=adopter-model,"
+# The new options refuse what they do not take (Code Reviewer, PR #467).
+expect 2 "--format takes text or tsv only" -- bash "$G_434" --check --format xml
+expect_output "Argument error: --format takes text or tsv."
+expect 2 "--quick without --check is refused" -- bash "$G_434" --quick
+expect_output "Argument error: --quick and --format qualify --check, which was not given."
+expect 2 "--format without --check is refused" -- bash "$G_434" --format tsv
+expect_output "Argument error: --quick and --format qualify --check, which was not given."
+
+# --- the quick check, and session start, in a fresh clone (no agent) --------
+cd "$AD_434" || exit 1
+expect 1 "quick: no agent generated, each one missing" -- bash "$G_434" --check --quick --format tsv
+expect_output "# generate-agents.sh --check --quick: 3 to act on. 3 agent(s): 0 present, 3 missing, 0 stale."
+expect_line "agent${T434}missing${T434}.claude/agents/devops-engineer.md${T434}"
+expect_line "# regenerate: $REGEN_CMD_434"
+ss_434 "$AD_434"
+expect_line "IA Engineering agents: 3 of 3 roster Employees have no agent in .claude/agents/ (software-architect, solution-architect, devops-engineer). Agents are generated in each clone and never committed. Regenerate them before dispatching any Employee: $REGEN_CMD_434"
+# Claude Code loads an agents directory created after the session started only
+# in a new session: said, with the stop rule (Prompt Engineer, PR #467).
+expect_line "  .claude/agents/ did not exist when this session started, so Claude Code loads the agents only in a new session: run the command, then ask the Director to restart the session. Until a named Employee can be dispatched, dispatch none, and never a generic agent in its place (Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline). If the command fails, stop and report it to the Director."
+SS_CMD_434="$(sed -n 's/.*Regenerate them before dispatching any Employee: //p' <<< "$LAST_OUTPUT" | head -n 1)"
+expect 0 "session start: the command it prints runs as printed from the project root" -- eval "$SS_CMD_434"
+if [ "$(find .claude/agents -name '*.md' 2>/dev/null | grep -c .)" -eq 3 ]; then
+  pass_434 "... and writes one agent per roster Employee"
+else
+  fail_434 "... and writes one agent per roster Employee" "$(ls -la .claude/agents 2>&1)"
+fi
+expect 0 "quick: every agent present and naming this framework" -- bash "$G_434" --check --quick --format tsv
+expect_output "# generate-agents.sh --check --quick: 0 to act on. 3 agent(s): 3 present, 0 missing, 0 stale."
+expect_no_output "# regenerate:" "quick: nothing to act on, no command printed"
+TOTAL=$((TOTAL + 1))
+if [ -z "$(printf '%s\n' "$LAST_OUTPUT" | awk -F'\t' '!/^#/ && NF && NF != 4')" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   quick: every tsv record has four fields\n'
+else
+  printf '   FAIL quick: a tsv record without four fields\n'; FAILED=$((FAILED + 1))
+fi
+ss_434 "$AD_434"
+expect_no_output "IA Engineering agents" "session start: every agent present and naming this framework, not one line"
+
+# --- the identity check: a root that exists is not trusted for existing -----
+# A copy of the project: its agents name the ORIGINAL's framework, which is
+# still there. Only identity tells it is not this project's.
+ROOT_434="$(root_434 "$AD_434/.claude/agents/devops-engineer.md")"
+cd "$WORK" || exit 1
+cp -R "$AD_NAME_434" "$COPY_434"
+cd "$COPY_434" || exit 1
+TOTAL=$((TOTAL + 1))
+if [ -d "$ROOT_434" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   the premise: the root the copied agents name exists\n'
+else
+  printf '   FAIL the premise: the root the copied agents name (%s) does not exist\n' "$ROOT_434"; FAILED=$((FAILED + 1))
+fi
+expect 1 "quick: in a copy, the agents name the original's framework, which exists: stale" -- \
+  bash "$G_434" --check --quick --format tsv
+expect_output "3 to act on. 3 agent(s): 0 present, 0 missing, 3 stale."
+expect_output "${T434}its framework root $ROOT_434 is not this project's framework: the project moved, or it was generated in another clone"
+ss_434 "$COPY_434"
+expect_output "IA Engineering agents: 3 of 3 agents are stale (software-architect, solution-architect, devops-engineer): the framework root each one names is not this project's framework"
+expect_output "Regenerate them before dispatching any Employee: $REGEN_CMD_434"
+# The stop rule, in every case (Prompt Engineer, PR #467); no restart clause,
+# since .claude/agents/ existed when the session started. A stale agent may
+# mean a moved project, whose core.hooksPath still names the old path, so no
+# git hook runs until install.sh rewrites it (QA-467-02, #470).
+expect_line "  If the project moved, also re-run ./ia-engineering/Adapters/scripts/install.sh: core.hooksPath still names the old path, so no git hook runs. Until a named Employee can be dispatched, dispatch none, and never a generic agent in its place (Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline). If the command fails, stop and report it to the Director."
+expect_no_output "did not exist when this session started" "session start: no restart clause when .claude/agents/ existed at session start"
+expect 0 "the copy regenerates its own" -- bash "$G_434"
+expect 0 "quick: the copy's agents now name the copy's framework" -- bash "$G_434" --check --quick --format tsv
+
+# Each other root an agent can name, one agent at a time.
+A_434=.claude/agents/devops-engineer.md
+cp "$A_434" "$WORK/devops-434.md"
+# setroot_434 <root> — the saved agent with its root line naming <root>. The
+# root reaches awk through the environment: -v would read its backslashes as
+# escapes.
+setroot_434() {
+  R434="$1" awk -v bt="$BT434" 'BEGIN { r = ENVIRON["R434"] }
+    /^Framework root: `.*`$/ && !done { print "Framework root: " bt r bt; done = 1; next } { print }' \
+    "$WORK/devops-434.md" > "$A_434"
+}
+grep -v '^Framework root: ' "$WORK/devops-434.md" > "$A_434"
+expect 1 "quick: an agent naming no root (written before agents named one)" -- bash "$G_434" --check --quick --format tsv
+expect_line "agent${T434}stale${T434}.claude/agents/devops-engineer.md${T434}it names no framework root: it was written before agents named one, or for the framework repository itself"
+setroot_434 "//host-434/share/ia-engineering"
+expect 1 "quick: a network root is stale, and never opened" -- bash "$G_434" --check --quick --format tsv
+expect_output "${T434}its framework root //host-434/share/ia-engineering is a network path, never opened here"
+setroot_434 '\\host-434\share'
+expect 1 "quick: a network root in backslashes" -- bash "$G_434" --check --quick --format tsv
+expect_output "is a network path, never opened here"
+setroot_434 "ia-engineering"
+expect 1 "quick: a relative root" -- bash "$G_434" --check --quick --format tsv
+expect_output "${T434}its framework root ia-engineering is not an absolute path"
+COPY_ROOT_434="$(root_434 "$WORK/devops-434.md")"
+sed 's/$/\r/' "$WORK/devops-434.md" > "$A_434"
+expect 0 "quick: an agent with CRLF line endings still names its root" -- bash "$G_434" --check --quick --format tsv
+# SEC-IAENG-467-01. Identity alone accepted a root that reaches this framework
+# through a link, a symbolic link or a Windows junction, which can be pointed
+# elsewhere after the check. A root must also be written as the generator
+# writes this framework, so another spelling of the same directory is stale.
+setroot_434 "$COPY_ROOT_434/../ia-engineering"
+expect 1 "quick: the same directory spelled another way is stale (SEC-IAENG-467-01)" -- \
+  bash "$G_434" --check --quick --format tsv
+expect_output "${T434}its framework root $COPY_ROOT_434/../ia-engineering reaches this framework, but is not written as the generator writes it"
+# link_434 <link> <target> — a directory link: ln -s, or, where ln -s copies
+# (Git Bash), a Windows junction. True when <link> is a link to <target>.
+link_434() {
+  ln -s "$2" "$1" 2>/dev/null
+  if ! [ -L "$1" ]; then
+    rm -rf "$1"
+    if command -v cygpath >/dev/null 2>&1 && command -v cmd >/dev/null 2>&1; then
+      MSYS2_ARG_CONV_EXCL='*' cmd /c mklink /J "$(cygpath -w "$1")" "$(cygpath -w "$2")" >/dev/null 2>&1
+    fi
+  fi
+  [ -L "$1" ] && [ "$1" -ef "$2" ]
+}
+block_begin 3 "SEC-IAENG-467-01: a root that is a link to this framework"
+if link_434 "$WORK/link-434" "$COPY_ROOT_434"; then
+  LINK_434="$WORK/link-434"
+  command -v cygpath >/dev/null 2>&1 && LINK_434="$(LC_ALL=C.UTF-8 cygpath -m "$WORK/link-434")"
+  setroot_434 "$LINK_434"
+  expect 1 "quick: a root that is a link to this framework is stale (SEC-IAENG-467-01)" -- \
+    bash "$G_434" --check --quick --format tsv
+  expect_output "${T434}its framework root $LINK_434 reaches this framework, but is not written as the generator writes it"
+  ss_434 "$COPY_434"
+  expect_output "1 of 3 agents are stale (devops-engineer)"
+else
+  skip 3 "no directory link can be made here: ln -s copies and no junction could be made"
+fi
+block_end
+# On a filesystem that folds letter case, with cygpath (Windows), the
+# generator's spelling in another letter case is the same root.
+block_begin 1 "a root in another letter case"
+CASE_434="$(printf '%s' "$COPY_ROOT_434" | tr '[:lower:]' '[:upper:]')"
+if command -v cygpath >/dev/null 2>&1 && [ "$CASE_434" != "$COPY_ROOT_434" ] && [ "$CASE_434" -ef "$COPY_ROOT_434" ]; then
+  setroot_434 "$CASE_434"
+  expect 0 "quick: the generator's spelling in another letter case is this framework (Windows)" -- \
+    bash "$G_434" --check --quick --format tsv
+else
+  not_applicable 1 case-folded-path "the filesystem tells letter case apart, or there is no cygpath"
+fi
+block_end
+setroot_434 "/x-434"$'\033'"[31m/y"
+expect 1 "quick: a root holding an escape sequence" -- bash "$G_434" --check --quick --format tsv
+TOTAL=$((TOTAL + 1))
+if grep -q $'\033' <<< "$LAST_OUTPUT"; then
+  printf '   FAIL quick: an escape sequence from an agent file reached the output\n'; FAILED=$((FAILED + 1))
+else
+  [ -n "$VERBOSE" ] && printf '   ok   quick: no escape sequence from an agent file reaches the output\n'
+fi
+# The generator's record sanitiser is the TSV emitters' one, byte for byte.
+SAN_REF_434="$(sed -n '/^# >>> record sanitiser/,/^# <<< record sanitiser/p' "$SCRIPTS/install.sh")"
+SAN_GEN_434="$(sed -n '/^# >>> record sanitiser/,/^# <<< record sanitiser/p' "$GEN")"
+if [ -n "$SAN_REF_434" ] && [ "$SAN_REF_434" = "$SAN_GEN_434" ]; then
+  pass_434 "generate-agents.sh: the record sanitiser block is byte-identical to install.sh's"
+else
+  fail_434 "generate-agents.sh: the record sanitiser block is byte-identical to install.sh's" "$(diff <(printf '%s\n' "$SAN_REF_434") <(printf '%s\n' "$SAN_GEN_434"))"
+fi
+ss_434 "$COPY_434"
+TOTAL=$((TOTAL + 1))
+if grep -q $'\033' <<< "$LAST_OUTPUT" || ! grep -q "1 of 3 agents are stale (devops-engineer)" <<< "$LAST_OUTPUT"; then
+  printf '   FAIL session start: the stale agent is not named alone, or an escape reached the session\n'; FAILED=$((FAILED + 1))
+else
+  [ -n "$VERBOSE" ] && printf '   ok   session start names the stale agent and nothing of its root\n'
+fi
+# An agent that exists but cannot be read is stale, never present (Code
+# Reviewer, PR #467). chmod 000 makes it so on Linux for a user other than
+# root; Git for Windows ignores chmod, so there a deny ACE does, and is taken
+# off again.
+block_begin 2 "an agent that exists but cannot be read"
+cp "$WORK/devops-434.md" "$A_434"
+chmod 000 "$A_434" 2>/dev/null
+if cat "$A_434" >/dev/null 2>&1 && command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+  MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$A_434")" /deny "${USERNAME:-}:(R)" >/dev/null 2>&1
+fi
+if [ -f "$A_434" ] && ! cat "$A_434" >/dev/null 2>&1; then
+  expect 1 "quick: an agent that cannot be read is stale" -- bash "$G_434" --check --quick --format tsv
+  expect_output "agent${T434}stale${T434}.claude/agents/devops-engineer.md${T434}it cannot be read"
+else
+  skip 2 "no file can be made unreadable here: chmod 000 as root, and no icacls"
+fi
+if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+  MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$A_434")" /remove:d "${USERNAME:-}" >/dev/null 2>&1
+fi
+chmod 644 "$A_434"
+block_end
+cp "$WORK/devops-434.md" "$A_434"
+# Every field of a record is flattened, the path included (Code Reviewer,
+# PR #467): an output directory whose name holds a CSI pair (U+009B, a name
+# Windows and Linux both allow) is printed with a space in its place. The
+# generator runs under LC_ALL=C, where only the sanitiser's C1 rule removes
+# the pair.
+OUT_C1_434="$WORK/out-"$'\xc2\x9b'"-434"
+expect 1 "quick: --out in a directory whose name holds a C1 pair, every agent missing" -- \
+  bash "$G_434" --check --quick --format tsv --out "$OUT_C1_434"
+expect_output "agent${T434}missing${T434}"
+if grep -- "^agent${T434}" <<< "$LAST_OUTPUT" | grep -q $'\xc2\x9b'; then
+  fail_434 "quick: no C1 pair of an agent's path reaches a tsv record"
+else
+  pass_434 "quick: no C1 pair of an agent's path reaches a tsv record"
+fi
+# An --out written with backslashes (Code Reviewer, PR #467): awk -v read
+# them as escapes (\a, \v, octal), so the quick check looked elsewhere and
+# called every agent missing. A Windows path where cygpath runs; elsewhere a
+# directory whose name holds a backslash.
+if command -v cygpath >/dev/null 2>&1; then
+  OUTBS_434="$(cygpath -w "$WORK/outbs-434")"
+else
+  OUTBS_434="$WORK/out\\abs-434"
+fi
+expect 0 "agents generated into an --out written with backslashes" -- bash "$G_434" --out "$OUTBS_434"
+expect 0 "quick: the same --out finds every agent there" -- \
+  bash "$G_434" --check --quick --format tsv --out "$OUTBS_434"
+expect_output "# generate-agents.sh --check --quick: 0 to act on. 3 agent(s): 3 present, 0 missing, 0 stale."
+# A project reached through a link (Code Reviewer, PR #467): generated from
+# the link's path, checked from the project's own, the agents are current.
+# The root is the framework's physical path, whichever way it was reached.
+block_begin 2 "a project reached through a link"
+if link_434 "$WORK/adlink-434" "$COPY_434"; then
+  (cd "$WORK/adlink-434" && bash ./ia-engineering/Adapters/ai-runtimes/generate-agents.sh >/dev/null 2>&1)
+  expect 0 "quick: agents generated through a link to the project are current from its own path" -- \
+    bash "$G_434" --check --quick --format tsv
+  expect_output "# generate-agents.sh --check --quick: 0 to act on. 3 agent(s): 3 present, 0 missing, 0 stale."
+else
+  skip 2 "no directory link can be made here: ln -s copies and no junction could be made"
+fi
+block_end
+
+# --- DEF-02: the tier map, and the quick check, survive a refused root -------
+# A cygpath first on PATH that answers with another directory: a generation
+# refuses that root (WU-IAENG-430). Session start's call names no root and
+# must go on.
+cd "$AD_434" || exit 1
+mkdir -p "$WORK/fakebin-434"
+printf '#!/bin/sh\necho /nonexistent-434/ia-engineering\n' > "$WORK/fakebin-434/cygpath"
+chmod +x "$WORK/fakebin-434/cygpath"
+expect 2 "DEF-02 premise: that root refuses a generation" -- env PATH="$WORK/fakebin-434:$PATH" bash "$G_434" --dry-run
+expect_output "cannot write the framework root as a path that names it."
+expect 0 "DEF-02: --print-tier-map survives a refused framework root" -- \
+  env PATH="$WORK/fakebin-434:$PATH" bash "$G_434" --print-tier-map
+expect_output "map=strategic=opus,standard=adopter-model,"
+# Session start's call survives it too: the map, then a verdict. With no
+# spelling of this framework's root to compare against, no agent's root is
+# confirmed (SEC-IAENG-467-01), and each one says why.
+expect 1 "DEF-02: session start's call survives it too, map and quick check" -- \
+  env PATH="$WORK/fakebin-434:$PATH" bash "$G_434" --print-tier-map --check --quick --format tsv
+expect_output "map=strategic=opus,standard=adopter-model,"
+expect_output "# generate-agents.sh --check --quick: 3 to act on. 3 agent(s): 0 present, 0 missing, 3 stale."
+expect_output "${T434}this framework's root cannot be written as a path that names it, so no agent's root can be confirmed"
+
+# --- DEF-01: --check's counts add up ----------------------------------------
+# One agent differs in its mapping only (Software Architect), one in its root
+# only (DevOps Engineer), one in both (Solution Architect). On 65524d2 the
+# "mapping only" line counted two, the location line two, three in all.
+cd "$AD_434" || exit 1
+ROOT_434="$(root_434 .claude/agents/devops-engineer.md)"
+printf 'map=strategic=s2-model,standard=adopter-model\n' > .ia-engineering/tier-map
+# Every occurrence of the root, as a move changes them all: the root line and
+# the worked example under it.
+for a434 in solution-architect devops-engineer; do
+  c434="$(cat ".claude/agents/$a434.md")"
+  printf '%s\n' "${c434//"$ROOT_434"/"/old-434/ia-engineering"}" > ".claude/agents/$a434.md"
+done
+expect 1 "DEF-01: one mapping only, one root only, one both" -- bash "$G_434" --check
+expect_output "Result: 0 current, 3 stale or missing"
+expect_line "  1 differ in the tier mapping only (model/effort), not in their"
+expect_line "  2 name a framework root other than this one ($ROOT_434):"
+expect_line "  1 of them also differ in the tier mapping (model/effort): the"
+expect_no_output "out of date with Employees/" "DEF-01: none of them is blamed on Employees/"
+SUM_434="$(awk '/^  [0-9]+ (differ in the tier mapping only|name a framework root other than|out of date with)/ { s += $1 } END { print s + 0 }' <<< "$LAST_OUTPUT")"
+if [ "$SUM_434" -eq 3 ]; then
+  pass_434 "DEF-01: the summary's groups add up to the 3 agents that differ"
+else
+  fail_434 "DEF-01: the summary's groups add up to the 3 agents that differ" "they add up to $SUM_434"
+fi
+# The tsv form keeps the exit code the header documents (Code Reviewer, PR
+# #467): 1 while anything differs, 0 once every agent is current (#412,
+# below). Run before the text form's command is read, which comes next.
+DEF01_TEXT_434="$LAST_OUTPUT"
+expect 1 "--check --format tsv exits 1 while an agent differs" -- bash "$G_434" --check --format tsv
+expect_output "# generate-agents.sh --check: 3 to act on. 3 agent(s): 0 current, 0 missing, 3 stale."
+LAST_OUTPUT="$DEF01_TEXT_434"
+
+# --- #412: the command --check prints runs as printed ------------------------
+REGEN_434="$(regen_line)"
+expect_line "    $REGEN_CMD_434"
+expect 0 "#412: the printed command runs as printed from the adopter root" -- eval "$REGEN_434"
+expect 0 "#412: ... and leaves every agent current" -- bash "$G_434" --check
+printf 'map=strategic=s3-model,standard=adopter-model\n' > .ia-engineering/tier-map
+cd "$AD_434/ia-engineering" || exit 1
+expect 1 "#412: --check run from inside the framework, --project .." -- \
+  bash ./Adapters/ai-runtimes/generate-agents.sh --check --project ..
+REGEN_434="$(regen_line)"
+expect_output "--project '$AD_434'"
+expect 0 "#412: the printed command runs as printed from there" -- eval "$REGEN_434"
+cd "$AD_434" || exit 1
+expect 0 "#412: ... and regenerated the project's agents" -- bash "$G_434" --check
+if [ -e "$AD_434/ia-engineering/.claude/agents" ]; then
+  fail_434 "#412: ... and wrote nothing into the framework's own .claude/agents"
+else
+  pass_434 "#412: ... and wrote nothing into the framework's own .claude/agents"
+fi
+expect 1 "#412: --check with --map" -- bash "$G_434" --check --map strategic=flag-model
+REGEN_434="$(regen_line)"
+expect_output "--map strategic=flag-model"
+expect 0 "#412: the printed command carries --map" -- eval "$REGEN_434"
+expect 0 "#412: ... and generates what was checked" -- bash "$G_434" --check --map strategic=flag-model
+# QA-467-01: --roster too. The Domain Employee of roster-434/extra.yml (the
+# #418 case) has no agent yet; the command must carry the roster, by its
+# absolute path, quoted for the space and é日本, or it regenerates the
+# framework's Employees alone and --check stays red.
+expect 1 "#412: --check with --roster" -- bash "$G_434" --check --roster roster-434/extra.yml
+REGEN_434="$(regen_line)"
+expect_output "--roster '$AD_434/roster-434/extra.yml'"
+expect 0 "#412: the printed command carries --roster" -- eval "$REGEN_434"
+expect 0 "#412: ... and generates what was checked, the Domain Employee included" -- \
+  bash "$G_434" --check --roster roster-434/extra.yml
+expect 0 "back to the project's mapping" -- bash "$G_434"
+expect 0 "--check --format tsv exits 0 once every agent is current" -- bash "$G_434" --check --format tsv
+expect_output "# generate-agents.sh --check: 0 to act on. 3 agent(s): 3 current, 0 missing, 0 stale."
+
+# --- #411: the drift check reports missing and stale agents ------------------
+cd "$AD_434" || exit 1
+DRIFT_434=./ia-engineering/Adapters/scripts/check-framework-drift.sh
+# act_434 — the "N to act on" of the last drift run's summary.
+act_434() { sed -n 's/^# check-framework-drift: \([0-9]*\) to act on.*/\1/p' <<< "$LAST_OUTPUT"; }
+expect 0 "#411: the drift check reads the agents" -- bash "$DRIFT_434" --format tsv
+expect_line "agent${T434}current${T434}.claude/agents/devops-engineer.md${T434}"
+expect_output "3 agent item(s): 3 current."
+ACT0_434="$(act_434)"
+# What an upgrade does to a definition: a sentence added to its Mission.
+sed 's/^# Mission$/# Mission\
+\
+An added sentence, as an upgrade adds one./' ia-engineering/Employees/DevOps/DEVOPS_ENGINEER.md > "$WORK/devops-def-434.md"
+cp "$WORK/devops-def-434.md" ia-engineering/Employees/DevOps/DEVOPS_ENGINEER.md
+rm .claude/agents/software-architect.md
+expect 0 "#411: an Employee definition changed and an agent deleted" -- bash "$DRIFT_434" --format tsv
+expect_line "agent${T434}stale${T434}.claude/agents/devops-engineer.md${T434}out of date with Employees/ or the roster. Regenerate: $REGEN_CMD_434"
+expect_line "agent${T434}missing${T434}.claude/agents/software-architect.md${T434}not generated in this clone (agents are generated per clone, never committed): $REGEN_CMD_434"
+expect_output "3 agent item(s): 1 current, 1 missing, 1 stale."
+ACT1_434="$(act_434)"
+if [ -n "$ACT0_434" ] && [ "$ACT1_434" = "$((ACT0_434 + 2))" ]; then
+  pass_434 "#411: the stale and the missing agent are two more items to act on ($ACT0_434, then $ACT1_434)"
+else
+  fail_434 "#411: the stale and the missing agent are two more items to act on" "before: ${ACT0_434:-none}, after: ${ACT1_434:-none}"
+fi
+DRIFT_CMD_434="$(awk -F'\t' '$1 == "agent" && $2 == "stale" { sub(/.*Regenerate: /, "", $4); print $4; exit }' <<< "$LAST_OUTPUT")"
+expect 0 "#411: the remedy runs as printed from the project root" -- eval "$DRIFT_CMD_434"
+expect 0 "#411: ... and the drift check then finds every agent current" -- bash "$DRIFT_434" --format tsv
+expect_output "3 agent item(s): 3 current."
+expect 0 "#411: --quick does not compare the agents, and says so" -- bash "$DRIFT_434" --quick --format tsv
+expect_line "agent${T434}not-evaluated${T434}.claude/agents/${T434}--quick compares no agent with Employees/; session start checks each one exists and names this project's framework. A run without --quick compares them: ia-engineering/Adapters/scripts/check-framework-drift.sh"
+printf 'nonsense\n' > .ia-engineering/tier-map
+expect 0 "#411: a generator that refuses is indeterminate, never clean" -- bash "$DRIFT_434" --format tsv
+expect_output "agent${T434}indeterminate${T434}.claude/agents/${T434}generate-agents.sh --check exited 2 without a result: generate-agents.sh: "
+ss_434 "$AD_434"
+expect_output "WARNING: the tier map could not be resolved"
+expect_no_output "IA Engineering agents" "session start: a refused tier map stops the check, said by the warning alone"
+printf 'map=standard=adopter-model\n' > .ia-engineering/tier-map
+git -C ia-engineering checkout -q -- Employees/DevOps/DEVOPS_ENGINEER.md
+expect 0 "restore: regenerate" -- bash "$G_434"
+
+# --- session start with no verdict, and control bytes in a printed path -------
+cd "$AD_434" || exit 1
+mv ia-engineering/Registry/employees.yml "$WORK/employees-434.yml"
+# The drift check: a generator that exits 1 without its summary gave no
+# result, and that is indeterminate, never an empty family (Code Reviewer,
+# PR #467).
+expect 0 "#411: a generator that stops before its summary is indeterminate" -- \
+  bash ./ia-engineering/Adapters/scripts/check-framework-drift.sh --format tsv
+expect_output "agent${T434}indeterminate${T434}.claude/agents/${T434}generate-agents.sh --check exited 1 without a result: generate-agents.sh: Registry/employees.yml not found."
+ss_434 "$AD_434"
+expect_output "IA Engineering agents: not checked (generate-agents.sh: Registry/employees.yml not found.)"
+expect_output "Until the check passes, dispatch no Employee, and never a generic agent in its place, and report the cause to the Director. Check them by hand: "
+# The command runs as printed from the project root, whose path holds a
+# space and é日本: quoted, it is not cut at the space (exit 127).
+BYHAND_434="$(sed -n 's/.*Check them by hand: //p' <<< "$LAST_OUTPUT" | head -n 1)"
+mv "$WORK/employees-434.yml" ia-engineering/Registry/employees.yml
+expect 0 "the not-checked command runs as printed from the project root" -- eval "$BYHAND_434"
+
+# Every control byte, C1 pairs included, is flattened in what the agents
+# lines print of a path (SEC-IAENG-467, review), in every locale: under the C
+# locale a [[:cntrl:]] pattern alone leaves a C1 pair whole. A project in a
+# directory whose name holds a CSI pair (U+009B), with its framework inside
+# it, then a project using that framework from outside, whose regenerate
+# command is the framework's absolute path. Only the agents lines are read:
+# the other lines of session start are not this check's.
+C1_434="$WORK/c1-"$'\xc2\x9b'"-434"
+# agents_lines_434 — the agents lines of the last session-start output.
+agents_lines_434() {
+  grep -E '^IA Engineering agents|^  (\.claude/agents/ did not exist|Until a named|If the project moved)' <<< "$LAST_OUTPUT"
+}
+rm -rf "$C1_434"
+cp -R "$AD_434" "$C1_434"
+mv "$C1_434/ia-engineering/Registry/employees.yml" "$WORK/employees-c1-434.yml"
+LAST_OUTPUT="$(cd "$C1_434" && env LC_ALL=C CLAUDE_PROJECT_DIR="$C1_434" XDG_CACHE_HOME="$WORK/cache-434" \
+  PATH="$WORK/notimeout-434:$PATH" bash ./ia-engineering/Adapters/ai-runtimes/claude-code/hooks/session-start.sh </dev/null 2>&1)"
+mv "$WORK/employees-c1-434.yml" "$C1_434/ia-engineering/Registry/employees.yml"
+expect_output "IA Engineering agents: not checked ("
+if agents_lines_434 | grep -q $'\xc2\x9b'; then
+  fail_434 "session start: no C1 pair of a project path reaches the not-checked line"
+else
+  pass_434 "session start: no C1 pair of a project path reaches the not-checked line"
+fi
+OUTSIDE_C1_434="$WORK/outside-c1-434"
+mkdir -p "$OUTSIDE_C1_434"
+LAST_OUTPUT="$(cd "$OUTSIDE_C1_434" && env LC_ALL=C CLAUDE_PROJECT_DIR="$OUTSIDE_C1_434" IAENG_FRAMEWORK="$C1_434/ia-engineering" \
+  XDG_CACHE_HOME="$WORK/cache-434" PATH="$WORK/notimeout-434:$PATH" \
+  bash "$C1_434/ia-engineering/Adapters/ai-runtimes/claude-code/hooks/session-start.sh" </dev/null 2>&1)"
+expect_output "IA Engineering agents: 3 of 3 roster Employees have no agent in .claude/agents/"
+if agents_lines_434 | grep -q $'\xc2\x9b'; then
+  fail_434 "session start: no C1 pair of the framework's path reaches the regenerate command"
+else
+  pass_434 "session start: no C1 pair of the framework's path reaches the regenerate command"
+fi
+
+# --- the agent's file name: one rule, by hand ------------------------------
+# The generation and the quick check read the same name from the roster. The
+# expected names are worked by hand from the rule: lower-case A-Z, every run of
+# other characters one hyphen, none at either end.
+SLUG_434="$WORK/slug-434"
+mkdir -p "$SLUG_434/.ia-engineering/Registry" "$SLUG_434/emp"
+printf '%s\n' "# Mission" "" "The Probe tests names." > "$SLUG_434/emp/PROBE.md"
+{
+  echo "employees:"
+  for n434 in "UX/UI Designer" "R&D / Ops Lead 2" "Éric Data"; do
+    printf '%s\n' "  - name: $n434" "    file: emp/PROBE.md" "    category: Testing" "    tier: Standard Execution"
+  done
+} > "$SLUG_434/.ia-engineering/Registry/employees.yml"
+expect 0 "slug: the generation writes the Domain Employees" -- bash "$FW_434/Adapters/ai-runtimes/generate-agents.sh" --project "$SLUG_434"
+MISSING_SLUG_434=""
+for s434 in ux-ui-designer r-d-ops-lead-2 ric-data; do
+  [ -f "$SLUG_434/.claude/agents/$s434.md" ] || MISSING_SLUG_434="$MISSING_SLUG_434 $s434"
+done
+if [ -z "$MISSING_SLUG_434" ]; then
+  pass_434 "slug: ux-ui-designer, r-d-ops-lead-2 and ric-data, as worked by hand"
+else
+  fail_434 "slug: ux-ui-designer, r-d-ops-lead-2 and ric-data, as worked by hand" "missing:$MISSING_SLUG_434; written: $(find "$SLUG_434/.claude/agents" -name '*.md' 2>&1 | tr '\n' ' ')"
+fi
+expect 0 "slug: the quick check finds each of them" -- bash "$FW_434/Adapters/ai-runtimes/generate-agents.sh" --project "$SLUG_434" --check --quick --format tsv
+expect_output "0 to act on. 6 agent(s): 6 present, 0 missing, 0 stale."
+
+# --- the framework repository itself ----------------------------------------
+cd "$FW_434" || exit 1
+expect 0 "framework: its agents are generated" -- bash Adapters/ai-runtimes/generate-agents.sh
+expect 0 "framework: its agents name no root, which is right there" -- bash Adapters/ai-runtimes/generate-agents.sh --check --quick --format tsv
+expect_output "0 to act on. 3 agent(s): 3 present, 0 missing, 0 stale."
+
+# --- a committed agent is refused in an adopting project ---------------------
+# index_path stages a path without creating it, byte for byte.
+cd "$AD_434" || exit 1
+SCAN_434=./ia-engineering/Adapters/scripts/data-policy-scan.sh
+index_path ".claude/agents/devops-engineer.md"
+expect 1 "refused: an agent staged in an adopting project" -- bash "$SCAN_434" --staged
+expect_output "REFUSED  .claude/agents/devops-engineer.md"
+expect_output "an Employee agent of an adopting project — agents are generated in each clone and never committed"
+expect_output "Keep .claude/agents/ in .gitignore"
+git reset -q
+for p434 in "sub/.claude/agents/team/y.md" ".Claude/Agents/Z.MD"; do
+  index_path "$p434"
+  expect 1 "refused: $p434 (any depth, any letter case)" -- bash "$SCAN_434" --staged
+  expect_output "REFUSED  $p434"
+  git reset -q
+done
+for p434 in ".claude/agentsX/a.md" "docs/claude/agents/a.md"; do
+  index_path "$p434"
+  expect 0 "not this rule: $p434" -- bash "$SCAN_434" --staged
+  git reset -q
+done
+# Anything else under .claude/agents/ is refused too: the directory holds the
+# generated agents and nothing else (SEC-IAENG-467-03).
+index_path ".claude/agents/notes.txt"
+expect 1 "refused: another file under .claude/agents/" -- bash "$SCAN_434" --staged
+expect_output "an entry under .claude/agents/ (a symbolic link, a submodule or another file)"
+git reset -q
+# SEC-IAENG-467-02: a symbolic link committed in the place of .claude/ or
+# .claude/agents/ (pointing at cfg/, which holds agents) is refused: what it
+# points to would be read as the agents. Staged as git stores a link: mode
+# 120000, the target as the blob.
+link_entry_434() {
+  local b
+  git config core.protectNTFS false
+  b="$(printf 'cfg' | git hash-object -w --stdin)" || return 1
+  printf '120000 %s\t%s\0' "$b" "$1" | git update-index -z --index-info
+}
+for p434 in ".claude" ".claude/agents" "pkg/.CLAUDE"; do
+  link_entry_434 "$p434"
+  expect 1 "refused: a symbolic link committed as $p434 (SEC-IAENG-467-02)" -- bash "$SCAN_434" --staged
+  expect_output "REFUSED  $p434"
+  expect_output "an entry where the .claude/ or .claude/agents/ directory should be"
+  git reset -q
+done
+for p434 in ".claude/settings.json" ".claudeX" "x/.claude-agents"; do
+  index_path "$p434"
+  expect 0 "not this rule: $p434" -- bash "$SCAN_434" --staged
+  git reset -q
+done
+# SEC-IAENG-467-03: a link nested under .claude/agents/, to a directory that
+# holds agents, is refused.
+link_entry_434 ".claude/agents/team"
+expect 1 "refused: a symbolic link committed under .claude/agents/ (SEC-IAENG-467-03)" -- bash "$SCAN_434" --staged
+expect_output "REFUSED  .claude/agents/team"
+git reset -q
+# --history lists the directories too (rev-list --objects lists trees): the
+# .claude tree of a range that only edits .claude/settings.json, and the
+# .claude/agents tree beside an allowed agent of the project's own, are
+# directories, never refused; a link committed as .claude still is (Code
+# Reviewer, PR #467: on e14a4b1 every range touching .claude/ was refused).
+index_path ".claude/settings.json"
+git commit -q -m "settings"
+index_path ".claude/settings.json" 2
+git commit -q -m "settings edited"
+expect 0 "--history: a range that only edits .claude/settings.json is not refused" -- \
+  bash "$SCAN_434" --history HEAD~1..HEAD
+expect_no_output "REFUSED" "--history: the .claude tree is a directory, not an entry"
+mkdir -p .ia-engineering
+printf '%s\n' '^\.claude/agents/own-agent\.md$' > .ia-engineering/data-policy.allow
+index_path ".claude/agents/own-agent.md"
+git commit -q -m "an agent of the project's own"
+expect 0 "--history: an allowed agent of the project's own, its .claude/agents tree with it, is not refused" -- \
+  bash "$SCAN_434" --history HEAD~1..HEAD
+rm .ia-engineering/data-policy.allow
+git reset -q --hard HEAD~3
+link_entry_434 ".claude"
+git commit -q -m "a link committed as .claude"
+expect 1 "--history: a link committed as .claude is still refused" -- bash "$SCAN_434" --history HEAD~1..HEAD
+expect_output "REFUSED  .claude"
+# Mixed, not --hard: the working tree holds a real .claude/ directory.
+git reset -q HEAD~1
+mkdir -p .ia-engineering
+printf '%s\n' '^\.claude/agents/own-agent\.md$' > .ia-engineering/data-policy.allow
+index_path ".claude/agents/own-agent.md"
+expect 0 "a hand-written agent of the project's own, in the allow file, is accepted" -- bash "$SCAN_434" --staged
+git reset -q
+rm .ia-engineering/data-policy.allow
+index_path ".claude/agents/committed.md"
+git commit -q -m "an agent committed without the hook"
+expect 1 "refused in the tree too (the server-side data-policy check)" -- bash "$SCAN_434" --tree HEAD
+expect_output "REFUSED  .claude/agents/committed.md"
+git reset -q --hard HEAD~1
+# --history, the check that counts server-side: an agent committed and
+# untracked again inside the branch is in every clone that fetched it (Code
+# Reviewer, PR #467).
+index_path ".claude/agents/hist.md"
+git commit -q -m "an agent committed without the hook"
+git rm -q --cached ".claude/agents/hist.md"
+git commit -q -m "and untracked again"
+expect 1 "refused by --history: an agent committed and untracked inside the range" -- \
+  bash "$SCAN_434" --history HEAD~2..HEAD
+expect_output "REFUSED  .claude/agents/hist.md"
+git reset -q --hard HEAD~2
+
+# The framework repository is out of scope: its own agents name no root.
+cd "$FW_434" || exit 1
+index_path ".claude/agents/devops-engineer.md"
+expect 0 "framework: its own agent is not refused" -- bash Adapters/scripts/data-policy-scan.sh --staged
+git reset -q
+index_path ".claude/agents/hist.md"
+git commit -q -m "an agent committed"
+git rm -q --cached ".claude/agents/hist.md"
+git commit -q -m "and untracked again"
+expect 0 "framework: --history does not refuse its own agent" -- bash Adapters/scripts/data-policy-scan.sh --history HEAD~2..HEAD
+git reset -q --hard HEAD~2
+# In a linked worktree of the framework, the hooks run from the main checkout
+# (core.hooksPath is absolute): the same repository, so not refused either.
+git worktree add -q "$WORK/fw-434-wt" -b wt-434 >/dev/null 2>&1
+cd "$WORK/fw-434-wt" || exit 1
+index_path ".claude/agents/devops-engineer.md"
+expect 0 "framework worktree, the main checkout's scanner: not refused" -- bash "$FW_434/Adapters/scripts/data-policy-scan.sh" --staged
+git reset -q
+# A plain copy of the framework inside a project is no checkout of its own.
+new_repo plain-434
+mkdir -p vendor/fw
+cp -R "$FW_434/Adapters" vendor/fw/Adapters
+index_path ".claude/agents/devops-engineer.md"
+expect 1 "a project with a plain copy of the framework: refused" -- bash vendor/fw/Adapters/scripts/data-policy-scan.sh --staged
+expect_output "an Employee agent of an adopting project"
+git reset -q
+
+# --- a fresh clone, following Templates/PROJECT_CLAUDE.md word for word ------
+# The commands are read from the template's fresh-clone block, so the
+# procedure and this test cannot drift apart. protocol.file.allow is the
+# fixture's: its submodule URL is a local path.
+FRESH_CMDS_434="$(awk '/In every fresh clone, and on every/,/^Run the third again/' "$SCRIPTS/../../Templates/PROJECT_CLAUDE.md" \
+  | sed -n "s/^[123]\. ${BT434}\([^${BT434}]*\)${BT434}.*/\1/p")"
+if [ "$(grep -c . <<< "$FRESH_CMDS_434")" -eq 3 ] && grep -q "generate-agents.sh" <<< "$FRESH_CMDS_434"; then
+  pass_434 "the template's fresh-clone block names three commands, the last the generator"
+else
+  fail_434 "the template's fresh-clone block names three commands, the last the generator" "$FRESH_CMDS_434"
+fi
+# QA-467-02 (#470): after a move, core.hooksPath names the old path, so the
+# block says to run install.sh again too, not only the generator.
+if tr -d '\r' < "$SCRIPTS/../../Templates/PROJECT_CLAUDE.md" | tr '\n' ' ' \
+  | grep -qF -- "After the project moves, run the second and the third again: ${BT434}core.hooksPath${BT434} still names the old path"; then
+  pass_434 "the template says to re-run install.sh after the project moves (QA-467-02)"
+else
+  fail_434 "the template says to re-run install.sh after the project moves (QA-467-02)"
+fi
+cd "$WORK" || exit 1
+git clone -q "$AD_434" "fresh-434 é日本" >/dev/null 2>&1
+cd "$WORK/fresh-434 é日本" || exit 1
+git config user.email test@example.invalid
+git config user.name "Test Runner"
+git config commit.gpgsign false
+git config core.autocrlf false
+while IFS= read -r c434; do
+  [ -n "$c434" ] || continue
+  expect 0 "fresh clone, as the template writes it: $c434" -- \
+    env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always bash -c "$c434"
+done <<< "$FRESH_CMDS_434"
+if [ "$(find .claude/agents -name '*.md' 2>/dev/null | grep -c .)" -eq 3 ]; then
+  pass_434 "fresh clone: one agent per roster Employee in .claude/agents/"
+else
+  fail_434 "fresh clone: one agent per roster Employee in .claude/agents/" "$(ls -la .claude/agents 2>&1)"
+fi
+ss_434 "$WORK/fresh-434 é日本"
+expect_no_output "IA Engineering agents" "fresh clone: session start has nothing to say about the agents"
+cd "$HERE" || exit 1
+
+# ------------------------------ data-policy --history, NUL-delimited paths ---
+# WU-IAENG-442: --history reads the paths its commits name NUL-delimited
+# (git log -z), as --staged and --tree read theirs, so each path is judged as
+# itself whatever bytes its name holds. #467's rules are unchanged: any entry
+# under .claude/agents/, and a link, file or submodule standing where .claude
+# or .claude/agents should be, at any depth and in any letter case, is
+# refused; the .claude tree and .claude/settings.json are not.
+#
+# Each entry is staged byte for byte and never written to disk (index_path's
+# rule), with content the repository already holds under another name. Git
+# stores the name and nothing is checked out, so every case here runs on
+# Windows too.
+section "data-policy --history reads paths NUL-delimited (WU-IAENG-442)"
+
+# entry_442 <mode> <object> <path> — stages <path> as <mode> <object>.
+entry_442() {
+  git config core.protectNTFS false
+  printf '%s %s\t%s\0' "$1" "$2" "$3" | git update-index -z --index-info
+}
+new_repo dp-442
+DPS_442="$SCRIPTS/data-policy-scan.sh"
+T442=$'\t'
+LF442=$'\n'
+AGENT_442="$(printf 'an agent\n' | git hash-object -w --stdin)"
+LINK_442="$(printf 'cfg' | git hash-object -w --stdin)"
+entry_442 100644 "$AGENT_442" "content-442.md"
+entry_442 100644 "$LINK_442" "content-442.lnk"
+git commit -q -m "the content, under other names"
+GITLINK_442="$(git rev-parse HEAD)"
+WHY_AGENT_442="an Employee agent of an adopting project"
+WHY_UNDER_442="an entry under .claude/agents/ (a symbolic link, a submodule or another file)"
+WHY_PLACE_442="an entry where the .claude/ or .claude/agents/ directory should be"
+
+# Refused: one entry per case, the range its one commit. Parallel arrays: the
+# mode, the object, the name, what the name holds (the case's label), the
+# reason the scanner gives, and the name as the report shows it: each control
+# character a space, written here by hand.
+M442=(); O442=(); N442=(); L442=(); R442=(); S442=()
+case_442() { M442+=("$1"); O442+=("$2"); N442+=("$3"); L442+=("$4"); R442+=("$5"); S442+=("$6"); }
+case_442 100644 "$AGENT_442" '.claude/agents/q"x.md' "a double quote" "$WHY_AGENT_442" '.claude/agents/q"x.md'
+case_442 100644 "$AGENT_442" '.claude/agents/b\s.md' "a backslash" "$WHY_AGENT_442" '.claude/agents/b\s.md'
+case_442 100644 "$AGENT_442" ".claude/agents/t${T442}ab.md" "a tab" "$WHY_AGENT_442" '.claude/agents/t ab.md'
+case_442 100644 "$AGENT_442" ".claude/agents/n${LF442}l.md" "a newline" "$WHY_AGENT_442" '.claude/agents/n l.md'
+case_442 100644 "$AGENT_442" ".claude/agents/c"$'\001'".md" "the byte 0x01" "$WHY_AGENT_442" '.claude/agents/c .md'
+case_442 100644 "$AGENT_442" '.claude/agents/é"日本.md' "non-ASCII letters and a double quote" "$WHY_AGENT_442" '.claude/agents/é"日本.md'
+case_442 100644 "$AGENT_442" 'sub"/.CLAUDE/Agents/team/z.MD' "a double quote, deeper, in another letter case" "$WHY_AGENT_442" 'sub"/.CLAUDE/Agents/team/z.MD'
+case_442 100644 "$AGENT_442" '.claude/agents/notes\x.txt' "a backslash, a file that is not an agent" "$WHY_UNDER_442" '.claude/agents/notes\x.txt'
+case_442 120000 "$LINK_442" 'a"b/.claude' "a double quote, a link where .claude should be" "$WHY_PLACE_442" 'a"b/.claude'
+case_442 120000 "$LINK_442" 'c\d/.claude/agents' "a backslash, a link where .claude/agents should be" "$WHY_PLACE_442" 'c\d/.claude/agents'
+case_442 160000 "$GITLINK_442" "e${T442}f/.claude" "a tab, a submodule where .claude should be" "$WHY_PLACE_442" 'e f/.claude'
+for i442 in "${!N442[@]}"; do
+  entry_442 "${M442[$i442]}" "${O442[$i442]}" "${N442[$i442]}"
+  git commit -q -m "an entry whose content is already here"
+  expect 1 "--history refuses a name with ${L442[$i442]}" -- bash "$DPS_442" --history HEAD~1..HEAD
+  expect_line "data-policy: REFUSED  ${S442[$i442]}"
+  expect_output "${R442[$i442]}"
+  git reset -q HEAD~1
+done
+
+# Not refused: the settings-only range, and names with the same bytes outside
+# the rule. The .claude tree is one path, however many commits list it; the
+# second range's 8 are its three files and the five directories that hold
+# them.
+entry_442 100644 "$AGENT_442" ".claude/settings.json"
+git commit -q -m "settings"
+entry_442 100644 "$LINK_442" ".claude/settings.json"
+git commit -q -m "settings edited"
+expect 0 "--history: a range that only adds and edits .claude/settings.json is not refused" -- \
+  bash "$DPS_442" --history HEAD~2..HEAD
+expect_no_output "REFUSED" "--history: the settings-only range refuses nothing"
+expect_output "scanned 2 path(s)"
+expect 0 "--tree: the settings-only head is not refused" -- bash "$DPS_442" --tree HEAD
+git reset -q HEAD~2
+entry_442 100644 "$AGENT_442" '.claude/q"s.json'
+entry_442 100644 "$AGENT_442" '.claude/agents"x/a\b.md'
+entry_442 100644 "$AGENT_442" "docs/claude/agents/t${T442}ab.md"
+git commit -q -m "the same bytes, outside the rule"
+expect 0 "--history: names with a double quote, a backslash or a tab outside the rule are not refused" -- \
+  bash "$DPS_442" --history HEAD~1..HEAD
+expect_output "scanned 8 path(s)"
+git reset -q HEAD~1
+
+# A record is "kind TAB path" and the kind ends at the FIRST tab: under a
+# parent whose name holds a tab, the object walk lists the directory
+# a<TAB>b/.claude, which is a tree and never judged (QA-479-01, PR #479).
+entry_442 100644 "$AGENT_442" "a${T442}b/.claude/settings.json"
+git commit -q -m "settings under a parent whose name holds a tab"
+expect 0 "--history: a .claude directory under a parent whose name holds a tab is not refused" -- \
+  bash "$DPS_442" --history HEAD~1..HEAD
+expect_no_output "REFUSED" "--history: the a<TAB>b/.claude tree is a directory, not an entry"
+git reset -q HEAD~1
+entry_442 100644 "$AGENT_442" "a${T442}b/.claude/agents/x.md"
+git commit -q -m "an agent under a parent whose name holds a tab"
+expect 1 "--history: an agent under a parent whose name holds a tab is refused" -- \
+  bash "$DPS_442" --history HEAD~1..HEAD
+expect_line "data-policy: REFUSED  a b/.claude/agents/x.md"
+TOTAL=$((TOTAL + 1))
+if [ "$(grep -c '^data-policy: REFUSED' <<< "$LAST_OUTPUT")" -eq 1 ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   %s\n' "--history: the agent alone is refused, not the two directories above it"
+else
+  printf '   FAIL %s\n' "--history: the agent alone is refused, not the two directories above it"
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+fi
+git reset -q HEAD~1
+
+# A path both sources name (git log -z, and the object walk) counts once.
+entry_442 100644 "$(printf 'new content\n' | git hash-object -w --stdin)" "new-442.txt"
+git commit -q -m "a file with new content"
+expect 0 "--history: a path named by both sources is one path" -- bash "$DPS_442" --history HEAD~1..HEAD
+expect_output "scanned 1 path(s)"
+git reset -q HEAD~1
+
+# A non-ASCII name alone is its own rendering under core.quotePath=false;
+# --tree reads ls-tree -z. Both are pinned here beside the rest.
+entry_442 100644 "$AGENT_442" '.claude/agents/é日本.md'
+git commit -q -m "a non-ASCII agent"
+expect 1 "--history refuses a non-ASCII agent" -- bash "$DPS_442" --history HEAD~1..HEAD
+expect_line "data-policy: REFUSED  .claude/agents/é日本.md"
+git reset -q HEAD~1
+entry_442 100644 "$AGENT_442" '.claude/agents/q"x.md'
+entry_442 100644 "$AGENT_442" ".claude/agents/t${T442}ab.md"
+git commit -q -m "two agents in the tree"
+expect 1 "--tree refuses agents whose names hold a double quote and a tab" -- bash "$DPS_442" --tree HEAD
+expect_line "data-policy: REFUSED  .claude/agents/q\"x.md"
+expect_line "data-policy: REFUSED  .claude/agents/t ab.md"
+git reset -q HEAD~1
+
+# Reported paths are sanitised with the record sanitiser of WU-IAENG-366,
+# byte for byte. A name holding an LF, "::warning::x" and a CR is reported on
+# one line, each control character a space, in all three modes; so is a
+# file a merge adds, its name holding a CR, with a secret line in it. No line
+# of the output starts with "::", and none holds a CR, which some log readers
+# take for the end of a line.
+# one_line_442 <label> — one check: the previous output holds no CR and no
+# line that starts, after blanks, with "::".
+one_line_442() {
+  TOTAL=$((TOTAL + 1))
+  case "$LAST_OUTPUT" in
+    *$'\r'*) ;;
+    *)
+      if ! grep -qE '^[[:space:]]*::' <<< "$LAST_OUTPUT"; then
+        [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
+        return 0
+      fi
+      ;;
+  esac
+  printf '   FAIL %s\n' "$1"
+  printf '%s\n' "$LAST_OUTPUT" | od -c | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+TOTAL=$((TOTAL + 1))
+SAN_REF_442="$(sed -n '/^# >>> record sanitiser/,/^# <<< record sanitiser/p' "$SCRIPTS/install.sh")"
+SAN_DPS_442="$(sed -n '/^# >>> record sanitiser/,/^# <<< record sanitiser/p' "$DPS_442")"
+if [ -n "$SAN_REF_442" ] && [ "$SAN_REF_442" = "$SAN_DPS_442" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   %s\n' "data-policy-scan.sh: the record sanitiser block is byte-identical to install.sh's"
+else
+  printf '   FAIL %s\n' "data-policy-scan.sh: the record sanitiser block is byte-identical to install.sh's"
+  diff <(printf '%s\n' "$SAN_REF_442") <(printf '%s\n' "$SAN_DPS_442") | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+fi
+CR442=$'\r'
+INJ_442=".claude/agents/a${LF442}::warning::x${CR442}.md"
+entry_442 100644 "$AGENT_442" "$INJ_442"
+expect 1 "--staged refuses a name holding LF, ::warning::x and CR" -- bash "$DPS_442" --staged
+expect_line "data-policy: REFUSED  .claude/agents/a ::warning::x .md"
+one_line_442 "--staged: the report holds no CR and no line that starts with ::"
+git commit -q -m "an agent whose name holds LF and CR"
+expect 1 "--tree refuses a name holding LF, ::warning::x and CR" -- bash "$DPS_442" --tree HEAD
+expect_line "data-policy: REFUSED  .claude/agents/a ::warning::x .md"
+one_line_442 "--tree: the report holds no CR and no line that starts with ::"
+expect 1 "--history refuses a name holding LF, ::warning::x and CR" -- bash "$DPS_442" --history HEAD~1..HEAD
+expect_line "data-policy: REFUSED  .claude/agents/a ::warning::x .md"
+one_line_442 "--history: the report holds no CR and no line that starts with ::"
+git reset -q HEAD~1
+new_repo dp-442-merge
+BASE_442="$(git rev-parse HEAD)"
+git checkout -qb feat
+echo f > f.txt && git add f.txt && git commit -qm "feat"
+git checkout -q main
+echo m > m.txt && git add m.txt && git commit -qm "main"
+git merge --no-commit --no-ff feat >/dev/null 2>&1
+# The second name holds a tab too: it enters the "path TAB line TAB text"
+# record as one field, sanitised, and is reported whole.
+SECRET_442="$(printf 'key = %s%s\n' 'AKIA' 'ABCDEFGHIJKLMNOP' | git hash-object -w --stdin)"
+entry_442 100644 "$SECRET_442" "m${CR442}::warning::y.conf"
+entry_442 100644 "$SECRET_442" "t${T442}::warning::z${CR442}.conf"
+git commit -qm "Merge feat"
+expect 1 "--history refuses a secret in a file the merge adds, its name holding a CR" -- \
+  bash "$DPS_442" --history "$BASE_442..HEAD"
+expect_line "data-policy: REFUSED  m ::warning::y.conf:1"
+expect_line "data-policy: REFUSED  t ::warning::z .conf:1"
+one_line_442 "--history, merge-authored content: the report holds no CR and no line that starts with ::"
+
+# Merge-authored names are normalised before tabulation. Files a merge adds,
+# their names holding an LF, two tabs, or a backslash before a t: each secret
+# is refused once, under its whole name as the report shows it, and each line
+# is judged as the content it is, so a content rule anchored at the line's
+# start allows them.
+# merge_442 <dir> <name>... — a repository whose merge commit adds a file
+# holding one secret line under each <name>; BASE_442 is the range's base.
+merge_442() {
+  local n
+  new_repo "$1"; shift
+  BASE_442="$(git rev-parse HEAD)"
+  git checkout -qb feat
+  echo f > f.txt && git add f.txt && git commit -qm "feat"
+  git checkout -q main
+  echo m > m.txt && git add m.txt && git commit -qm "main"
+  git merge --no-commit --no-ff feat >/dev/null 2>&1
+  SECRET_442="$(printf 'key = %s%s\n' 'AKIA' 'ABCDEFGHIJKLMNOP' | git hash-object -w --stdin)"
+  for n in "$@"; do entry_442 100644 "$SECRET_442" "$n"; done
+  git commit -qm "Merge feat"
+}
+# refused_count_442 <n> <label> — one check: the previous output has <n>
+# REFUSED lines.
+refused_count_442() {
+  TOTAL=$((TOTAL + 1))
+  if [ "$(grep -c '^data-policy: REFUSED' <<< "$LAST_OUTPUT")" -eq "$1" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$2"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$2"
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+CONTENT_RULE_442='^key = AKIA[A-Z]{16}$'
+merge_442 dp-442-merge-names "n${LF442}::warning::w.conf" "u${T442}v${T442}w.conf"
+expect 1 "--history refuses the secret in two files a merge adds, an LF and two tabs in their names" -- \
+  bash "$DPS_442" --history "$BASE_442..HEAD"
+expect_line "data-policy: REFUSED  n ::warning::w.conf:1"
+expect_line "data-policy: REFUSED  u v w.conf:1"
+refused_count_442 2 "--history: each of the two secrets is refused once"
+one_line_442 "--history, merge-authored names: the report holds no CR and no line that starts with ::"
+mkdir -p .ia-engineering
+printf 'content:%s\n' "$CONTENT_RULE_442" > .ia-engineering/data-policy.allow
+expect 0 "--history: a content rule anchored at the line's start allows both merge-authored lines" -- \
+  bash "$DPS_442" --history "$BASE_442..HEAD"
+rm .ia-engineering/data-policy.allow
+# A backslash in the name: run where git reads a backslash in a pathspec as
+# itself. Git for Windows reads it as a directory separator, so it diffs no
+# such file there, before this change as after; Linux CI runs these checks.
+merge_442 dp-442-merge-backslash 'b\tq.conf'
+block_begin 3 "a merge-authored name holding a backslash"
+if [ -n "$(git ls-files -- ':(literal)b\tq.conf')" ]; then
+  expect 1 "--history refuses the secret in a file a merge adds, a backslash before a t in its name" -- \
+    bash "$DPS_442" --history "$BASE_442..HEAD"
+  expect_line 'data-policy: REFUSED  b\tq.conf:1'
+  mkdir -p .ia-engineering
+  printf 'content:%s\n' "$CONTENT_RULE_442" > .ia-engineering/data-policy.allow
+  expect 0 "--history: the content rule allows the line under the backslash name" -- \
+    bash "$DPS_442" --history "$BASE_442..HEAD"
+  rm .ia-engineering/data-policy.allow
+else
+  skip "$BLOCK_N" "git reads a backslash in a pathspec as a directory separator here (Git for Windows)"
+fi
+block_end
+cd "$HERE" || exit 1
+
+# ------ setup-branch-protection.sh on an existing repository (WU-IAENG-433) --
+#
+# The WU-IAENG-384 cases above run against a repository with no protection.
+# These run against one that already has its own (issue #447), and against
+# the answer GitHub gives a private repository on the Free plan (issue #448).
+#
+# The fake below serves GitHub's answers from a fixture directory, one file
+# per API path, raw, as `gh api` prints them with no filter. It evaluates
+# nothing, and refuses -q and --jq: the script reads every answer with the
+# system jq, the same jq these cases run, so the engine under test is the
+# engine in production. (Round 1 passed a filter to gh, whose engine, gojq,
+# refused the merge program that jq accepted, and every case still passed.)
+# A path with a .error file answers as gh reports an HTTP error: the body on
+# stdout, "gh: <message> (HTTP <status>)" on stderr, exit 1. A status of
+# "net" is no HTTP answer at all: the message on stderr only. A write (any
+# --method) is logged, and its body is saved as <METHOD>-<path>.json when it
+# succeeds, so a case reads exactly what was sent. "Nothing was changed" is
+# checked as a log with no --method in it. A branch protection PUT whose
+# required_status_checks holds both `contexts` and `checks`, or neither, is
+# refused with a 422, as GitHub refuses it (google/go-github#2276 and #2976,
+# sigmavirus24/github3.py#1112). After a PATCH of the repository, its GET
+# answers as repos_o_r.after-patch.json or .error say, when one exists. A
+# branch's required checks read back as its PUT sent them, unless a fixture
+# says what GitHub kept instead.
+# The GitHub Actions app answers with id 15368 (GET /apps/github-actions).
+#
+# THE ORACLES. The fixtures follow the response schema of GitHub's REST docs
+# (Branch protection: Get branch protection; Rules: Get a repository ruleset);
+# their field names come from there, never from the script. The 403 message
+# is the one GitHub sends for a private repository on Free, as quoted in
+# runatlantis/atlantis#3276. The expected bodies come from the acceptance of
+# W1.8: the required checks are the union of the project's and the
+# framework's, and no setting is lowered (#447).
+
+SBP433_BIN="$WORK/sbp433-bin"
+mkdir -p "$SBP433_BIN"
+cat > "$SBP433_BIN/gh" <<'FAKEGH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SBP433_OUT/calls"
+[ "${1:-}" = api ] || exit 90
+shift
+method=GET path="" input=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --method) method="$2"; shift 2 ;;
+    -H) shift 2 ;;
+    --input) input="$2"; shift 2 ;;
+    --paginate) shift ;;
+    --jq|-q)
+      echo "fake gh: a filter was given to gh; the script reads GitHub's answers with jq itself" >&2
+      exit 93 ;;
+    -*) echo "fake gh: unexpected flag $1" >&2; exit 92 ;;
+    *) path="$1"; shift ;;
+  esac
+done
+key="${path//\//_}"
+[ "$method" = GET ] || key="$method-$key"
+if [ -f "$SBP433_FIX/$key.error" ]; then
+  read -r status message < "$SBP433_FIX/$key.error"
+  # "net": no HTTP answer at all. gh prints nothing on stdout then.
+  [ "$status" = net ] && { printf '%s\n' "$message" >&2; exit 1; }
+  printf '{"message":"%s","documentation_url":"https://docs.github.com/rest","status":"%s"}\n' "$message" "$status"
+  printf 'gh: %s (HTTP %s)\n' "$message" "$status" >&2
+  exit 1
+fi
+if [ "$method" != GET ]; then
+  if [ "$input" = - ]; then cat > "$SBP433_OUT/body.tmp"; else : > "$SBP433_OUT/body.tmp"; fi
+  # GitHub refuses a branch protection whose required_status_checks holds both
+  # `contexts` and `checks`, or neither: google/go-github#2276 and #2976 ("If you provide
+  # both or neither, you will get an Invalid Request error") and
+  # sigmavirus24/github3.py#1112 (422, oneOf).
+  case "$key" in
+    PUT-*_protection)
+      if ! jq -e '.required_status_checks as $r | $r == null or (($r | has("contexts")) != ($r | has("checks")))' \
+        "$SBP433_OUT/body.tmp" > /dev/null 2>&1; then
+        printf '{"message":"Invalid request.","documentation_url":"https://docs.github.com/rest","status":"422"}\n'
+        printf 'gh: Invalid request. More than one subschema in "oneOf" matched. (HTTP 422)\n' >&2
+        exit 1
+      fi ;;
+  esac
+  mv "$SBP433_OUT/body.tmp" "$SBP433_OUT/$key.json"
+  exit 0
+fi
+src="$SBP433_FIX/$key.json"
+# GitHub keeps what was written: with no fixture of its own, a branch's
+# required checks read back as the PUT to its protection sent them.
+case "$key" in
+  *_protection_required_status_checks)
+    put="$SBP433_OUT/PUT-${key%_required_status_checks}.json"
+    if [ ! -f "$src" ] && [ -f "$put" ]; then
+      jq -c '.required_status_checks' "$put" > "$SBP433_OUT/state-$key.json"
+      src="$SBP433_OUT/state-$key.json"
+    fi ;;
+  # The repository after a PATCH: the fixture with the PATCH applied, or what
+  # repos_o_r.after-patch.json says GitHub answers instead.
+  repos_o_r)
+    if [ -f "$SBP433_OUT/PATCH-repos_o_r.json" ]; then
+      if [ -f "$SBP433_FIX/repos_o_r.after-patch.error" ]; then
+        read -r status message < "$SBP433_FIX/repos_o_r.after-patch.error"
+        printf '{"message":"%s","status":"%s"}\n' "$message" "$status"
+        printf 'gh: %s (HTTP %s)\n' "$message" "$status" >&2
+        exit 1
+      elif [ -f "$SBP433_FIX/repos_o_r.after-patch.json" ]; then
+        src="$SBP433_FIX/repos_o_r.after-patch.json"
+      else
+        jq -s '.[0] * .[1]' "$src" "$SBP433_OUT/PATCH-repos_o_r.json" > "$SBP433_OUT/state-$key.json"
+        src="$SBP433_OUT/state-$key.json"
+      fi
+    fi ;;
+esac
+[ -f "$src" ] || { echo "fake gh: no fixture for GET $path" >&2; exit 91; }
+cat "$src"
+FAKEGH
+chmod +x "$SBP433_BIN/gh"
+
+# sbp433_new <scenario> — empty fixtures and output; the repository answers as
+# public, default branch main, auto-deletion off, no ruleset.
+sbp433_new() {
+  SBP433_FIX="$WORK/sbp433/$1/fix"
+  SBP433_OUT="$WORK/sbp433/$1/out"
+  rm -rf "$WORK/sbp433/$1"
+  mkdir -p "$SBP433_FIX" "$SBP433_OUT"
+  : > "$SBP433_OUT/calls"
+  sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"main","visibility":"public","private":false,"delete_branch_on_merge":false}'
+  sbp433_fix repos/o/r/rulesets '[]'
+  sbp433_fix apps/github-actions '{"id": 15368, "slug": "github-actions", "name": "GitHub Actions"}'
+}
+# sbp433_fix <path> <json> / sbp433_err <[METHOD-]path> <status> <message>
+sbp433_fix() { printf '%s\n' "$2" > "$SBP433_FIX/${1//\//_}.json"; }
+sbp433_err() {
+  local key="${1//\//_}"
+  rm -f "$SBP433_FIX/$key.json"
+  printf '%s %s\n' "$2" "$3" > "$SBP433_FIX/$key.error"
+}
+sbp433_run() {
+  expect "$1" "$2" -- env PATH="$SBP433_BIN:$PATH" SBP433_FIX="$SBP433_FIX" SBP433_OUT="$SBP433_OUT" bash "$SBP" o/r
+}
+
+# sbp433_sent <saved body> <jq filter> <expected, compact JSON> <description>
+sbp433_sent() {
+  TOTAL=$((TOTAL + 1))
+  local f="$SBP433_OUT/$1" got=""
+  [ -f "$f" ] && got="$(jq -c "$2" "$f" 2>&1 | strip_eol_cr)"
+  if [ -f "$f" ] && [ "$got" = "$3" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$4"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$4"
+  if [ -f "$f" ]; then
+    printf '        %s gives %s, expected %s\n' "$2" "$got" "$3"
+  else
+    printf '        (no body was sent as %s); calls:\n' "$1"
+    sed 's/^/        | /' "$SBP433_OUT/calls"
+  fi
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# sbp433_no_write <description> — the run called gh, and never to write.
+sbp433_no_write() {
+  TOTAL=$((TOTAL + 1))
+  if [ -s "$SBP433_OUT/calls" ] && ! grep -q -- '--method' "$SBP433_OUT/calls"; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
+    return 0
+  fi
+  printf '   FAIL %s; calls:\n' "$1"
+  sed 's/^/        | /' "$SBP433_OUT/calls"
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# sbp433_absent <text> <description> — the previous run did not print <text>.
+sbp433_absent() {
+  TOTAL=$((TOTAL + 1))
+  if ! grep -qF -- "$1" <<< "$LAST_OUTPUT"; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$2"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$2"
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# sbp433_no_esc <description> — the previous run printed no ESC byte.
+sbp433_no_esc() {
+  TOTAL=$((TOTAL + 1))
+  if ! grep -q $'\x1b' <<< "$LAST_OUTPUT"; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$1"
+  printf '%s\n' "$LAST_OUTPUT" | sed -n l | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# The ten checks setup-branch-protection.sh requires, written out by hand as
+# the oracle, sorted the way jq sorts strings: by code point, so a project's
+# lower-case check name ("build", "lint") sorts after all ten.
+SBP433_TEN='"Data Policy","Employee Trailer","Framework Validation","Hook Tests","PR Compliance","PR Size","Script Tests","Shellcheck Adapters","Validate Workflow YAML","Work Unit Exists"'
+
+section "setup-branch-protection.sh — an existing repository keeps its own protection (WU-IAENG-433, #447)"
+
+new_repo sbp433
+mkdir -p .ia-engineering
+echo github > .ia-engineering/host
+
+sbp433_new keep
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_fix repos/o/r/branches/develop '{"name":"develop","protected":true}'
+# main: "build" is tied to another app (9999), "legacy-ci" is listed in
+# contexts alone, and main requires signed commits and is locked. develop
+# answers contexts: [] beside a filled checks, a shape the REST docs allow
+# (contexts is "closing down"), with "lint" tied to no app.
+sbp433_fix repos/o/r/branches/main/protection '{
+  "url": "https://api.github.com/repos/o/r/branches/main/protection",
+  "required_status_checks": {"url": "u", "strict": false, "contexts": ["build", "PR Compliance", "legacy-ci"], "contexts_url": "u",
+    "checks": [{"context": "build", "app_id": 9999}, {"context": "PR Compliance", "app_id": 15368}]},
+  "enforce_admins": {"url": "u", "enabled": true},
+  "required_pull_request_reviews": {"url": "u", "dismiss_stale_reviews": false, "require_code_owner_reviews": true,
+    "required_approving_review_count": 2, "require_last_push_approval": true},
+  "required_signatures": {"url": "u", "enabled": true},
+  "required_linear_history": {"enabled": true},
+  "allow_force_pushes": {"enabled": true},
+  "allow_deletions": {"enabled": false},
+  "block_creations": {"enabled": false},
+  "required_conversation_resolution": {"enabled": true},
+  "lock_branch": {"enabled": true},
+  "allow_fork_syncing": {"enabled": true}
+}'
+sbp433_fix repos/o/r/branches/develop/protection '{
+  "url": "https://api.github.com/repos/o/r/branches/develop/protection",
+  "required_status_checks": {"url": "u", "strict": true, "contexts": [], "contexts_url": "u",
+    "checks": [{"context": "lint", "app_id": null}]},
+  "enforce_admins": {"url": "u", "enabled": true},
+  "required_pull_request_reviews": {"url": "u", "dismiss_stale_reviews": true, "require_code_owner_reviews": false,
+    "required_approving_review_count": 1, "require_last_push_approval": false,
+    "dismissal_restrictions": {"url": "u", "users_url": "u", "teams_url": "u",
+      "users": [{"login": "octocat", "id": 1}], "teams": [], "apps": []},
+    "bypass_pull_request_allowances": {"users": [], "teams": [{"slug": "release-team", "id": 2}], "apps": []}},
+  "restrictions": {"url": "u", "users_url": "u", "teams_url": "u", "apps_url": "u",
+    "users": [{"login": "octocat", "id": 1}], "teams": [{"slug": "release-team", "id": 2}], "apps": [{"slug": "deploy-bot", "id": 3}]},
+  "required_linear_history": {"enabled": false},
+  "allow_force_pushes": {"enabled": false},
+  "allow_deletions": {"enabled": false},
+  "block_creations": {"enabled": true},
+  "required_conversation_resolution": {"enabled": false},
+  "lock_branch": {"enabled": false},
+  "allow_fork_syncing": {"enabled": false}
+}'
+sbp433_fix repos/o/r/rulesets '[
+  {"id": 9, "name": "release-branch-protection", "target": "branch", "source_type": "Organization", "source": "o", "enforcement": "active"},
+  {"id": 7, "name": "release-branch-protection", "target": "branch", "source_type": "Repository", "source": "o/r", "enforcement": "active"}
+]'
+# The repository endpoint also answers for the organization's ruleset
+# (includes_parents, REST docs), so a script that picked id 9 would read it.
+sbp433_fix repos/o/r/rulesets/9 '{"id": 9, "name": "release-branch-protection", "target": "branch", "source_type": "Organization",
+  "source": "o", "enforcement": "active", "conditions": {"ref_name": {"include": ["refs/heads/release/*"], "exclude": []}},
+  "rules": [{"type": "deletion"}]}'
+sbp433_fix repos/o/r/rulesets/7 '{
+  "id": 7, "name": "release-branch-protection", "target": "branch", "source_type": "Repository", "source": "o/r",
+  "enforcement": "active", "node_id": "n", "created_at": "2026-10-01T00:00:00Z", "updated_at": "2026-10-01T00:00:00Z",
+  "current_user_can_bypass": "never",
+  "bypass_actors": [],
+  "conditions": {"ref_name": {"include": ["refs/heads/release/*", "refs/heads/hotfix/*"], "exclude": []}},
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "pull_request", "parameters": {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true,
+      "require_code_owner_review": true, "require_last_push_approval": true, "required_review_thread_resolution": true,
+      "allowed_merge_methods": ["squash"], "require_extra_approval_for_unattributed_changes": true, "required_reviewers": []}},
+    {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": true, "do_not_enforce_on_create": true,
+      "required_status_checks": [{"context": "release-smoke", "integration_id": 15368}, {"context": "PR Compliance"}]}},
+    {"type": "required_signatures"}
+  ]
+}'
+sbp433_run 0 "existing protection: the run completes"
+SBP433_MAIN=PUT-repos_o_r_branches_main_protection.json
+SBP433_DEV=PUT-repos_o_r_branches_develop_protection.json
+SBP433_RS=PUT-repos_o_r_rulesets_7.json
+sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | .context] | sort' "[$SBP433_TEN,\"build\",\"legacy-ci\"]" \
+  "main: the required checks are the project's (build, legacy-ci) and the framework's ten, each once"
+sbp433_sent "$SBP433_MAIN" '.required_status_checks | [has("checks"), has("contexts")]' '[true,false]' \
+  "main: the body sends checks alone, never contexts beside it"
+sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | select(.context == "build" or .context == "PR Compliance") | .app_id]' \
+  '[9999,15368]' "main: each required check keeps the app it is tied to"
+sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | select(.context == "legacy-ci") | has("app_id")]' \
+  '[false]' "main: a check listed in contexts alone is sent with no app, as contexts would"
+sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | select(.context == "Data Policy") | .app_id]' \
+  '[15368]' "main: a framework check not yet required is tied to GitHub Actions (apps/github-actions)"
+sbp433_sent "$SBP433_MAIN" '[.lock_branch, .allow_fork_syncing]' '[true,true]' "main: lock_branch and allow_fork_syncing stay on"
+TOTAL=$((TOTAL + 1))
+if [ -e "$SBP433_OUT/POST-repos_o_r_branches_main_protection_required_signatures.json" ] \
+  && [ ! -e "$SBP433_OUT/POST-repos_o_r_branches_develop_protection_required_signatures.json" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   main: signed commits are required again after the PUT, develop untouched\n'
+else
+  printf '   FAIL main: signed commits are not required again after the PUT, or develop got them; calls:\n'
+  sed 's/^/        | /' "$SBP433_OUT/calls"
+  FAILED=$((FAILED + 1))
+fi
+sbp433_sent "$SBP433_MAIN" '.enforce_admins' 'true' "main: enforce_admins stays on"
+sbp433_sent "$SBP433_MAIN" '.required_pull_request_reviews.required_approving_review_count' '2' "main: 2 required approvals stay 2"
+sbp433_sent "$SBP433_MAIN" '.required_pull_request_reviews | [.require_code_owner_reviews, .require_last_push_approval]' '[true,true]' \
+  "main: code-owner review and last-push approval stay on"
+sbp433_sent "$SBP433_MAIN" '[.required_linear_history, .required_conversation_resolution]' '[true,true]' \
+  "main: linear history and conversation resolution stay on"
+sbp433_sent "$SBP433_MAIN" '.required_status_checks.strict' 'true' "main: strict is on, the framework's value for main"
+sbp433_sent "$SBP433_MAIN" '[.allow_force_pushes, .allow_deletions]' '[false,false]' \
+  "main: force-pushes and deletion are refused, the framework's rule over the project's allowance"
+sbp433_sent "$SBP433_DEV" '[.required_status_checks.checks[] | .context] | sort' "[$SBP433_TEN,\"lint\"]" \
+  "develop: the required checks are the project's (lint, in checks beside contexts: []) and the framework's ten"
+sbp433_sent "$SBP433_DEV" '[.required_status_checks.checks[] | select(.context == "lint") | .app_id]' \
+  '[-1]' "develop: a check tied to no app is sent with -1, any app, as it was"
+sbp433_sent "$SBP433_DEV" '.required_status_checks.strict' 'true' "develop: strict the project turned on stays on"
+sbp433_sent "$SBP433_DEV" '[.enforce_admins, .required_pull_request_reviews.required_approving_review_count]' '[true,1]' \
+  "develop: enforce_admins and 1 required approval stay"
+sbp433_sent "$SBP433_DEV" '.restrictions' '{"users":["octocat"],"teams":["release-team"],"apps":["deploy-bot"]}' \
+  "develop: push restrictions stay, in the shape the PUT takes"
+sbp433_sent "$SBP433_DEV" '.required_pull_request_reviews | [.dismissal_restrictions, .bypass_pull_request_allowances]' \
+  '[{"users":["octocat"],"teams":[],"apps":[]},{"users":[],"teams":["release-team"],"apps":[]}]' \
+  "develop: who may dismiss reviews and who may bypass them stay as they were"
+sbp433_sent "$SBP433_DEV" '.block_creations' 'true' "develop: block_creations stays on"
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | .context] | sort' \
+  "[$SBP433_TEN,\"release-smoke\"]" "release/*: the ruleset's own check (release-smoke) and the framework's ten, each once"
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context == "release-smoke") | .integration_id]' \
+  '[15368]' "release/*: the ruleset's own check keeps the app it must come from"
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context == "PR Compliance" or .context == "Data Policy") | .integration_id]' \
+  '[null,15368]' "release/*: a check the ruleset has keeps its app (none), a new framework check is tied to GitHub Actions"
+sbp433_sent "$SBP433_RS" '.bypass_actors' '[]' "release/*: no bypass is added to a ruleset that has none"
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "pull_request") | .parameters | .require_code_owner_review, .require_last_push_approval]' \
+  '[true,true]' "release/*: code-owner review and last-push approval stay on"
+sbp433_sent "$SBP433_RS" '.conditions.ref_name.include | sort' '["refs/heads/hotfix/*","refs/heads/release/*"]' \
+  "release/*: the branches the ruleset already covers stay covered (hotfix/*)"
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "pull_request") | .parameters | .allowed_merge_methods, .require_extra_approval_for_unattributed_changes]' \
+  '[["squash"],true]' "release/*: the ruleset's other pull_request parameters stay (merge methods, extra approval)"
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.do_not_enforce_on_create]' \
+  '[true]' "release/*: the ruleset's other required_status_checks parameters stay (do_not_enforce_on_create)"
+TOTAL=$((TOTAL + 1))
+if [ -s "$SBP433_OUT/calls" ] && ! grep -qE -- ' (-q|--jq) ' "$SBP433_OUT/calls"; then
+  [ -n "$VERBOSE" ] && printf '   ok   no filter is given to gh: jq reads every answer\n'
+else
+  printf '   FAIL a filter was given to gh, whose engine is not the jq these cases run; calls:\n'
+  sed 's/^/        | /' "$SBP433_OUT/calls"
+  FAILED=$((FAILED + 1))
+fi
+TOTAL=$((TOTAL + 1))
+if grep -qxF -- "api repos/o/r/rulesets --paginate" "$SBP433_OUT/calls"; then
+  [ -n "$VERBOSE" ] && printf '   ok   the ruleset list is read whole (--paginate)\n'
+else
+  printf '   FAIL the ruleset list is not read with --paginate; calls:\n'
+  sed 's/^/        | /' "$SBP433_OUT/calls"
+  FAILED=$((FAILED + 1))
+fi
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "pull_request") | .parameters | .required_approving_review_count, .required_review_thread_resolution]' \
+  '[1,true]' "release/*: 1 required approval and thread resolution stay"
+sbp433_sent "$SBP433_RS" '[.rules[] | .type] | sort' '["deletion","non_fast_forward","pull_request","required_signatures","required_status_checks"]' \
+  "release/*: a rule the project added (required_signatures) stays"
+sbp433_sent "$SBP433_RS" '[.name, .enforcement, (.conditions.ref_name.include | index("refs/heads/release/*") != null)]' \
+  '["release-branch-protection","active",true]' "release/*: the repository's ruleset is updated, not the organization's"
+TOTAL=$((TOTAL + 1))
+if [ ! -e "$SBP433_OUT/POST-repos_o_r_rulesets.json" ] && [ ! -e "$SBP433_OUT/PUT-repos_o_r_rulesets_9.json" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   release/*: no second ruleset is created and the organization ruleset is not written\n'
+else
+  printf '   FAIL release/*: a second ruleset was created, or the organization ruleset was written\n'
+  FAILED=$((FAILED + 1))
+fi
+expect_output "kept on main: required checks of its own: build"
+expect_output "signed commits"
+expect_output "-> develop (strict: true)"
+
+# A branch with no protection, and no ruleset yet: the body is the one this
+# script sent before WU-IAENG-433 (the heredoc of 75765ba, written out by hand
+# here), with the checks in `checks` instead of `contexts`, each tied to
+# GitHub Actions. Compared key-sorted.
+sbp433_new fresh
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 0 "no protection and no ruleset yet: the run completes"
+SBP433_CANON='walk(if type == "array" then sort elif type == "object" then (to_entries | sort_by(.key) | from_entries) else . end)'
+sbp433_sent PUT-repos_o_r_branches_main_protection.json "$SBP433_CANON" \
+  "$(jq -cn "{required_status_checks: {strict: true,
+      checks: ([$SBP433_TEN] | map({context: ., app_id: 15368}))}, enforce_admins: false,
+    required_pull_request_reviews: {required_approving_review_count: 0, dismiss_stale_reviews: true},
+    restrictions: null, allow_force_pushes: false, allow_deletions: false} | $SBP433_CANON" | strip_eol_cr)" \
+  "no protection: main gets the framework's rules, each check tied to GitHub Actions"
+sbp433_sent POST-repos_o_r_rulesets.json '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | .integration_id] | unique' \
+  '[15368]' "no ruleset yet: each framework check of the new one is tied to GitHub Actions"
+
+# After the PUT the required checks are read back. Here GitHub answers that
+# "Data Policy" is tied to another app and "PR Size" is not required: the run
+# stops, names both, and says what was already applied.
+sbp433_new readback
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_fix repos/o/r/branches/main/protection/required_status_checks "$(jq -cn "{strict: true, contexts: [$SBP433_TEN],
+  checks: ([$SBP433_TEN] | map(select(. != \"PR Size\") | {context: ., app_id: (if . == \"Data Policy\" then 1 else 15368 end)}))}")"
+sbp433_run 1 "a required check GitHub did not keep as sent: the run stops"
+expect_output "GitHub did not keep these required checks of main as sent:"
+expect_output "PR Size (missing)"
+expect_output "Data Policy (app changed)"
+expect_output "The new protection of main is already written: check it in"
+expect_output "Already applied before the refusal: main."
+
+# A check name with an ESC sequence in it, as GitHub would return one: the
+# kept line prints it without the control byte (#293 class).
+sbp433_new esc
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_fix repos/o/r/branches/main/protection '{"required_status_checks": {"strict": true, "contexts": ["e2e\u001b[2J"],
+  "checks": [{"context": "e2e\u001b[2J", "app_id": 15368}]}}'
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 0 "a check name with an ESC in it: the run completes"
+expect_output "kept on main: required checks of its own: e2e[2J"
+sbp433_no_esc "a check name with an ESC in it reaches the terminal without the ESC"
+sbp433_sent POST-repos_o_r_rulesets.json '[.conditions.ref_name.include, .bypass_actors]' \
+  '[["refs/heads/release/*"],[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]]' \
+  "no ruleset yet: the new one targets release/* and gives the admin role its bypass"
+
+section "setup-branch-protection.sh — the default branch, and reads that fail (WU-IAENG-433, #447)"
+
+# A default branch other than main or develop would stay unprotected while
+# the run says Done: the script refuses before any write and names it.
+sbp433_new master
+sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"master","visibility":"public","private":false,"delete_branch_on_merge":false}'
+sbp433_fix repos/o/r/branches/master '{"name":"master","protected":false}'
+sbp433_err repos/o/r/branches/main 404 "Branch not found"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 1 "default branch master: the run refuses"
+expect_output "The default branch of o/r is 'master'"
+sbp433_no_write "default branch master: nothing is written"
+
+# Every read happens before the first write: a read that fails stops the run
+# with nothing changed, never reported as a branch that does not exist.
+sbp433_new branch-read
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 502 "Server Error"
+sbp433_run 1 "a failed branch read: the run refuses"
+expect_output "cannot read branch 'develop' of o/r"
+sbp433_no_write "a failed branch read: main is not written either"
+
+sbp433_new ruleset-read
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+# No HTTP answer: stdout is empty, so a read taken for "no ruleset" would
+# create a second one. The message carries an ESC, which is not printed.
+sbp433_err repos/o/r/rulesets net $'error connecting to api.github.com\x1b[2J'
+sbp433_run 1 "a failed ruleset read: the run refuses"
+expect_output "cannot read the rulesets of o/r"
+sbp433_no_write "a failed ruleset read: nothing is written"
+sbp433_no_esc "a failed ruleset read: GitHub's message reaches the terminal without its ESC"
+
+# A read that succeeds with no body (gh prints nothing for an HTTP 204, and
+# jq nothing for empty input) is a failed read, never an empty protection.
+sbp433_new empty-answer
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+: > "$SBP433_FIX/repos_o_r_branches_main_protection.json"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 1 "a protection read with no body: the run refuses"
+expect_output "the answer is not a JSON object"
+sbp433_no_write "a protection read with no body: nothing is written"
+
+# The ruleset id goes into an API path: anything but a number is refused.
+sbp433_new ruleset-id
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_fix repos/o/r/rulesets '[{"id": "7/../../x", "name": "release-branch-protection", "source_type": "Repository"}]'
+sbp433_run 1 "a ruleset id that is not a number: the run refuses"
+expect_output "the id of release-branch-protection is not a number"
+sbp433_no_write "a ruleset id that is not a number: nothing is written"
+
+# Every other read before the first write fails closed too: the repository,
+# its default branch, the GitHub Actions app and an existing ruleset.
+sbp433_new repo-read
+sbp433_err repos/o/r 500 "Internal Server Error"
+sbp433_run 1 "a failed repository read: the run refuses"
+expect_output "cannot read the repository o/r. GitHub answered:"
+sbp433_no_write "a failed repository read: nothing is written"
+
+sbp433_new no-default
+sbp433_fix repos/o/r '{"full_name":"o/r","visibility":"public","private":false,"delete_branch_on_merge":false}'
+sbp433_run 1 "a repository answer that names no default branch: the run refuses"
+expect_output "cannot read the default branch of o/r"
+sbp433_no_write "a repository answer that names no default branch: nothing is written"
+
+sbp433_new apps-read
+sbp433_err apps/github-actions net "error connecting to api.github.com"
+sbp433_run 1 "a failed read of the GitHub Actions app: the run refuses"
+expect_output "cannot read the GitHub Actions app (apps/github-actions). GitHub answered:"
+sbp433_no_write "a failed read of the GitHub Actions app: nothing is written"
+
+sbp433_new ruleset-get
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_fix repos/o/r/rulesets '[{"id": 7, "name": "release-branch-protection", "target": "branch", "source_type": "Repository"}]'
+sbp433_err repos/o/r/rulesets/7 500 "Internal Server Error"
+sbp433_run 1 "a failed read of the existing ruleset: the run refuses"
+expect_output "cannot read the ruleset release-branch-protection of o/r"
+sbp433_no_write "a failed read of the existing ruleset: nothing is written"
+
+# A 403 for missing rights is not the plan refusal: telling someone without
+# admin rights to make a private repository public would be wrong advice.
+sbp433_new no-admin
+sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"main","visibility":"private","private":true,"delete_branch_on_merge":false}'
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_err repos/o/r/branches/main/protection 403 "Must have admin rights to Repository."
+sbp433_run 1 "a 403 for missing admin rights: the run refuses"
+expect_output "cannot read the protection of branch 'main' of o/r"
+expect_output "Must have admin rights to Repository."
+sbp433_absent "GitHub refuses branch protection" "a 403 for missing admin rights is not reported as the plan refusal"
+sbp433_no_write "a 403 for missing admin rights: nothing is written"
+
+# A read that succeeds with a body jq cannot parse fails closed too, before
+# any write. Above all the ruleset list: taken for "no ruleset", it would
+# create a second one after main and develop were written.
+sbp433_new garbled-rulesets
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_fix repos/o/r/branches/develop '{"name":"develop","protected":false}'
+sbp433_err repos/o/r/branches/develop/protection 404 "Branch not protected"
+sbp433_fix repos/o/r/rulesets '<html>rate limited</html>'
+sbp433_run 1 "a ruleset list jq cannot read: the run refuses"
+expect_output "cannot read the rulesets of o/r: jq could not read the answer"
+sbp433_no_write "a ruleset list jq cannot read: nothing is written, no second ruleset"
+
+sbp433_new garbled-protection
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_fix repos/o/r/branches/main/protection '{"required_status_checks": '
+sbp433_run 1 "a protection jq cannot read: the run refuses"
+expect_output "the protection of branch 'main' of o/r: jq could not read the answer"
+sbp433_no_write "a protection jq cannot read: nothing is written"
+
+sbp433_new garbled-repo
+sbp433_fix repos/o/r '<html></html>'
+sbp433_run 1 "a repository answer jq cannot read: the run refuses"
+expect_output "cannot read the repository o/r: jq could not read the answer"
+sbp433_no_write "a repository answer jq cannot read: nothing is written"
+
+sbp433_new garbled-apps
+sbp433_fix apps/github-actions '{"id": '
+sbp433_run 1 "an Actions app answer jq cannot read: the run refuses"
+expect_output "cannot read the GitHub Actions app (apps/github-actions): jq could not read the answer"
+sbp433_no_write "an Actions app answer jq cannot read: nothing is written"
+
+# An app id that is not an integer would be sent as the app of every new
+# framework check.
+sbp433_new app-not-integer
+sbp433_fix apps/github-actions '{"id": 1.5, "slug": "github-actions"}'
+sbp433_run 1 "an Actions app id that is not an integer: the run refuses"
+expect_output "its id is not a number"
+sbp433_no_write "an Actions app id that is not an integer: nothing is written"
+
+section "setup-branch-protection.sh — writes, read-backs and the tools it needs (WU-IAENG-433)"
+
+# A write GitHub refuses for another reason than the plan: the run stops and
+# names what was already applied.
+sbp433_new write-422
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_fix repos/o/r/branches/develop '{"name":"develop","protected":false}'
+sbp433_err repos/o/r/branches/develop/protection 404 "Branch not protected"
+sbp433_err PUT-repos/o/r/branches/develop/protection 422 "Validation Failed"
+sbp433_run 1 "a write refused with a 422 after another succeeded: the run stops"
+expect_output "FAILED: GitHub refused the change to develop. It answered:"
+expect_output "Already applied before the refusal: main."
+sbp433_absent "GitHub refuses branch protection" "a 422 is not reported as the plan refusal"
+sbp433_absent "cannot read back" "after a refused write the run stops at once"
+
+# The read-back of the required checks fails: said, with what was applied.
+sbp433_new readback-read
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_err repos/o/r/branches/main/protection/required_status_checks 500 "Internal Server Error"
+sbp433_run 1 "a failed read-back of the required checks: the run stops"
+expect_output "cannot read back the required checks of main."
+expect_output "The new protection of main is already written: check it in"
+expect_output "Already applied before the refusal: main."
+
+# Automatic head-branch deletion on: its value is read with the repository,
+# before any write; it is turned off through the same write path, then read
+# back.
+sbp433_new auto-delete
+sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"main","visibility":"public","private":false,"delete_branch_on_merge":true}'
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 0 "automatic head-branch deletion on: the run turns it off"
+sbp433_sent PATCH-repos_o_r.json '.' '{"delete_branch_on_merge":false}' "the PATCH turns automatic head-branch deletion off"
+expect_output "turned off (was: true)."
+
+sbp433_new auto-delete-kept
+sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"main","visibility":"public","private":false,"delete_branch_on_merge":true}'
+sbp433_fix repos/o/r.after-patch '{"full_name":"o/r","default_branch":"main","visibility":"public","private":false,"delete_branch_on_merge":true}'
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 1 "automatic head-branch deletion still on after the PATCH: the run stops"
+expect_output "delete_branch_on_merge is still 'true' after the update."
+expect_output "Already applied before the refusal: main, release/*, automatic head-branch deletion."
+
+# The read-back of automatic head-branch deletion fails, or answers what jq
+# cannot read: said as such, never taken for a value.
+sbp433_new auto-delete-unread
+sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"main","visibility":"public","private":false,"delete_branch_on_merge":true}'
+sbp433_err repos/o/r.after-patch 502 "Server Error"
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 1 "a failed read-back of automatic head-branch deletion: the run stops"
+expect_output "cannot read back automatic head-branch deletion."
+expect_output "gh: Server Error (HTTP 502)"
+
+sbp433_new auto-delete-garbled
+sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"main","visibility":"public","private":false,"delete_branch_on_merge":true}'
+sbp433_fix repos/o/r.after-patch '<html></html>'
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 1 "a read-back of automatic head-branch deletion jq cannot read: the run stops"
+expect_output "cannot read back automatic head-branch deletion: jq could not read the answer."
+
+# The read-back of the required checks answers what jq cannot read.
+sbp433_new readback-garbled
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_fix repos/o/r/branches/main/protection/required_status_checks '{"checks": ['
+sbp433_run 1 "a read-back of the required checks jq cannot read: the run stops"
+expect_output "cannot read back the required checks of main: jq could not read the answer."
+
+# "Any app" (-1, from a check GitHub returned with no app): GitHub may answer
+# it back with no app or with -1, and the run goes on; tied to an app, it was
+# not kept as sent.
+sbp433_new any-app-kept
+SBP433_ANY='{"required_status_checks": {"strict": true, "contexts": ["lint"], "checks": [{"context": "lint", "app_id": null}]}}'
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_fix repos/o/r/branches/main/protection "$SBP433_ANY"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_fix repos/o/r/branches/main/protection/required_status_checks "$(jq -cn "{strict: true,
+  checks: ([{context: \"lint\", app_id: null}] + ([$SBP433_TEN] | map({context: ., app_id: 15368})))}")"
+sbp433_run 0 "a check sent as any app comes back with no app: the run completes"
+
+sbp433_new any-app-moved
+SBP433_ANY='{"required_status_checks": {"strict": true, "contexts": ["lint"], "checks": [{"context": "lint", "app_id": null}]}}'
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_fix repos/o/r/branches/main/protection "$SBP433_ANY"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_fix repos/o/r/branches/main/protection/required_status_checks "$(jq -cn "{strict: true,
+  checks: ([{context: \"lint\", app_id: 42}] + ([$SBP433_TEN] | map({context: ., app_id: 15368})))}")"
+sbp433_run 1 "a check sent as any app comes back tied to an app: the run stops"
+expect_output "lint (app changed)"
+
+# Without jq the script cannot read what a repository enforces: it says so
+# before any call to GitHub. The PATH keeps every other tool: each directory
+# that holds jq is replaced by links to its other entries.
+sbp433_new nojq
+SBP433_NOJQ=""
+_i433=0
+IFS=: read -ra _dirs433 <<< "$PATH"
+for _d433 in "${_dirs433[@]}"; do
+  if [ -e "$_d433/jq" ] || [ -e "$_d433/jq.exe" ]; then
+    _i433=$((_i433 + 1))
+    mkdir -p "$WORK/nojq-433-$_i433"
+    for _f433 in "$_d433"/*; do
+      case "${_f433##*/}" in jq | jq.exe) ;; *) ln -s "$_f433" "$WORK/nojq-433-$_i433/" 2>/dev/null ;; esac
+    done
+    SBP433_NOJQ="$SBP433_NOJQ${SBP433_NOJQ:+:}$WORK/nojq-433-$_i433"
+  else
+    SBP433_NOJQ="$SBP433_NOJQ${SBP433_NOJQ:+:}$_d433"
+  fi
+done
+TOTAL=$((TOTAL + 1))
+if PATH="$SBP433_NOJQ" command -v jq > /dev/null 2>&1; then
+  printf '   FAIL the fixture PATH still finds jq\n'
+  FAILED=$((FAILED + 1))
+else
+  [ -n "$VERBOSE" ] && printf '   ok   the fixture PATH has no jq\n'
+fi
+expect 1 "without jq: the run refuses" -- \
+  env PATH="$SBP433_BIN:$SBP433_NOJQ" SBP433_FIX="$SBP433_FIX" SBP433_OUT="$SBP433_OUT" bash "$SBP" o/r
+expect_output "setup-branch-protection.sh needs jq to read GitHub's answers"
+expect_output "Windows (Git for Windows does not include it): winget install jqlang.jq"
+TOTAL=$((TOTAL + 1))
+if [ ! -s "$SBP433_OUT/calls" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   without jq: no call to GitHub is made\n'
+else
+  printf '   FAIL without jq, the script called gh; calls:\n'
+  sed 's/^/        | /' "$SBP433_OUT/calls"
+  FAILED=$((FAILED + 1))
+fi
+
+section "setup-branch-protection.sh — a private repository on GitHub Free (WU-IAENG-433, #448)"
+
+# GitHub answers 403 to a protection read or write on a private repository
+# whose plan has no branch protection. The run says so in plain words and
+# changes nothing.
+SBP433_UPGRADE="Upgrade to GitHub Pro or make this repository public to enable this feature."
+sbp433_new free
+sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"main","visibility":"private","private":true,"delete_branch_on_merge":true}'
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 403 "$SBP433_UPGRADE"
+sbp433_err PUT-repos/o/r/branches/main/protection 403 "$SBP433_UPGRADE"
+sbp433_fix repos/o/r/branches/develop '{"name":"develop","protected":false}'
+sbp433_err repos/o/r/branches/develop/protection 403 "$SBP433_UPGRADE"
+sbp433_err PUT-repos/o/r/branches/develop/protection 403 "$SBP433_UPGRADE"
+sbp433_run 1 "private repository on Free: the run refuses"
+expect_output "GitHub refuses branch protection and rulesets on o/r"
+expect_output "on GitHub Free they exist on public repositories only"
+expect_output "Nothing was changed."
+expect_output "the local git hooks"
+expect_output "they cannot be required"
+expect_output "This run stopped before turning off Settings > General > Automatically delete"
+expect_output "Governance/TROUBLESHOOTING.md, entry AD"
+sbp433_no_write "private repository on Free: nothing is written, automatic deletion included"
+
+# With no main or develop on GitHub yet, no protection read can show whether
+# the plan enforces protection, and a ruleset created on such a repository
+# may not be enforced. A private repository is refused, nothing written.
+sbp433_new empty-private
+sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"main","visibility":"private","private":true,"delete_branch_on_merge":false}'
+sbp433_err repos/o/r/branches/main 404 "Branch not found"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 1 "private repository with no main or develop yet: the run refuses"
+expect_output "cannot tell whether GitHub enforces branch protection on o/r"
+sbp433_no_write "private repository with no main or develop yet: nothing is written"
+
+# A write GitHub refuses for the plan is said in the same words, with what
+# was already applied.
+sbp433_new free-write
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_err POST-repos/o/r/rulesets 403 "$SBP433_UPGRADE"
+sbp433_run 1 "a ruleset write refused for the plan: the run stops"
+expect_output "GitHub refuses branch protection and rulesets on o/r"
+expect_output "Already applied before the refusal: main."
+
+section "Session messages true for an existing project (WU-IAENG-445, #367, #471, #472)"
+
+# pass_445 / fail_445 <label> [detail] — one check, counted.
+pass_445() { TOTAL=$((TOTAL + 1)); [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"; return 0; }
+fail_445() {
+  TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1))
+  printf '   FAIL %s\n' "$1"
+  [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/        | /'
+  return 0
+}
+T445=$'\t'
+G_445=./ia-engineering/Adapters/ai-runtimes/generate-agents.sh
+INST_445=./ia-engineering/Adapters/scripts/install.sh
+BOOT_445=./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh
+DRIFT_445=./ia-engineering/Adapters/scripts/check-framework-drift.sh
+# ss_445 <project> — session-start.sh's output in LAST_OUTPUT, as Claude Code
+# runs it, with the drift check out of the way (a `timeout` that runs
+# nothing: hooks/tests/drift.sh is its bench) and the cache in the test tree.
+ss_445() {
+  LAST_OUTPUT="$(cd "$1" && env CLAUDE_PROJECT_DIR="$1" XDG_CACHE_HOME="$WORK/cache-445" \
+    PATH="$WORK/notimeout-445:$PATH" bash ./ia-engineering/Adapters/ai-runtimes/claude-code/hooks/session-start.sh </dev/null 2>&1)"
+}
+mkdir -p "$WORK/notimeout-445"
+printf '#!/bin/sh\nexit 0\n' > "$WORK/notimeout-445/timeout"
+chmod +x "$WORK/notimeout-445/timeout"
+
+# --- the bench: a framework of three Employees, with its own history ---------
+new_repo fw-445
+for d445 in Core Standards Templates Workflows Employees Registry Adapters Governance; do
+  cp -R "$SCRIPTS/../../$d445" "./$d445"
+done
+cp "$SCRIPTS/../../.gitattributes" ./.gitattributes
+awk '/^  - name: /{ seen = 1; keep = ($0 ~ /^  - name: (Software Architect|Solution Architect|DevOps Engineer)$/) } !seen || keep' \
+  "$SCRIPTS/../../Registry/employees.yml" > Registry/employees.yml
+git add -A && git commit -q -m "framework fixture, three Employees"
+FW_445="$PWD"
+C1_445="$(git rev-parse HEAD)"
+# A space, an accented letter and two CJK characters, as #471 was reproduced
+# (".../proj é日本 a"): the commit is read and compared on such a path too.
+AD_NAME_445="adopter-445 my app é日本"
+AD_445="$WORK/$AD_NAME_445"
+new_repo "$AD_NAME_445"
+git -c protocol.file.allow=always submodule add -q "$FW_445" ia-engineering >/dev/null 2>&1
+git commit -q -m "chore(adopt): add the framework submodule"
+
+# --- #471: an upgrade that changes only Employees/ is said at session start ---
+# Each agent of an adopting project records the framework commit it was
+# generated from; session start's quick check compares it with the commit in
+# use (Director decision, 18 November 2026: an automatic signal).
+expect 0 "#471: the agents are generated" -- bash "$G_445"
+A_445=.claude/agents/devops-engineer.md
+if grep -qxF -- "  Framework: $C1_445" "$A_445"; then
+  pass_445 "#471: each agent's header records the framework commit it was generated from"
+else
+  fail_445 "#471: each agent's header records the framework commit it was generated from" "$(sed -n '/^<!--/,/^-->/p' "$A_445")"
+fi
+expect 0 "#471: quick: every agent records the commit in use" -- bash "$G_445" --check --quick --format tsv
+expect_output "# generate-agents.sh --check --quick: 0 to act on. 3 agent(s): 3 present, 0 missing, 0 stale."
+ss_445 "$AD_445"
+expect_no_output "IA Engineering agents" "#471: session start: every agent current, not one line"
+# The upgrade: one sentence added to one Employee's Mission. Every agent still
+# names the same framework root, so the root check alone said nothing (#471).
+cd "$FW_445" || exit 1
+sed 's/by automating everything that can be automated\./& It reads every upgrade note first./' \
+  Employees/DevOps/DEVOPS_ENGINEER.md > "$WORK/devops-445.md"
+cp "$WORK/devops-445.md" Employees/DevOps/DEVOPS_ENGINEER.md
+git commit -q -am "an Employee's Mission gains one sentence"
+C2_445="$(git rev-parse HEAD)"
+cd "$AD_445" || exit 1
+git -C ia-engineering fetch -q origin
+git -C ia-engineering checkout -q "$C2_445"
+expect 1 "#471: quick: after an upgrade that changes only Employees/, every agent is stale" -- \
+  bash "$G_445" --check --quick --format tsv
+expect_output "# generate-agents.sh --check --quick: 3 to act on. 3 agent(s): 0 present, 0 missing, 3 stale."
+expect_line "agent${T445}stale${T445}.claude/agents/devops-engineer.md${T445}it was generated from framework commit $C1_445, and the framework is now at $C2_445: upgraded since, so its Employee definition may have changed"
+ss_445 "$AD_445"
+expect_line "IA Engineering agents: 3 of 3 agents are stale (software-architect, solution-architect, devops-engineer): they were not generated from the framework commit in use, but before an upgrade or before agents recorded their commit, so each Employee may follow a definition the upgrade changed. Agents are generated in each clone and never committed. Regenerate them before dispatching any Employee: ./ia-engineering/Adapters/ai-runtimes/generate-agents.sh --target claude-code"
+expect_no_output "If the project moved" "#471: session start: a commit difference is not a moved project"
+SS_CMD_445="$(sed -n 's/.*Regenerate them before dispatching any Employee: //p' <<< "$LAST_OUTPUT" | head -n 1)"
+# The full check tells the agent whose definition changed from the two whose
+# only difference is the commit they record.
+expect 1 "#471: --check: the upgraded definition and the commit are told apart" -- bash "$G_445" --check --format tsv
+expect_line "agent${T445}stale${T445}.claude/agents/devops-engineer.md${T445}out of date with Employees/ or the roster"
+expect_line "agent${T445}stale${T445}.claude/agents/software-architect.md${T445}framework commit only: generated from $C1_445; the framework is at $C2_445"
+expect 1 "#471: --check, text" -- bash "$G_445" --check
+expect_output "  2 were generated from another commit of this framework (now"
+expect_output "  1 out of date with Employees/ or the roster, or missing."
+expect 0 "#471: session start's command runs as printed from a project path with a space" -- eval "$SS_CMD_445"
+expect 0 "#471: quick: the regenerated agents record the commit in use" -- bash "$G_445" --check --quick --format tsv
+ss_445 "$AD_445"
+expect_no_output "IA Engineering agents" "#471: session start: regenerated, not one line"
+# An agent written before agents recorded a commit: stale too.
+grep -v '^  Framework: ' "$A_445" > "$WORK/nocommit-445.md"
+cp "$WORK/nocommit-445.md" "$A_445"
+expect 1 "#471: quick: an agent that records no commit is stale" -- bash "$G_445" --check --quick --format tsv
+expect_line "agent${T445}stale${T445}.claude/agents/devops-engineer.md${T445}it records no framework commit: it was generated before agents recorded one"
+ss_445 "$AD_445"
+expect_output "IA Engineering agents: 1 of 3 agents are stale (devops-engineer): they were not generated from the framework commit in use"
+# The full check: the missing line is its only difference, a commit-only one,
+# not "out of date with Employees/" (Code Reviewer m1, PR #502).
+expect 1 "#471: --check: an agent that records no commit differs by its commit only" -- bash "$G_445" --check --format tsv
+expect_line "agent${T445}stale${T445}.claude/agents/devops-engineer.md${T445}framework commit only: generated from none; the framework is at $C2_445"
+expect_no_output "out of date with Employees/" "#471: --check: no agent said to be out of date with Employees/"
+expect 0 "#471: regenerated once more" -- bash "$G_445"
+
+# The framework repository records no commit: its agents stay as they were,
+# and would otherwise change with every commit.
+cd "$FW_445" || exit 1
+expect 0 "#471: the framework repository generates its own agents" -- bash ./Adapters/ai-runtimes/generate-agents.sh
+if ! grep -q '^  Framework: ' .claude/agents/devops-engineer.md \
+   && [ -z "$(sed -n '/^  Tier:      /{n;p;}' .claude/agents/devops-engineer.md)" ]; then
+  pass_445 "#471: the framework repository's agents record no commit: the line after Tier is blank, as before"
+else
+  fail_445 "#471: the framework repository's agents record no commit: the line after Tier is blank, as before" "$(sed -n '/^<!--/,/^-->/p' .claude/agents/devops-engineer.md)"
+fi
+expect 0 "#471: quick in the framework repository: present, no commit asked" -- \
+  bash ./Adapters/ai-runtimes/generate-agents.sh --check --quick --format tsv
+rm -rf .claude
+# A framework copied into the project, not a git checkout of its own: git
+# would answer with the PROJECT's commit, which moves with every project
+# commit. Nothing is recorded, and a project commit leaves the agents current.
+new_repo adopter-445-copy
+cp -R "$FW_445" ia-engineering
+rm -rf ia-engineering/.git
+git add -A && git commit -q -m "the framework, copied"
+expect 0 "#471: a copied framework: the agents are generated" -- bash "$G_445"
+if grep -q '^  Framework: ' .claude/agents/devops-engineer.md; then
+  fail_445 "#471: a copied framework: no commit recorded (the project's is not the framework's)" "$(grep '^  Framework: ' .claude/agents/devops-engineer.md)"
+else
+  pass_445 "#471: a copied framework: no commit recorded (the project's is not the framework's)"
+fi
+echo more > more-445.txt && git add more-445.txt && git commit -q -m "a project commit"
+expect 0 "#471: a copied framework: a project commit leaves the agents current" -- bash "$G_445" --check --quick --format tsv
+# An agent that records a commit while git gives none for the framework: no
+# upgrade need be the cause, and session start says so in a clause of its
+# own (Prompt Engineer m2, PR #502).
+awk -v c="$C1_445" '{ print } /^  Tier:      /{ print "  Framework: " c }' .claude/agents/devops-engineer.md > "$WORK/copy-commit-445.md"
+cp "$WORK/copy-commit-445.md" .claude/agents/devops-engineer.md
+expect 1 "#471: a copied framework, an agent recording a commit: stale" -- bash "$G_445" --check --quick --format tsv
+expect_line "agent${T445}stale${T445}.claude/agents/devops-engineer.md${T445}it was generated from framework commit $C1_445, and git gives no commit for this framework: it is not a git checkout of its own (copied in), or git refuses to read it (dubious ownership, say)"
+ss_445 "$WORK/adopter-445-copy"
+expect_output "IA Engineering agents: 1 of 3 agents are stale (devops-engineer): each records a framework commit, but git gives none for this framework: it was copied in rather than checked out, or git refuses to read its checkout (git -C ./ia-engineering rev-parse --show-toplevel says which)."
+expect_no_output "before an upgrade" "#471: a commit git cannot give: not said to come from an upgrade"
+
+# --- #367: bootstrap --help and install.sh's closing block -------------------
+cd "$AD_445" || exit 1
+expect 0 "#367: setup-project-bootstrap.sh --help" -- bash "$BOOT_445" --help
+USAGE_AT_445="$(grep -n '^# Usage:$' <<< "$LAST_OUTPUT" | head -n 1 | cut -d: -f1)"
+if [ -n "$USAGE_AT_445" ] && [ "$USAGE_AT_445" -le 12 ]; then
+  pass_445 "#367: --help reaches Usage within its first 12 lines"
+else
+  fail_445 "#367: --help reaches Usage within its first 12 lines" "Usage at line ${USAGE_AT_445:-none}"
+fi
+expect_no_output "WHAT CHANGED" "#367: --help leaves out the script's change history"
+expect 0 "#367: install.sh, a real run" -- bash "$INST_445"
+NOTE_445="$(awk '/^  Runtime hooks /{ getline; h = $0 } /^  Runtime skills /{ getline; s = $0 } END { print h; print s }' <<< "$LAST_OUTPUT")"
+case "$NOTE_445" in
+  *"(writes the COMMITTED .claude/settings.json"*$'\n'*"(writes the COMMITTED skills under .claude/skills/)"*)
+    pass_445 "#367: the settings note is under Runtime hooks, the skills note under Runtime skills" ;;
+  *) fail_445 "#367: the settings note is under Runtime hooks, the skills note under Runtime skills" "$NOTE_445" ;;
+esac
+
+# --- #472: a project's own pull request template is kept and reported --------
+# Director decision, 18 November 2026: the bootstrap never modifies it and no
+# longer exits 1 on it; install.sh --check lists one action.
+for part445 in "Work Unit:" "Merge danger" "How to test" "Falsifiability"; do
+  if grep -qF -- "$part445" "$SCRIPTS/../github/PULL_REQUEST_TEMPLATE.md"; then
+    pass_445 "#472: the framework's template holds the part install.sh asks for: $part445"
+  else
+    fail_445 "#472: the framework's template holds the part install.sh asks for: $part445"
+  fi
+done
+new_repo adopter-445-pr
+git -c protocol.file.allow=always submodule add -q "$FW_445" ia-engineering >/dev/null 2>&1
+mkdir -p .github
+printf '## Our own template\n\nDescribe the change.\n' > .github/PULL_REQUEST_TEMPLATE.md
+cp .github/PULL_REQUEST_TEMPLATE.md "$WORK/own-pr-445.md"
+git add -A && git commit -q -m "a project with its own pull request template"
+# same_pr_445 <label> — the project's template is byte for byte its own.
+same_pr_445() {
+  if cmp -s .github/PULL_REQUEST_TEMPLATE.md "$WORK/own-pr-445.md"; then pass_445 "$1"; else fail_445 "$1" "$(cat .github/PULL_REQUEST_TEMPLATE.md)"; fi
+}
+expect 0 "#472: the bootstrap over a project's own pull request template exits 0" -- bash "$BOOT_445" generic
+expect_output "  = .github/PULL_REQUEST_TEMPLATE.md (this project's own: kept, never overwritten, --force included)"
+expect_output "  > Keep this project's own .github/PULL_REQUEST_TEMPLATE.md, and copy into it by hand the parts of the framework's template it lacks: Work Unit:, Merge danger, How to test, Falsifiability."
+expect_no_output "--- Problems reported ---" "#472: no problem reported for the project's own template"
+same_pr_445 "#472: the bootstrap leaves the project's template as it was"
+expect 0 "#472: install.sh --check: the kept template is not drift" -- bash "$INST_445" --check
+expect_line "file${T445}kept${T445}.github/PULL_REQUEST_TEMPLATE.md${T445}ia-engineering/Adapters/github/PULL_REQUEST_TEMPLATE.md"
+expect_output "todo${T445}sections${T445}.github/PULL_REQUEST_TEMPLATE.md${T445}the project's own template, kept: copy into it by hand the framework's parts it lacks (Work Unit:, Merge danger, How to test, Falsifiability)"
+expect_output ", 1 kept;"
+expect_output "todo(s) for the project, not drift."
+expect 0 "#472: install.sh --check --quiet: nothing to act on, nothing printed" -- bash "$INST_445" --check --quiet
+expect_no_output "PULL_REQUEST_TEMPLATE" "#472: --quiet lists no action that is not drift"
+expect 0 "#472: install.sh --force" -- bash "$INST_445" --force
+same_pr_445 "#472: --force leaves the project's template as it was"
+# The quick check, the only one session start runs: customized, no action
+# (Code Reviewer M1(a), PR #502).
+expect 0 "#472: the quick drift check" -- bash "$DRIFT_445" --quick --format tsv
+expect_line "file${T445}customized${T445}.github/PULL_REQUEST_TEMPLATE.md${T445}the project's own pull request template, kept: install.sh never overwrites it"
+expect 0 "#472: the full drift check" -- bash "$DRIFT_445" --format tsv
+expect_line "file${T445}customized${T445}.github/PULL_REQUEST_TEMPLATE.md${T445}the project's own pull request template, kept: install.sh never overwrites it"
+expect_output "config${T445}todo${T445}.github/PULL_REQUEST_TEMPLATE.md${T445}the project's own template, kept"
+# Its parts copied in by hand: the action is no longer listed.
+printf 'Work Unit: [WU-ID]\n\n### Merge danger\n\n### How to test\n\n- [ ] Falsifiability evidence is in the report.\n' >> .github/PULL_REQUEST_TEMPLATE.md
+expect 0 "#472: the parts copied in: install.sh --check" -- bash "$INST_445" --check
+expect_line "file${T445}kept${T445}.github/PULL_REQUEST_TEMPLATE.md${T445}ia-engineering/Adapters/github/PULL_REQUEST_TEMPLATE.md"
+expect_no_output "${T445}sections${T445}" "#472: the parts copied in: the action is no longer listed"
+# A copy of the framework's template, never edited, that an upgrade then
+# changes: kept by install.sh, and the full drift check says it is stale, so
+# an unchanged install still hears of an update.
+new_repo adopter-445-old
+git -c protocol.file.allow=always submodule add -q "$FW_445" ia-engineering >/dev/null 2>&1
+git commit -q -m "chore(adopt): add the framework submodule"
+expect 0 "#472: an install of the framework's template" -- bash "$INST_445"
+cd "$FW_445" || exit 1
+printf '\n<!-- one more line, an upgrade -->\n' >> Adapters/github/PULL_REQUEST_TEMPLATE.md
+git commit -q -am "the pull request template changes"
+C3_445="$(git rev-parse HEAD)"
+cd "$WORK/adopter-445-old" || exit 1
+git -C ia-engineering fetch -q origin
+git -C ia-engineering checkout -q "$C3_445"
+expect 0 "#472: after the upgrade, install.sh --check: kept, not drift" -- bash "$INST_445" --check
+expect_line "file${T445}kept${T445}.github/PULL_REQUEST_TEMPLATE.md${T445}ia-engineering/Adapters/github/PULL_REQUEST_TEMPLATE.md"
+expect_no_output "${T445}sections${T445}" "#472: the framework's earlier template lacks no part"
+expect 0 "#472: after the upgrade, the full drift check" -- bash "$DRIFT_445" --format tsv
+expect_line "file${T445}stale${T445}.github/PULL_REQUEST_TEMPLATE.md${T445}never edited, an earlier version of the template: cp ia-engineering/Adapters/github/PULL_REQUEST_TEMPLATE.md .github/PULL_REQUEST_TEMPLATE.md"
+# The framework imported under a name with a space: the diff command
+# install.sh prints runs as printed (Code Reviewer m3, PR #502). Exit 1 is
+# diff's "the files differ"; 2 was its "extra operand".
+new_repo adopter-445-space
+git -c protocol.file.allow=always submodule add -q "$FW_445" "ia eng" >/dev/null 2>&1
+mkdir -p .github
+printf '## Our own template\n' > .github/PULL_REQUEST_TEMPLATE.md
+git add -A && git commit -q -m "a framework imported as ia eng, a template of its own"
+SP_OUT_445="$(bash "./ia eng/Adapters/scripts/install.sh" --check 2>&1)"
+SP_CMD_445="$(sed -n 's/^todo.*; \(diff .* \.github\/PULL_REQUEST_TEMPLATE\.md\)$/\1/p' <<< "$SP_OUT_445" | head -n 1)"
+if [ -z "$SP_CMD_445" ]; then
+  fail_445 "#472: a framework imported as 'ia eng': install.sh --check prints the diff command" "$SP_OUT_445"
+else
+  SP_DIFF_445="$(eval "$SP_CMD_445" 2>&1)"; SP_RC_445=$?
+  if [ "$SP_RC_445" -eq 1 ]; then
+    pass_445 "#472: a framework imported as 'ia eng': the printed diff command runs as printed"
+  else
+    fail_445 "#472: a framework imported as 'ia eng': the printed diff command runs as printed" "command [$SP_CMD_445], exit $SP_RC_445: $(printf '%s' "$SP_DIFF_445" | tail -n 2)"
+  fi
+fi
+cd "$HERE" || exit 1
+
+section "data-policy reports a secret under its file's own name, not git's quoted diff header (WU-IAENG-446, #484)"
+
+# The content scan takes each added line's path from the diff header, and git
+# quotes a name there when it holds a control character, a double quote or a
+# backslash: "b/conf\rx.txt", each escape written out. A secret added under
+# such a name was reported under that rendering, in --staged and in the
+# ordinary patches of --history. Each name below is staged with git
+# update-index and never checked out, so every case runs on Windows too. The
+# shown name is the record sanitiser's, written here by hand: each control
+# character a space, a C1 pair one space.
+new_repo dp-446
+DPS_446="$SCRIPTS/data-policy-scan.sh"
+T446=$'\t'
+LF446=$'\n'
+CR446=$'\r'
+git config core.protectNTFS false
+# stage_446 <name>... — stages a file holding one secret line under each
+# <name>, in the repository the shell is in.
+stage_446() {
+  local n blob
+  blob="$(printf 'key = %s%s\n' 'AKIA' 'ABCDEFGHIJKLMNOP' | git hash-object -w --stdin)"
+  for n in "$@"; do
+    printf '100644 %s\t%s\0' "$blob" "$n" | git update-index -z --index-info
+  done
+}
+# refused_446 <n> <label> — one check: the previous output has <n> REFUSED
+# lines.
+refused_446() {
+  TOTAL=$((TOTAL + 1))
+  if [ "$(grep -c '^data-policy: REFUSED' <<< "$LAST_OUTPUT")" -eq "$1" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$2"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$2"
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+# one_line_446 <label> — one check: the previous output holds no CR, and no
+# line of it starts, after blanks, with "::".
+one_line_446() {
+  TOTAL=$((TOTAL + 1))
+  case "$LAST_OUTPUT" in
+    *"$CR446"*) ;;
+    *)
+      if ! grep -qE '^[[:space:]]*::' <<< "$LAST_OUTPUT"; then
+        [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
+        return 0
+      fi
+      ;;
+  esac
+  printf '   FAIL %s\n' "$1"
+  printf '%s\n' "$LAST_OUTPUT" | od -c | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# Parallel arrays: the name, and the name as the report shows it. The
+# backslash cases hold what a decoder could misread: a backslash before three
+# digits is no octal escape, one before a double quote is two characters, and
+# the byte 0x01 before a digit is git's three-digit escape \001, then the 5.
+N446=(); S446=()
+case_446() { N446+=("$1"); S446+=("$2"); }
+case_446 "conf${CR446}x.txt" 'conf x.txt'
+case_446 'q"x.conf' 'q"x.conf'
+case_446 'b\s.conf' 'b\s.conf'
+case_446 'e\101.conf' 'e\101.conf'
+case_446 'k\"q.conf' 'k\"q.conf'
+case_446 "t${T446}ab.conf" 't ab.conf'
+case_446 "n${LF446}l.conf" 'n l.conf'
+case_446 "c"$'\001'"5.conf" 'c 5.conf'
+case_446 "d"$'\177'".conf" 'd .conf'
+case_446 "sp ace${T446}t.conf" 'sp ace t.conf'
+case_446 'é"日本.conf' 'é"日本.conf'
+case_446 "x"$'\xc2\x85'"\"y.conf" 'x "y.conf'
+case_446 '"b/q".conf' '"b/q".conf'
+case_446 '"b/r.conf"' '"b/r.conf"'
+case_446 "i${LF446}::warning::x${CR446}.conf" 'i ::warning::x .conf'
+case_446 'plain.conf' 'plain.conf'
+stage_446 "${N446[@]}"
+expect 1 "--staged refuses the secret under each of ${#N446[@]} names" -- bash "$DPS_446" --staged
+for s446 in "${S446[@]}"; do expect_line "data-policy: REFUSED  $s446:1"; done
+refused_446 "${#N446[@]}" "--staged: each secret is refused once"
+expect_output "scanned ${#N446[@]} path(s), ${#N446[@]} added line(s)"
+one_line_446 "--staged: the report holds no CR and no line that starts with ::"
+git commit -q -m "a secret under each name"
+expect 1 "--history refuses the secret under each of ${#N446[@]} names" -- bash "$DPS_446" --history HEAD~1..HEAD
+for s446 in "${S446[@]}"; do expect_line "data-policy: REFUSED  $s446:1"; done
+refused_446 "${#N446[@]}" "--history: each secret is refused once"
+one_line_446 "--history: the report holds no CR and no line that starts with ::"
+git reset -q HEAD~1
+
+# The header's prefix is the scanner's, not the user's configuration: under
+# diff.mnemonicPrefix a staged file's header reads i/, under diff.noprefix it
+# has none, and a b/ that is the path's own directory was then removed;
+# diff.dstPrefix (git 2.45 and later) names any prefix. Each setting is
+# key=value.
+for cfg446 in diff.mnemonicPrefix=true diff.noprefix=true diff.dstPrefix=z/; do
+  git config "${cfg446%%=*}" "${cfg446#*=}"
+  stage_446 'b/plain.conf' 'q"x.conf'
+  expect 1 "--staged under $cfg446: each secret is refused" -- bash "$DPS_446" --staged
+  expect_line "data-policy: REFUSED  b/plain.conf:1"
+  expect_line 'data-policy: REFUSED  q"x.conf:1'
+  git commit -q -m "two secrets under $cfg446"
+  expect 1 "--history under $cfg446: each secret is refused" -- bash "$DPS_446" --history HEAD~1..HEAD
+  expect_line "data-policy: REFUSED  b/plain.conf:1"
+  expect_line 'data-policy: REFUSED  q"x.conf:1'
+  git reset -q HEAD~1
+  git config --unset "${cfg446%%=*}"
+done
+
+# A merge-authored record already holds the name itself, read from
+# diff-tree -z, and is never read back as a header: a file a merge adds as
+# "b/r.conf", a name that begins and ends with a double quote as a quoted
+# header does, is reported under that name.
+new_repo dp-446-merge
+BASE_446="$(git rev-parse HEAD)"
+git checkout -qb feat
+echo f > f.txt && git add f.txt && git commit -qm "feat"
+git checkout -q main
+echo m > m.txt && git add m.txt && git commit -qm "main"
+git merge --no-commit --no-ff feat >/dev/null 2>&1
+git config core.protectNTFS false
+stage_446 '"b/r.conf"'
+git commit -qm "Merge feat"
+expect 1 "--history refuses the secret in a file a merge adds as \"b/r.conf\"" -- \
+  bash "$DPS_446" --history "$BASE_446..HEAD"
+expect_line 'data-policy: REFUSED  "b/r.conf":1'
+refused_446 1 "--history: the merge-authored secret is refused once"
+cd "$HERE" || exit 1
+
+# ------ commit-msg: a roster that lists no names (WU-IAENG-406, #443) --------
+# Issue #443: the hook read the project roster at
+# .ia-engineering/Registry/employees.yml with a grep under set -euo pipefail.
+# When the file listed no names, grep exited 1 and set -e ended the hook with
+# exit 1 and no message, even for a valid trailer naming a framework Employee.
+# The decision, in Registry/README.md (Project Roster): a project roster that
+# lists no names adds no Domain Employee, as an absent one adds none, and the
+# framework roster alone validates; the Employee Trailer check already read it
+# so. A framework roster that lists no names, and a roster that cannot be
+# read, are refused with a message naming the file. No message here claims a
+# Work Unit, so the hook needs no registry.
+
+section "commit-msg: a roster that lists no names (WU-IAENG-406, #443)"
+
+HOOK406="$SCRIPTS/../git-hooks/commit-msg"
+new_repo u406-hook
+write_employee_roster "Platform Engineer"
+git add -A && git commit -q -m "roster"
+printf 'fix(u406): x\n\nEmployee: Platform Engineer\n' > msg-framework.txt
+printf 'fix(u406): x\n\nEmployee: Domain Expert\n' > msg-domain.txt
+# An Employee line with no name, in the body, where git reads no trailer but
+# the hook validates every line that starts `Employee: `. Only an empty line
+# in the list of valid names would let it pass.
+printf 'fix(u406): x\n\nEmployee: \n\nbody\n\nEmployee: Platform Engineer\n' > msg-no-name.txt
+mkdir -p .ia-engineering/Registry
+printf 'employees:\n' > .ia-engineering/Registry/employees.yml
+expect 0 "#443: a project roster that lists no names: a framework Employee is accepted" -- \
+  bash "$HOOK406" msg-framework.txt
+expect 1 "#443: a project roster that lists no names: a Domain Employee is refused" -- \
+  bash "$HOOK406" msg-domain.txt
+expect_output "'Employee: Domain Expert' is not a recognized Employee"
+expect_output "/.ia-engineering/Registry/employees.yml lists no names"
+expect 1 "#443: a project roster that lists no names widens nothing: a line with no name is refused" -- \
+  bash "$HOOK406" msg-no-name.txt
+expect_output "'Employee: ' is not a recognized Employee"
+: > .ia-engineering/Registry/employees.yml
+expect 0 "#443: an empty project roster file: a framework Employee is accepted" -- \
+  bash "$HOOK406" msg-framework.txt
+rm -rf .ia-engineering
+printf 'employees:\n' > "$WORK/u406-project-roster.yml"
+expect 0 "#443: IAENG_PROJECT_ROSTER naming a roster that lists no names: a framework Employee is accepted" -- \
+  env IAENG_PROJECT_ROSTER="$WORK/u406-project-roster.yml" bash "$HOOK406" msg-framework.txt
+
+# A roster that exists and cannot be read is refused, as set -e refused it
+# before, now with the file named: the project roster, and the framework
+# roster, whose own refusal is a separate branch of the hook. Each is tested
+# with the other one readable. chmod 000 makes a file unreadable on Linux for
+# a user other than root; Git for Windows ignores chmod, so there a deny ACE
+# does, and is taken off again (the pattern of WU-IAENG-434 above).
+# u406_deny returns 0 only when the file exists and cannot be read.
+u406_deny() {
+  chmod 000 "$1" 2>/dev/null
+  if cat "$1" >/dev/null 2>&1 && command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /deny "${USERNAME:-}:(R)" >/dev/null 2>&1
+  fi
+  [ -f "$1" ] && ! cat "$1" >/dev/null 2>&1
+}
+u406_allow() {
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /remove:d "${USERNAME:-}" >/dev/null 2>&1
+  fi
+  chmod 644 "$1"
+}
+U406_PR=".ia-engineering/Registry/employees.yml"
+ROSTER_TARGET="$U406_PR" write_employee_roster "Domain Expert"
+block_begin 4 "commit-msg: a roster that cannot be read"
+if u406_deny "$U406_PR"; then
+  expect 1 "#443: a project roster that cannot be read is refused" -- bash "$HOOK406" msg-framework.txt
+  expect_output "could not read the project roster"
+else
+  skip 2 "no file can be made unreadable here: chmod 000 as root, and no icacls"
+fi
+u406_allow "$U406_PR"
+if u406_deny Registry/employees.yml; then
+  expect 1 "#443: a framework roster that cannot be read is refused" -- bash "$HOOK406" msg-framework.txt
+  expect_output "could not read the Employee roster"
+else
+  skip 2 "no file can be made unreadable here: chmod 000 as root, and no icacls"
+fi
+u406_allow Registry/employees.yml
+block_end
+expect 0 "#443: a project roster that lists a name: its Domain Employee is accepted" -- \
+  bash "$HOOK406" msg-domain.txt
+
+# The framework roster lists no names: there is nothing to validate against,
+# and the hook refuses with the file named, where set -e ended it silently.
+new_repo u406-framework
+mkdir -p Registry
+printf 'employees:\n' > Registry/employees.yml
+printf 'fix(u406): x\n\nEmployee: Platform Engineer\n' > msg-framework.txt
+expect 1 "#443: a framework roster that lists no names is refused" -- bash "$HOOK406" msg-framework.txt
+expect_output "/Registry/employees.yml lists no names"
+cd "$HERE" || exit 1
+
+# -------- generate-agents.sh: the one-suite rule in every agent (WU-IAENG-453) --
+#
+# Issue #373. The one-suite-at-a-time rule lived in Templates/EMPLOYEE_BRIEF.md
+# only, so an Employee dispatched without a brief built from that template
+# never read it, and an adopter's Employees ran full suites side by side
+# (25 to 48 bash.exe on one Windows machine in acceptance). Every generated
+# agent now states the rule in the template's own words, read from the
+# template at each generation: one source, so a change to the rule reaches
+# every agent, and --check calls an agent stale until it is regenerated.
+
+section "generate-agents.sh — every agent states the one-suite rule of Templates/EMPLOYEE_BRIEF.md (WU-IAENG-453, #373)"
+
+# pass_453 / fail_453 <label> [detail] — one check, counted.
+pass_453() { TOTAL=$((TOTAL + 1)); [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"; return 0; }
+fail_453() {
+  TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1))
+  printf '   FAIL %s\n' "$1"
+  [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/        | /'
+  return 0
+}
+T453=$'\t'
+RULE_RE_453='^- Run at most one full test suite at a time\. '
+
+# The rule, as the template in this checkout writes it: the expected text is
+# the template's, never the generator's.
+RULE_453="$(strip_eol_cr < "$SCRIPTS/../../Templates/EMPLOYEE_BRIEF.md" | grep -E -- "$RULE_RE_453")"
+if [ "$(grep -c . <<< "$RULE_453")" -eq 1 ]; then
+  pass_453 "the template writes the one-suite rule on exactly one line"
+else
+  fail_453 "the template writes the one-suite rule on exactly one line" "$RULE_453"
+fi
+
+# A framework copy with a roster of two Employees, one per default tier, to
+# keep each generation short; the project is a directory of its own.
+FW_453="$WORK/fw-453"
+P_453="$WORK/p-453"
+rm -rf "$FW_453" "$P_453"
+mkdir -p "$FW_453" "$P_453"
+cp -R "$SCRIPTS/../../Adapters" "$SCRIPTS/../../Employees" "$SCRIPTS/../../Registry" "$SCRIPTS/../../Templates" "$FW_453/"
+awk '/^  - name: /{ seen = 1; keep = ($0 == "  - name: Software Architect" || $0 == "  - name: DevOps Engineer") } !seen || keep' \
+  "$SCRIPTS/../../Registry/employees.yml" > "$FW_453/Registry/employees.yml"
+GEN_453="$FW_453/Adapters/ai-runtimes/generate-agents.sh"
+TPL_453="$FW_453/Templates/EMPLOYEE_BRIEF.md"
+cp "$TPL_453" "$WORK/brief-453.md"
+
+# rule_in_each_453 <rule> <label> — each of the two agents has exactly one
+# line equal to <rule>, byte for byte.
+rule_in_each_453() {
+  local f n bad=""
+  for f in "$P_453/.claude/agents/software-architect.md" "$P_453/.claude/agents/devops-engineer.md"; do
+    n="$(grep -cxF -- "$1" "$f" 2>/dev/null)"
+    [ "${n:-0}" -eq 1 ] || bad="$bad ${f##*/}:${n:-no file}"
+  done
+  if [ -z "$bad" ]; then pass_453 "$2"; else fail_453 "$2" "lines equal to the rule, per agent:$bad"; fi
+}
+
+cd "$P_453" || exit 1
+expect 0 "the agents are generated" -- bash "$GEN_453"
+rule_in_each_453 "$RULE_453" "each agent states the rule exactly as the template does, once"
+TOTAL=$((TOTAL + 1))
+if grep -qx '## Test Runs' .claude/agents/devops-engineer.md; then
+  [ -n "$VERBOSE" ] && printf '   ok   the rule has a section of its own, ## Test Runs\n'
+else
+  printf '   FAIL the agent has no ## Test Runs section\n'
+  FAILED=$((FAILED + 1))
+fi
+expect 0 "--check is green on the agents just generated" -- bash "$GEN_453" --check --format tsv
+
+# An agent the generator wrote before this change: the same file without the
+# Test Runs section, the only text the change adds. Stale until it is
+# regenerated, in the record check-framework-drift.sh reads (W1.3).
+awk '/^## Test Runs$/{ skip = 1; next } skip && /^## /{ skip = 0 } !skip' \
+  .claude/agents/devops-engineer.md > "$WORK/old-453.md"
+cp "$WORK/old-453.md" .claude/agents/devops-engineer.md
+expect 1 "an agent generated before the rule was stated is stale" -- bash "$GEN_453" --check --format tsv
+expect_line "agent${T453}stale${T453}.claude/agents/devops-engineer.md${T453}out of date with Employees/ or the roster"
+expect_line "agent${T453}current${T453}.claude/agents/software-architect.md${T453}"
+expect 0 "it is regenerated" -- bash "$GEN_453"
+expect 0 "--check is green once it is regenerated" -- bash "$GEN_453" --check --format tsv
+
+# One source: the rule changes in the template, and nothing else does. Every
+# agent is stale until regenerated, then states the new words.
+sed 's/^\(- Run at most one full test suite at a time\.\) /\1 Changed here. /' "$WORK/brief-453.md" > "$TPL_453"
+RULE2_453="$(strip_eol_cr < "$TPL_453" | grep -E -- "$RULE_RE_453")"
+expect 1 "the rule changed in the template: --check calls every agent stale" -- bash "$GEN_453" --check --format tsv
+expect_line "# generate-agents.sh --check: 2 to act on. 2 agent(s): 0 current, 0 missing, 2 stale."
+expect 0 "the agents are regenerated after the rule changed" -- bash "$GEN_453"
+rule_in_each_453 "$RULE2_453" "each agent states the changed rule, read from the template"
+# A CRLF template gives the same agents: the line-ending carriage return is
+# not part of the rule (Check Convention, Shell Scripts rule 3).
+sed 's/$/\r/' "$TPL_453" > "$WORK/crlf-453.md"
+cp "$WORK/crlf-453.md" "$TPL_453"
+expect 0 "a CRLF template: the agents are still current" -- bash "$GEN_453" --check --format tsv
+
+# A template without the rule, or no template: nothing is generated or
+# checked (exit 2, a condition not evaluated, never a stale agent's 1), and
+# the message names the template.
+#
+# Each refusal is asserted by its own reason, not only by the path: awk's own
+# error on a missing file, and the count guard's message, both name the path
+# too, so a case asserting the path alone stays green with a guard deleted.
+grep -vE -- "$RULE_RE_453" "$WORK/brief-453.md" > "$TPL_453"
+rm -rf .claude
+expect 2 "a template without the rule: no generation (exit 2)" -- bash "$GEN_453"
+expect_output "Templates/EMPLOYEE_BRIEF.md has 0 lines that begin with"
+TOTAL=$((TOTAL + 1))
+if [ -n "$(ls -A .claude/agents 2>/dev/null)" ]; then
+  printf '   FAIL an agent was written without the rule\n'
+  FAILED=$((FAILED + 1))
+else
+  [ -n "$VERBOSE" ] && printf '   ok   no agent is written without the rule\n'
+fi
+expect 2 "a template without the rule: --check is not evaluated (exit 2)" -- bash "$GEN_453" --check --format tsv
+{ cat "$WORK/brief-453.md"; grep -E -- "$RULE_RE_453" "$WORK/brief-453.md"; } > "$TPL_453"
+expect 2 "a template that states the rule twice: no generation (exit 2)" -- bash "$GEN_453"
+expect_output "Templates/EMPLOYEE_BRIEF.md has 2 lines that begin with"
+rm -f "$TPL_453"
+expect 2 "no template: no generation (exit 2)" -- bash "$GEN_453"
+expect_output "Templates/EMPLOYEE_BRIEF.md not found."
+expect 2 "no template: --check is not evaluated (exit 2)" -- bash "$GEN_453" --check --format tsv
+expect_output "Templates/EMPLOYEE_BRIEF.md not found."
+
+# The quick check (session start) and --print-tier-map generate nothing, and
+# read no template.
+cp "$WORK/brief-453.md" "$TPL_453"
+bash "$GEN_453" >/dev/null 2>&1
+rm -f "$TPL_453"
+expect 0 "no template: the quick check still runs" -- bash "$GEN_453" --check --quick --format tsv
+expect 0 "no template: --print-tier-map still runs" -- bash "$GEN_453" --print-tier-map
+cd "$HERE" || exit 1
+
+# ------ generate-agents.sh: a project's own agent; a linked framework (WU-IAENG-454) --
+#
+# Issue #516. An existing Claude Code project often keeps agents of its own in
+# .claude/agents/, under names the framework's Employees take (code-reviewer.md,
+# backend-engineer.md). The generator replaced such a file after a content
+# diff only. A path that holds no file with the generated header is now never
+# replaced: the generation names it, writes the other agents and exits 1 with
+# the command that regenerates, and --check, full or quick, reports it.
+#
+# Issue #476. An agent names the framework's directory in the project, the
+# ia-engineering/ prefix, when a walk up from the framework reaches the
+# project. A framework directory that is a link or a junction is not under the
+# project physically, so the walk missed it and the sentence was lost. The
+# walk now also goes up the path the generator was reached by, and the command
+# --check prints goes through the link too.
+#
+# Review round 1 of PR #528. The header is the comment opened on the first
+# line after the frontmatter that is not blank (QA, DEF-IAENG-454-01), and both
+# its lines must be in that comment; a dangling link is never replaced and is
+# not missing (Code Reviewer, Major 1); the command --check prints goes
+# through the link from any directory (Code Reviewer, Minor 1).
+
+section "generate-agents.sh — a project's own agent is never replaced; a linked framework keeps its prefix (WU-IAENG-454, #516, #476)"
+
+# pass_454 / fail_454 <label> [detail] — one check, counted.
+pass_454() { TOTAL=$((TOTAL + 1)); [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"; return 0; }
+fail_454() {
+  TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1))
+  printf '   FAIL %s\n' "$1"
+  [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/        | /'
+  return 0
+}
+T454=$'\t'
+BT454='`'
+# The reasons the generator gives, written out here, never read from it.
+OWN_FILE_454="not a generated agent: it has no generated header, so it is the project's own file, which a generation never replaces. Rename it, its file and the name: in its frontmatter if it has one, or move it elsewhere; its Employee's agent is written once that name is free"
+OWN_ENTRY_454="not a generated agent: it is not a regular file, which a generation never replaces. Move it elsewhere; its Employee's agent is written once that name is free"
+# regen_454 — the command printed after "Regenerate" by the last run.
+regen_454() { sed -n '/^  Regenerate/{n;s/^    //;p;}' <<< "$LAST_OUTPUT" | head -n 1; }
+# same_454 <file> <saved> <label> — <file> is <saved>, byte for byte.
+same_454() { if cmp -s "$1" "$2"; then pass_454 "$3"; else fail_454 "$3" "$(head -n 12 "$1" 2>&1)"; fi; }
+# generated_454 <file> <label> — <file> is an agent the generator wrote.
+generated_454() {
+  if grep -qxF '  Generator: Adapters/ai-runtimes/generate-agents.sh --target claude-code' "$1" 2>/dev/null; then
+    pass_454 "$2"
+  else
+    fail_454 "$2" "$(head -n 12 "$1" 2>&1)"
+  fi
+}
+# link_454 <link> <target> — a directory link: ln -s, or, where ln -s copies
+# (Git Bash), a Windows junction. True when <link> is a link to <target>.
+link_454() {
+  ln -s "$2" "$1" 2>/dev/null
+  if ! [ -L "$1" ]; then
+    rm -rf "$1"
+    if command -v cygpath >/dev/null 2>&1 && command -v cmd >/dev/null 2>&1; then
+      MSYS2_ARG_CONV_EXCL='*' cmd /c mklink /J "$(cygpath -w "$1")" "$(cygpath -w "$2")" >/dev/null 2>&1
+    fi
+  fi
+  [ -L "$1" ] && [ "$1" -ef "$2" ]
+}
+
+# The bench, as WU-IAENG-453's: a framework copy with two Employees, one per
+# default tier, and a project of its own beside it.
+FW_454="$WORK/fw-454"
+P_454="$WORK/p-454"
+rm -rf "$FW_454" "$P_454"
+mkdir -p "$FW_454" "$P_454/.claude/agents"
+cp -R "$SCRIPTS/../../Adapters" "$SCRIPTS/../../Employees" "$SCRIPTS/../../Registry" "$SCRIPTS/../../Templates" "$FW_454/"
+awk '/^  - name: /{ seen = 1; keep = ($0 == "  - name: Software Architect" || $0 == "  - name: DevOps Engineer") } !seen || keep' \
+  "$SCRIPTS/../../Registry/employees.yml" > "$FW_454/Registry/employees.yml"
+GEN_454="$FW_454/Adapters/ai-runtimes/generate-agents.sh"
+A_454=.claude/agents/devops-engineer.md
+
+# --- #516: the project's own devops-engineer.md, a name an Employee takes ----
+cd "$P_454" || exit 1
+printf '%s\n' "---" "name: devops-engineer" "description: This project's own DevOps agent, written by hand." "---" "" \
+  "You keep this project's deployments green." > "$A_454"
+cp "$A_454" "$WORK/own-454.md"
+expect 1 "#516: a generation over the project's own agent exits 1" -- bash "$GEN_454"
+expect_output "$P_454/$A_454: $OWN_FILE_454"
+same_454 "$A_454" "$WORK/own-454.md" "#516: the project's own agent is left as it was, byte for byte"
+generated_454 .claude/agents/software-architect.md "#516: the other Employee's agent is written"
+REGEN_454="$(regen_454)"
+if [ -n "$REGEN_454" ]; then
+  pass_454 "#516: the generation prints the command that regenerates"
+else
+  fail_454 "#516: the generation prints the command that regenerates" "$LAST_OUTPUT"
+fi
+expect 1 "#516: --dry-run answers the same" -- bash "$GEN_454" --dry-run
+expect_output "$P_454/$A_454: $OWN_FILE_454"
+same_454 "$A_454" "$WORK/own-454.md" "#516: --dry-run leaves it as it was"
+expect 1 "#516: --check reports it as the project's own file" -- bash "$GEN_454" --check --format tsv
+expect_line "agent${T454}stale${T454}${A_454}${T454}${OWN_FILE_454}"
+expect_line "agent${T454}current${T454}.claude/agents/software-architect.md${T454}"
+expect 1 "#516: --check, text" -- bash "$GEN_454" --check
+expect_output "  1 hold something that is not a generated agent, which a generation never"
+expect_no_output "out of date with Employees/" "#516: --check does not call the project's own file out of date with Employees/"
+expect 1 "#516: the quick check, which session start runs, reports it" -- bash "$GEN_454" --check --quick --format tsv
+expect_line "agent${T454}stale${T454}${A_454}${T454}${OWN_FILE_454}"
+
+# The header's lines quoted after a heading are not the header: the file is
+# still the project's own.
+printf '%s\n' "---" "name: devops-engineer" "---" "" "# Our DevOps agent" "" "<!--" \
+  "  GENERATED FILE — do not edit." "" "  Generator: Adapters/ai-runtimes/generate-agents.sh --target claude-code" "-->" > "$A_454"
+cp "$A_454" "$WORK/own2-454.md"
+expect 1 "#516: the header's lines quoted after a heading: still the project's own" -- bash "$GEN_454"
+same_454 "$A_454" "$WORK/own2-454.md" "#516: ... and left as it was"
+expect 1 "#516: ... and the quick check agrees" -- bash "$GEN_454" --check --quick --format tsv
+expect_line "agent${T454}stale${T454}${A_454}${T454}${OWN_FILE_454}"
+
+# own_case_454 <label> — the file now at the agent's path is the project's own:
+# the generation exits 1 naming it with its reason and leaves it, byte for
+# byte, and the quick check, whose awk reads the header on lines of its own,
+# reports it with the same reason. Five checks.
+own_case_454() {
+  cp "$A_454" "$WORK/case-454.md"
+  expect 1 "#516: $1: the generation exits 1" -- bash "$GEN_454"
+  expect_output "$P_454/$A_454: $OWN_FILE_454"
+  same_454 "$A_454" "$WORK/case-454.md" "#516: $1: ... and leaves it as it was"
+  expect 1 "#516: $1: ... and the quick check reports it" -- bash "$GEN_454" --check --quick --format tsv
+  expect_line "agent${T454}stale${T454}${A_454}${T454}${OWN_FILE_454}"
+}
+# The header is where every version of the generator wrote it: the comment
+# opened on the first line after the frontmatter that is not blank. Any other
+# line there ends the search, a heading of any level among them (QA, PR #528,
+# DEF-IAENG-454-01: the search ended only at a "# " heading, so this file was
+# replaced).
+printf '%s\n' "---" "name: devops-engineer" "---" "" "## Our DevOps agent" "" "<!--" \
+  "  GENERATED FILE — do not edit." "" "  Generator: Adapters/ai-runtimes/generate-agents.sh --target claude-code" "-->" > "$A_454"
+own_case_454 "the header's lines quoted after an ## heading"
+# Both lines, in that comment (Code Reviewer, PR #528, Major 1): the GENERATED
+# FILE line beside another tool's Generator: line is not the header.
+printf '%s\n' "---" "name: devops-engineer" "---" "" "<!--" "  GENERATED FILE — do not edit." "" \
+  "  Generator: our-own-tool --target claude-code" "-->" "" "Ours." > "$A_454"
+own_case_454 "a first comment with the GENERATED FILE line and another tool's Generator: line"
+# That comment only: the header's lines in a second comment are not the header.
+printf '%s\n' "---" "name: devops-engineer" "---" "" "<!--" "  Our DevOps agent, kept by hand." "-->" "<!--" \
+  "  GENERATED FILE — do not edit." "" "  Generator: Adapters/ai-runtimes/generate-agents.sh --target claude-code" "-->" > "$A_454"
+own_case_454 "the header's lines in a second comment"
+# After a frontmatter: every version wrote one on the file's first line, so a
+# file without it is not a generated agent, even with the header's comment on
+# its first line that is not blank.
+printf '%s\n' "" "<!--" "  GENERATED FILE — do not edit." "" "  Generator: Adapters/ai-runtimes/generate-agents.sh --target claude-code" \
+  "-->" "" "Ours, with no frontmatter." > "$A_454"
+own_case_454 "the header's lines in a file with no frontmatter"
+# An empty file holds no header either, and is left as it is.
+: > "$A_454"
+own_case_454 "an empty file"
+
+# A file that cannot be read is not known to be a generated agent, and is
+# never replaced either. chmod 000 makes it so on Linux for a user other than
+# root; Git for Windows ignores chmod, so there a deny ACE does, and is taken
+# off again (as in WU-IAENG-434's case).
+cp "$WORK/own-454.md" "$A_454"
+# unread_454 — takes the deny ACE off, where one was put, and makes the file
+# readable again.
+unread_454() {
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$A_454")" /remove:d "${USERNAME:-}" >/dev/null 2>&1
+  fi
+  chmod 644 "$A_454"
+}
+block_begin 3 "#516: an agent's path holding a file that cannot be read"
+chmod 000 "$A_454" 2>/dev/null
+if cat "$A_454" >/dev/null 2>&1 && command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+  MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$A_454")" /deny "${USERNAME:-}:(R)" >/dev/null 2>&1
+fi
+if [ -f "$A_454" ] && ! cat "$A_454" >/dev/null 2>&1; then
+  expect 1 "#516: a file that cannot be read at the agent's path: the generation exits 1" -- bash "$GEN_454"
+  expect_output "$P_454/$A_454: it cannot be read, so it is not known to be a generated agent, and a generation never replaces it. Make it readable, or move it elsewhere"
+  unread_454
+  same_454 "$A_454" "$WORK/own-454.md" "#516: ... and it is left as it was"
+else
+  skip "$BLOCK_N" "no file can be made unreadable here: chmod 000 as root, and no icacls"
+fi
+unread_454
+block_end
+
+# A directory at the agent's path: nothing is moved into it.
+rm -f "$A_454"
+mkdir "$A_454"
+expect 1 "#516: a directory at the agent's path: the generation exits 1" -- bash "$GEN_454"
+expect_output "$P_454/$A_454: $OWN_ENTRY_454"
+if [ -d "$A_454" ] && [ -z "$(ls -A "$A_454")" ]; then
+  pass_454 "#516: ... and nothing is moved into the directory"
+else
+  fail_454 "#516: ... and nothing is moved into the directory" "$(ls -la "$A_454" 2>&1)"
+fi
+expect 1 "#516: --check reports the directory" -- bash "$GEN_454" --check --format tsv
+expect_line "agent${T454}stale${T454}${A_454}${T454}${OWN_ENTRY_454}"
+expect 1 "#516: ... and so does the quick check" -- bash "$GEN_454" --check --quick --format tsv
+expect_line "agent${T454}stale${T454}${A_454}${T454}${OWN_ENTRY_454}"
+rmdir "$A_454"
+
+# A dangling link at the agent's path, its target gone: not a regular file, so
+# never replaced, and not missing either, since something is there (Code
+# Reviewer, PR #528, Major 1; QA Minor). A link to a directory then removed:
+# ln -s, or under Git Bash a junction, as #476's block below makes them.
+GONE_454="$WORK/gone-454"
+mkdir -p "$GONE_454"
+block_begin 7 "#516: a dangling link at the agent's path"
+if link_454 "$A_454" "$GONE_454" && rmdir "$GONE_454" 2>/dev/null && [ -L "$A_454" ] && ! [ -e "$A_454" ]; then
+  expect 1 "#516: a dangling link at the agent's path: the generation exits 1" -- bash "$GEN_454"
+  expect_output "$P_454/$A_454: $OWN_ENTRY_454"
+  if [ -L "$A_454" ] && ! [ -e "$A_454" ]; then
+    pass_454 "#516: ... and the link is left as it was"
+  else
+    fail_454 "#516: ... and the link is left as it was" "$(ls -la "$A_454" 2>&1)"
+  fi
+  expect 1 "#516: --check reports the dangling link as not a regular file, not as missing" -- \
+    bash "$GEN_454" --check --format tsv
+  expect_line "agent${T454}stale${T454}${A_454}${T454}${OWN_ENTRY_454}"
+  expect 1 "#516: ... and so does the quick check" -- bash "$GEN_454" --check --quick --format tsv
+  expect_line "agent${T454}stale${T454}${A_454}${T454}${OWN_ENTRY_454}"
+else
+  skip "$BLOCK_N" "no dangling link can be made here: ln -s copies and no junction could be made"
+fi
+block_end
+# The link itself is removed, never what it named (rm without -r).
+rm -f "$A_454" 2>/dev/null
+if [ -L "$A_454" ]; then rmdir "$A_454" 2>/dev/null; fi
+rm -rf "$GONE_454"
+
+# The remedy: the project's own agent renamed, its file and its name, then the
+# command the generation printed, run as printed.
+sed 's/^name: devops-engineer$/name: our-devops/' "$WORK/own-454.md" > .claude/agents/our-devops.md
+cp .claude/agents/our-devops.md "$WORK/our-454.md"
+expect 0 "#516: the own agent renamed, the printed command runs as printed" -- eval "$REGEN_454"
+generated_454 "$A_454" "#516: ... and writes the Employee's agent"
+same_454 .claude/agents/our-devops.md "$WORK/our-454.md" "#516: ... and leaves the renamed agent as it was"
+expect 0 "#516: --check is green beside the project's own agent" -- bash "$GEN_454" --check --format tsv
+
+# What the generator wrote is still replaced, as before: an agent edited by
+# hand, its header kept, and one with CRLF line endings.
+printf 'hand edit\n' >> "$A_454"
+expect 1 "#516: an agent the generator wrote, edited by hand: out of date, not the project's own" -- \
+  bash "$GEN_454" --check --format tsv
+expect_line "agent${T454}stale${T454}${A_454}${T454}out of date with Employees/ or the roster"
+expect 0 "#516: ... and replaced" -- bash "$GEN_454"
+expect 0 "#516: ... and current" -- bash "$GEN_454" --check --format tsv
+# Which difference --check names for a CRLF copy depends on the platform's awk
+# (Git for Windows' drops the carriage return as it reads); what is pinned
+# here is that its header is read through them, so it is not the project's.
+sed 's/$/\r/' "$A_454" > "$WORK/crlf-454.md"
+cp "$WORK/crlf-454.md" "$A_454"
+expect 1 "#516: an agent the generator wrote, with CRLF line endings: stale" -- \
+  bash "$GEN_454" --check --format tsv
+expect_no_output "not a generated agent" "#516: ... and not the project's own: its header is read through the carriage returns"
+expect 0 "#516: ... and replaced" -- bash "$GEN_454"
+expect 0 "#516: ... and current" -- bash "$GEN_454" --check --format tsv
+
+# --- #476: the framework directory is a link ---------------------------------
+P2_454="$WORK/p2-454"
+rm -rf "$P2_454"
+mkdir -p "$P2_454"
+# from_454 <dir> <label> — run from <dir>, --check, through the link, prints
+# the command that regenerates; run as printed from there, that command
+# leaves every agent current for a check through the link, so the prefix
+# sentence is kept (Code Reviewer, PR #528, Minor 1: from a subdirectory, the
+# command named the framework's physical path, and its agents were then out
+# of date). Three checks.
+from_454() {
+  rm -f "$P2_454/.claude/agents/software-architect.md"
+  cd "$1" || exit 1
+  expect 1 "#476: from $2, --check through the link prints the command that regenerates" -- \
+    bash "$P2_454/ia-engineering/Adapters/ai-runtimes/generate-agents.sh" --project "$P2_454" --check
+  expect 0 "#476: from $2: ... which runs as printed" -- eval "$(regen_454)"
+  cd "$P2_454" || exit 1
+  expect 0 "#476: from $2: ... and every agent is current through the link, the prefix kept" -- \
+    bash "$G2_454" --check --format tsv
+}
+block_begin 22 "#476: a framework directory that is a link"
+if link_454 "$P2_454/ia-engineering" "$FW_454"; then
+  cd "$P2_454" || exit 1
+  G2_454=./ia-engineering/Adapters/ai-runtimes/generate-agents.sh
+  expect 0 "#476: the agents are generated through the link" -- bash "$G2_454"
+  if grep -qxF "This project imports IA Engineering at" "$A_454" \
+    && grep -qxF "So does such a path written with the prefix" "$A_454" \
+    && grep -qxF -- "${BT454}ia-engineering/${BT454}," "$A_454"; then
+    pass_454 "#476: the agent names the ia-engineering/ prefix"
+  else
+    fail_454 "#476: the agent names the ia-engineering/ prefix" "$(sed -n '/^## Where the Framework Is$/,/^Read it there/p' "$A_454")"
+  fi
+  # The root is still the framework's own path, never the link's
+  # (SEC-IAENG-467-01).
+  ROOT2_454="$(sed -n "s/^Framework root: ${BT454}\(.*\)${BT454}\$/\1/p" "$A_454" | head -n 1)"
+  case "$ROOT2_454" in
+    *p2-454*) fail_454 "#476: the root is the framework's own path, not the link's" "$ROOT2_454" ;;
+    *) if [ -n "$ROOT2_454" ] && [ "$ROOT2_454" -ef "$FW_454" ]; then
+         pass_454 "#476: the root is the framework's own path, not the link's"
+       else
+         fail_454 "#476: the root is the framework's own path, not the link's" "${ROOT2_454:-<none>}"
+       fi ;;
+  esac
+  expect 0 "#476: --check finds them current" -- bash "$G2_454" --check --format tsv
+  expect 0 "#476: so does the quick check" -- bash "$G2_454" --check --quick --format tsv
+  # The command --check prints goes through the link, so the agents it
+  # writes keep the sentence.
+  rm .claude/agents/software-architect.md
+  expect 1 "#476: an agent removed: --check prints the command that regenerates" -- bash "$G2_454" --check
+  expect_line "    ./ia-engineering/Adapters/ai-runtimes/generate-agents.sh --target claude-code"
+  expect 0 "#476: the printed command runs as printed" -- eval "$(regen_454)"
+  expect 0 "#476: ... and every agent is current, the prefix kept" -- bash "$G2_454" --check --format tsv
+  # From a directory the link is not below, from one above both the link and
+  # the framework, and from the framework's own directory, the link's target.
+  mkdir -p "$P2_454/src"
+  from_454 "$P2_454/src" "a subdirectory of the project"
+  from_454 "$WORK" "a directory above both the link and the framework"
+  from_454 "$FW_454" "the framework's own directory"
+  # From the project by another path to it (a second link here; the project
+  # as git spells it, in the drift check): the command stays relative,
+  # through the link, as it was by identity before.
+  rm -f "$P2_454/.claude/agents/software-architect.md"
+  if link_454 "$WORK/alias-454" "$P2_454"; then
+    cd "$WORK/alias-454" || exit 1
+    expect 1 "#476: from the project by another path to it, --check through the link prints the command" -- \
+      bash "$P2_454/ia-engineering/Adapters/ai-runtimes/generate-agents.sh" --check
+    expect_line "    ./ia-engineering/Adapters/ai-runtimes/generate-agents.sh --target claude-code"
+    expect 0 "#476: from the project by another path to it: ... which runs as printed" -- eval "$(regen_454)"
+    cd "$P2_454" || exit 1
+    expect 0 "#476: from the project by another path to it: ... and every agent is current through the link" -- \
+      bash "$G2_454" --check --format tsv
+  else
+    skip 4 "no second directory link can be made here: ln -s copies and no junction could be made"
+  fi
+  # The link itself is removed, never what it names (rm without -r).
+  rm -f "$WORK/alias-454" 2>/dev/null
+  if [ -L "$WORK/alias-454" ]; then rmdir "$WORK/alias-454" 2>/dev/null; fi
+else
+  skip "$BLOCK_N" "no directory link can be made here: ln -s copies and no junction could be made"
+fi
+block_end
+cd "$HERE" || exit 1
 
 # --------------------------------------------------------------- verdict ----
 
