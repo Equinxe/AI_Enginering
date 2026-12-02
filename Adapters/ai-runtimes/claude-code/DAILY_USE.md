@@ -19,6 +19,7 @@ This page sets no rule. The rules are in `Core/ORCHESTRATION.md` (the Main Agent
 # Before You Start
 
 - The adoption is merged into `develop`, and `.ia-engineering/SESSION_STATE.md` exists (`README.md`, The steps that are not commands).
+- The framework is installed. In a new repository, `/add-dir ia-engineering` then `/ia-init` install it once, by `./ia-engineering/Adapters/scripts/setup-project.sh <stack>`; the manual route lists the same scripts one by one (`README.md`, Getting Started).
 - `.claude/agents/` holds one agent per Employee. `./ia-engineering/Adapters/ai-runtimes/generate-agents.sh --check` exits 0 when every agent is current.
 - A terminal is open at the project root, outside Claude Code. On Windows, use Git Bash (`Governance/TROUBLESHOOTING.md` entry AA). You use it in Step 7, and whenever you decide that a command a guard refused should run (Where a Human Runs a Refused Command, below).
 - The GitHub CLI is signed in: `gh auth status`.
@@ -244,7 +245,7 @@ Tell the Main Agent what you ran and what it printed, so that the session state 
 
 Owner: IA Engineering
 
-Version: 0.0.2
+Version: 0.0.3
 
 Status: Draft
 
