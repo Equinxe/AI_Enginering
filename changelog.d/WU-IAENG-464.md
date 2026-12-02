@@ -1,0 +1,1 @@
+No changelog entry: bookkeeping only, names the next milestone (Premier déploiement, v0.0.17) in VERSION.md, CLAUDE.md and README.md; the v0.0.17 section heading will carry that name, and no behaviour changes

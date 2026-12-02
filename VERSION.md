@@ -300,13 +300,13 @@ The full, authoritative versioning policy — segment semantics, the `.FIX` vs. 
 
 ## Planned
 
-- TBD — the next milestone is not named yet. The Director names it after the framework's first deployment on a real project, which decides its scope (Director decision, 1 Dec 2026). The known issues listed in `CHANGELOG.md` for v0.0.16 are carried to v0.0.17. Several open issues exist as individual maintenance/tech-debt items, but none alone constitutes the next milestone.
+- The next milestone is **Premier déploiement**, targeting **v0.0.17** (Director decision, 2 Dec 2026). It takes what the framework's first deployment on a real project teaches: a one-command installation for an adopting project (#554), the adoption findings of that deployment as they are filed, the known issues listed in `CHANGELOG.md` for v0.0.16, carried to v0.0.17, and the hardening items already deferred to v0.0.17. The Director completes its scope as the deployment progresses. Several open issues exist as individual maintenance/tech-debt items, but none alone constitutes this milestone.
 - Usage rehearsed the existing-repository route and the daily loop on fabricated projects, with a real headless Main Agent dispatching Employees into worktrees (`Governance/DISPATCH_IN_PRACTICE.md`). No project other than the framework has adopted it yet; `Governance/TROUBLESHOOTING.md` exists for what the first one finds.
 
 ---
 
 ## Next Milestone
 
-TBD — not named yet: the Director names it after the framework's first deployment on a real project (decision of 1 Dec 2026). Its Work Units will be registered under that name in `Registry/work-units.yml`.
+**Premier déploiement** — next, targets **v0.0.17** (Director decision, 2 Dec 2026). Its scope is what the framework's first deployment on a real project teaches: a one-command installation for an adopting project (#554), the adoption findings of that deployment as they are filed, the known issues carried from v0.0.16 (`CHANGELOG.md`, [0.0.16] Known issues) and the hardening items already deferred to v0.0.17. The Director completes the scope as the deployment progresses. Its Work Units are registered under this milestone name in `Registry/work-units.yml`.
 
 v0.0.12 carried two milestones under one number: Automation and Convergence both completed on `develop` before either shipped, so both are named in that release's `CHANGELOG.md` heading. A number is not reserved for a milestone that never had a release of its own — so nothing was skipped: Portability took **0.0.13**, Precision **0.0.14**, Adoption **0.0.15** and Usage **0.0.16**. `Governance/VERSIONING_POLICY.md` records why v0.0.12's two milestones shipped together, and why that is not the naming shortcut the same document forbids.
