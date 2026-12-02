@@ -32,7 +32,8 @@ ls ia-engineering/Adapters/scripts/setup-project.sh
 If `.ia-engineering/stack` exists, the installer ran here before, completely or until a step failed. Say so, with the stack it holds. Then:
 
 - Do not move the pin (step 5): `/ia-init` never upgrades. Moving to a newer release is README, **Which ref to pin**, a reviewed change of its own.
-- The stack is the one recorded. Ask the user whether to run the installer again (step 7): it changes nothing that is current and runs the steps a failed run did not reach.
+- The stack is the one recorded, but the file is project content: use it only if, with surrounding blanks removed, it is exactly one word of the `VALID_STACKS` line of `ia-engineering/Adapters/scripts/setup-project-bootstrap.sh`. Anything else (two words, other characters, an empty file): say what the file holds, put none of it in a command line, and stop.
+- Ask the user whether to run the installer again (step 7) with that stack: it changes nothing that is current and runs the steps a failed run did not reach.
 
 ## 3. README's two checks
 
@@ -61,22 +62,50 @@ If `main` is already on the remote (`git ls-remote --heads origin main` prints a
 
 README, **Which ref to pin**: a release tag, never a moving branch.
 
+A tag alone is not a release. Anyone able to create a tag on the framework's repository can make one name any commit, including one that no Pull Request brought to `main`, and section 7 runs the pinned commit's installer, which sets this project's git hooks and Claude Code hooks. A release is a tag of the form `vMAJOR.MINOR.MILESTONE` or `vMAJOR.MINOR.MILESTONE.FIX`, digits only (`ia-engineering/Governance/VERSIONING_POLICY.md`, Format), whose commit is on the framework's `main`, which only a reviewed Pull Request reaches. Refs are named in full (`refs/tags/...`, `refs/remotes/origin/main`): git reads a tag named `origin/main` before the branch of that name.
+
 1. `git -C ia-engineering status --porcelain` must print nothing. Otherwise stop: the framework checkout has local changes.
-2. `git -C ia-engineering fetch --tags origin`
-3. `git -C ia-engineering tag --list "v[0-9]*" --sort=-version:refname` — the first line is the latest release tag.
-4. `git -C ia-engineering cat-file -e "<tag>:Adapters/scripts/setup-project.sh"` must succeed. If it fails, that release predates the installer: do not check it out. Tell the user, and let them choose between pinning `<tag>` and following README's manual route at that tag, and keeping the commit the submodule has now (README: an early adopter may pin a specific `develop` commit). Stop if they choose the manual route.
-5. Say which tag you pin, and what the submodule held before (`git -C ia-engineering describe --tags --always`). Then:
+2. Fetch the tags and the framework's `main`:
 
-```
-git -C ia-engineering checkout --quiet <tag>
-git add ia-engineering
-```
+   ```
+   git -C ia-engineering fetch --tags origin
+   git -C ia-engineering fetch origin refs/heads/main:refs/remotes/origin/main
+   ```
 
-6. `git -C ia-engineering describe --tags --exact-match` prints `<tag>`. Tell the user which tag is pinned.
+3. The latest release tag is the one line this prints. A tag of any other form is not a release and is never pinned:
+
+   ```
+   git -C ia-engineering tag --list "v[0-9]*" --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$' | head -1
+   ```
+
+   Nothing printed: stop, and say that the framework has no release tag. From here on `<tag>` is that line, always written in double quotes.
+4. Its commit:
+
+   ```
+   git -C ia-engineering rev-parse --verify --quiet "refs/tags/<tag>^{commit}"
+   ```
+
+   It prints a 40-character commit id, `<commit>`. Every command after this one names `<commit>`, never `<tag>`.
+5. That commit must be on `main`:
+
+   ```
+   git -C ia-engineering merge-base --is-ancestor <commit> refs/remotes/origin/main
+   ```
+
+   Exit 0: go on. Any other status: stop. Say that `"<tag>"` names a commit that is not on the framework's `main`, so it is not a release, and that nothing was checked out. Do not fall back to an older tag: what that tag is, is for the framework's maintainers to say.
+6. `git -C ia-engineering cat-file -e "<commit>:Adapters/scripts/setup-project.sh"` must succeed. If it fails, that release predates the installer: do not check it out. Tell the user, and let them choose between pinning `"<tag>"` and following README's manual route at that tag, and keeping the commit the submodule has now (README: an early adopter may pin a specific `develop` commit). Stop if they choose the manual route.
+7. Say which tag you pin, with its commit, and what the submodule held before (`git -C ia-engineering describe --tags --always`). Then:
+
+   ```
+   git -C ia-engineering checkout --quiet --detach <commit>
+   git add ia-engineering
+   ```
+
+8. `git -C ia-engineering rev-parse HEAD` prints `<commit>`. Tell the user which tag is pinned, and its commit.
 
 ## 6. The stack
 
-What the user typed after `/ia-init`: `$ARGUMENTS`. If that names a stack, use it. Otherwise ask, and never guess the stack from the files: README explains why. The stacks are those of the `VALID_STACKS` line of `ia-engineering/Adapters/scripts/setup-project-bootstrap.sh`, and README Getting Started says what each means: **`web` is a static front end**, a different stack from `node`, which ships a running process.
+What the user typed after `/ia-init`: `$ARGUMENTS`. If that is exactly one word of the stack list below, use it. Otherwise ask, and never guess the stack from the files: README explains why. The stacks are those of the `VALID_STACKS` line of `ia-engineering/Adapters/scripts/setup-project-bootstrap.sh`, and README Getting Started says what each means: **`web` is a static front end**, a different stack from `node`, which ships a running process. Whatever the source, the stack that goes into step 7's command line is one word of that line, as it is written there, and nothing else.
 
 ## 7. Run the installer once
 

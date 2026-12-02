@@ -16186,6 +16186,13 @@ expect_output "(stack: $STACKS_465)"
 expect 2 "an unknown stack: refused, exit 2" -- bash "$CHAIN_465" cobol
 expect_output "setup-project.sh: unknown stack 'cobol'. Nothing was run."
 expect 2 "two stacks: refused, exit 2" -- bash "$CHAIN_465" node web
+# Two stacks in one argument are no stack: compared whole, word by word, not
+# searched for in the list (PR #556, Security Engineer S2). The line break,
+# flattened, keeps the refusal on one line.
+expect 2 "one argument holding two stacks, 'node web': refused, exit 2" -- bash "$CHAIN_465" "node web"
+expect_output "setup-project.sh: unknown stack 'node web'. Nothing was run."
+expect 2 "... a line break between the two: refused, exit 2" -- bash "$CHAIN_465" $'node\nweb'
+expect_line "setup-project.sh: unknown stack 'node web'. Nothing was run."
 expect 2 "--force: refused, exit 2" -- bash "$CHAIN_465" node --force
 expect_output "setup-project.sh: unknown option '--force'. Nothing was run."
 log_is_465 "... none of the four ran a step"
@@ -16237,7 +16244,19 @@ expect 0 "core.hooksPath names this framework's hooks, absolute, as step 1 write
 git config core.hooksPath ia-engineering/Adapters/git-hooks
 expect 0 "core.hooksPath names them relative, as install.sh wrote before WU-IAENG-414: the steps run" -- \
   bash "$CHAIN_465" node
+# An empty value, and a value set only in the global configuration, name no
+# hooks of this framework: refused like any other (PR #556, Security
+# Engineer N1). The global file is the fixture's own, never the user's.
+git config core.hooksPath ""
+reset_465
+expect 1 "core.hooksPath set to an empty value: refused before step 1, exit 1" -- bash "$CHAIN_465" node
+expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to "
 git config --unset core.hooksPath
+printf '[core]\n\thooksPath = .husky/_\n' > "$WORK/global-465.gitconfig"
+expect 1 "core.hooksPath set only in the global configuration: refused before step 1, exit 1" -- \
+  env GIT_CONFIG_GLOBAL="$WORK/global-465.gitconfig" bash "$CHAIN_465" node
+expect_output "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to .husky/_"
+log_is_465 "... neither ran a step"
 
 unset STEPS_465_LOG STEPS_465_CTL
 cd "$HERE" || exit 1

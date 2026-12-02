@@ -71,10 +71,12 @@
 #   1  refused or failed: core.hooksPath names hooks other than this
 #      framework's (nothing run), or a step exited other than 0. That step and
 #      its status are named; the steps after it were not run.
-#   2  usage, or could not start, nothing run: no stack, an unknown stack,
-#      more than one, an unknown option; not run from the root of a git work
-#      tree; run in the framework checkout itself; one of the four scripts,
-#      or the stack list, not found; core.hooksPath unreadable.
+#   2  usage, or could not start, nothing run: no stack, an unknown stack
+#      (anything but one word of the list, whole: "node web" given as one
+#      argument included), more than one, an unknown option; not run from
+#      the root of a git work tree; run in the framework checkout itself;
+#      one of the four scripts, or the stack list, not found; core.hooksPath
+#      unreadable.
 #
 # set -u and pipefail, not -e (Shell Scripts rule 2): each step's status is
 # read and reported, which -e would pre-empt.
@@ -139,13 +141,20 @@ if [ -z "$STACK" ]; then
   cannot "no stack given." "$(usage_line)" \
     "web is a static front end built to files; node ships a running process (README.md, Getting Started)."
 fi
-case " $STACKS " in
-  *" $STACK "*) ;;
-  *)
-    flat "$STACK"
-    cannot "unknown stack '$FLAT'." "$(usage_line)"
-    ;;
-esac
+# A stack is one word of that list, compared whole. A search for " $STACK "
+# in " $STACKS " would take one argument holding two adjacent words ("node
+# web") and run step 1 with it, which then records that stack in
+# .ia-engineering/stack where no rerun without --force replaces it.
+read -r -a STACK_WORDS <<< "$STACKS"
+KNOWN=""
+for word in "${STACK_WORDS[@]}"; do
+  [ "$STACK" = "$word" ] && KNOWN=yes
+done
+if [ -z "$KNOWN" ]; then
+  flat "$STACK"
+  cannot "unknown stack '$FLAT'." "$(usage_line)" \
+    "A stack is one word of that list, as it is written there."
+fi
 
 # --- where it runs -------------------------------------------------------------
 # The root of a git work tree, and not the framework's: a command run from the
