@@ -242,7 +242,10 @@ jobs:
               exit 1
             fi
           else
-            mapfile -t SHELL_FILES < <(git ls-files '*.sh' | sort -u)
+            # NUL-delimited: a project's script may have any name, and
+            # without -z git quotes one with a non-ASCII byte in it
+            # ("d\303\251ployer.sh"), a path shellcheck cannot open.
+            mapfile -d '' -t SHELL_FILES < <(git ls-files -z '*.sh' | sort -z -u)
             if [ "${#SHELL_FILES[@]}" -eq 0 ]; then
               echo "::notice::This project tracks no *.sh file of its own: nothing to check. The framework's shell is checked in the framework's repository."
               exit 0

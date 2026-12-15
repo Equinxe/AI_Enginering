@@ -4211,6 +4211,9 @@ FW_466="$PWD"
 # The adopter: the framework as the submodule ia-engineering/, its workflows
 # installed as install.sh and the bootstrap copy them, committed.
 new_repo adopter-466
+# git's default, as on a runner, whatever this machine's global config says:
+# a non-ASCII path is listed quoted unless asked otherwise (case 2b).
+git config core.quotePath true
 git -c protocol.file.allow=always submodule add -q "$FW_466" ia-engineering >/dev/null 2>&1
 mkdir -p .github/workflows
 cp ia-engineering/Adapters/github-actions/pr-validation.yml ia-engineering/Adapters/github-actions/ci-build-test.yml .github/workflows/
@@ -4266,6 +4269,27 @@ if ! grep -qE '^(ia-engineering|Adapters)/' <<< "$LAST_OUTPUT"; then
 else
   FAILED=$((FAILED + 1)); printf '   FAIL ... and stays in the adopter: nothing under ia-engineering/ or Adapters/\n'
   printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+fi
+
+# 2b. A clean script whose name carries an accent reaches shellcheck under its
+#     real name. Listed without -z, git quoted it ("d\303\251ployer.sh"), a
+#     path that does not exist, and the job was red on a clean adopter.
+printf '#!/usr/bin/env bash\necho deploy\n' > déployer.sh
+git add déployer.sh && git commit -q -m "chore: a script with an accent in its name"
+rm -f "$SC_ARGS_466"
+expect 0 "Shellcheck Adapters checks an adopter's script whose name carries an accent" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+LAST_OUTPUT="$(sc_files_466)"
+expect_line "déployer.sh"
+SC_MISSING_466=""
+while IFS= read -r f; do
+  [ -n "$f" ] && [ ! -f "$f" ] && SC_MISSING_466="$SC_MISSING_466$f"$'\n'
+done <<< "$LAST_OUTPUT"
+TOTAL=$((TOTAL + 1))
+if [ -z "$LAST_OUTPUT" ] || [ -n "$SC_MISSING_466" ]; then
+  FAILED=$((FAILED + 1)); printf '   FAIL ... and every path handed to shellcheck is a file that exists\n'
+  printf '%s' "$SC_MISSING_466" | sed 's/^/        | missing: /'
+else
+  [ -n "$VERBOSE" ] && printf '   ok   ... and every path handed to shellcheck is a file that exists\n'
 fi
 
 # 3. The framework's own repository: its Adapters, the extensionless git hooks
