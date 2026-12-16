@@ -68,7 +68,14 @@ jobs:
     name: Build & Test
     runs-on: ubuntu-latest
     steps:
+      # The submodule is fetched because the next step looks for the framework
+      # under ia-engineering/. Without it that directory is empty in an
+      # adopting project, and this check was red on every one of its Pull
+      # Requests with "Could not locate Adapters/scripts/resolve-stack.sh"
+      # (WU-IAENG-466, issue #558).
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Resolve project stack
         id: detect
