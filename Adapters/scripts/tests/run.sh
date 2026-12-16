@@ -4343,24 +4343,22 @@ cd "$CWD_466" || exit 1
 
 # ------ the installed CI is cheap on an adopter (WU-IAENG-467, issue #559) ---
 #
-# GitHub bills every job by the started minute. A push to an adopter's Pull
-# Request started fourteen jobs of the framework's, nine of them 3 to 13
-# seconds long, and billed about nineteen minutes: the 2,000 free minutes of a
-# month went in under two days. The nine short checks of pr-validation.yml now
-# run as steps of ONE job, `PR Checks`, which reports each under its old name
-# as a check run; Hook Tests and Script Tests are skipped on an adopter unless
-# the Pull Request moves the framework pin. The cases below hold
-#   - the number of jobs an adopter's push starts to MAX_JOBS_467, so the cost
-#     cannot creep back unnoticed;
-#   - every name branch protection requires to a workflow that reports it, so
-#     merging jobs can never leave a required check unreported;
-#   - the report step and the suites decision to their behaviour, run as the
-#     runner runs them, lifted out of the workflow (wf_step_run, above).
+# A push to an adopter's Pull Request started fourteen jobs, billed by the
+# started minute: about nineteen minutes, and the free minutes of a month went
+# in two days. The nine short checks now run as steps of ONE job, `PR Checks`,
+# the required check, and the two suites are skipped on an adopter unless the
+# pin moves. The cases hold the job count, every required name to a job, the
+# job to the Security Engineer's review of the first design (no write
+# permission, the token in one step, the checks that read the change first and
+# their failure held), and the report and decision steps to their behaviour.
+# Every grep reads a captured string, never a pipe (Capture, THEN grep, above).
 
 section "installed CI is cheap on an adopter (WU-IAENG-467, #559)"
 
 CWD_467="$PWD"
 PRV_467="$SCRIPTS/../github-actions/pr-validation.yml"
+SBP_467="$SCRIPTS/setup-branch-protection.sh"
+mkdir -p "$WORK/jobs-mut-467"
 
 # The jobs a push to an adopter's Pull Request starts, in the four workflows
 # install.sh installs: PR Checks, Framework Validation, Data Policy and
@@ -4375,6 +4373,11 @@ ${{ !cancelled() && needs.checks.outputs.suites != 'false' }}
 LITERAL
 )"
 
+# code_467 <file> — the workflow with comment lines and trailing comments removed.
+code_467() {
+  sed -E -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//' "$1"
+}
+
 # installed_wf_467 — the workflows install.sh installs, one path per line,
 # derived from its install_file lines rather than listed here.
 installed_wf_467() {
@@ -4383,12 +4386,11 @@ installed_wf_467() {
 }
 
 # jobs_started_467 <workflow...> — one line per job a push starts (every job
-# but those gated by GATE_467), then the count on the last line. Comments are
-# stripped first.
+# but those gated by GATE_467), then the count on the last line.
 jobs_started_467() {
   local f
   for f in "$@"; do
-    sed -E -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//' "$f"
+    code_467 "$f"
   done | awk -v gate="$GATE_467" '
     function flush() { if (job != "" && cond != gate) { n++; print "job " job }; job = "" }
     /^[A-Za-z]/ { if (injobs) flush(); injobs = ($0 ~ /^jobs:/); next }
@@ -4416,21 +4418,22 @@ jobs_expect_467() {
   return 1
 }
 
-# unreported_467 <pr-validation> <workflow...> — each REQUIRED_CHECKS name no
-# workflow reports, one per line; returns 1 when there is one. A name is
-# reported by a job's own `name:` (a skipped job reports Success under it) or
-# by a `report "<name>" required` line of the PR Checks job.
+# unreported_467 <setup script> <pr-validation> <workflow...> — each
+# REQUIRED_CHECKS name no job reports, one per line; returns 1 when there is
+# one. A required check is reported under a job's own `name:` (a skipped job
+# reports Success under it); a step of a job reports nothing GitHub can
+# require. A check the PR Checks job reports as advisory must not be required.
 unreported_467() {
-  local prv="$1" req reported bad=0 f
-  shift
-  req="$(sed -n '/^REQUIRED_CHECKS=(/,/^)/p' "$SCRIPTS/setup-branch-protection.sh" | grep -oE '"[^"]+"' | tr -d '"')"
+  local sbp="$1" prv="$2" req reported advisory bad=0 f c
+  shift 2
+  req="$(sed -n '/^REQUIRED_CHECKS=(/,/^)/p' "$sbp" | grep -oE '"[^"]+"' | tr -d '"')"
   [ -n "$req" ] || { echo "REQUIRED_CHECKS could not be read"; return 1; }
   reported="$(
     for f in "$@"; do
-      sed -E -e '/^[[:space:]]*#/d' "$f" | sed -nE 's/^    name:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p'
+      code_467 "$f" | sed -nE 's/^    name:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p'
     done
-    sed -nE 's/^[[:space:]]*report "([^"]+)" required .*/\1/p' "$prv"
   )"
+  advisory="$(sed -nE 's/^[[:space:]]*report "([^"]+)" advisory .*/\1/p' "$prv")"
   while IFS= read -r c; do
     if ! grep -qxF -- "$c" <<< "$reported"; then
       echo "required but never reported: $c"; bad=1
@@ -4441,16 +4444,42 @@ unreported_467() {
     if grep -qxF -- "$c" <<< "$req"; then
       echo "reported as advisory but required: $c"; bad=1
     fi
-  done < <(sed -nE 's/^[[:space:]]*report "([^"]+)" advisory .*/\1/p' "$prv")
+  done <<< "$advisory"
   return "$bad"
 }
 
-# unreported_expect_467 <expected-exit> <description> <pr-validation> <workflow...>
+# unreported_expect_467 <expected-exit> <description> <setup script> <pr-validation> <workflow...>
 unreported_expect_467() {
   local want="$1" desc="$2" got
   shift 2
   TOTAL=$((TOTAL + 1))
   LAST_OUTPUT="$(unreported_467 "$@" 2>&1)"
+  got=$?
+  if [ "$got" = "$want" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$desc"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$desc"
+  printf '        expected exit %s, got %s\n' "$want" "$got"
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# guard_expect_467 <expected-exit> <description> <guard> <file> — like
+# prv_expect, for the guards of this section. Each guard is called by name in
+# the case below, not through a variable: shellcheck cannot see a function
+# called only through one, and reports its body as unreachable.
+guard_expect_467() {
+  local want="$1" desc="$2" guard="$3" file="$4" got
+  TOTAL=$((TOTAL + 1))
+  case "$guard" in
+    no_write_467) LAST_OUTPUT="$(no_write_467 "$file" 2>&1)" ;;
+    token_expect_467) LAST_OUTPUT="$(token_expect_467 "$file" 2>&1)" ;;
+    isolation_467) LAST_OUTPUT="$(isolation_467 "$file" 2>&1)" ;;
+    persist_467) LAST_OUTPUT="$(persist_467 "$file" 2>&1)" ;;
+    *) LAST_OUTPUT="no such guard: $guard"; false ;;
+  esac
   got=$?
   if [ "$got" = "$want" ]; then
     [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$desc"
@@ -4476,7 +4505,6 @@ fi
 # 1. The cost: at most MAX_JOBS_467 jobs per push, and the mutants that put a
 #    job back are refused.
 jobs_expect_467 "an adopter's push starts at most $MAX_JOBS_467 jobs of the installed workflows" "${WF_467[@]}"
-mkdir -p "$WORK/jobs-mut-467"
 sed -E '/^  hook-tests:/,/^    runs-on:/{/^    if:/d}' "$PRV_467" > "$WORK/jobs-mut-467/ungated-suite.yml"
 { cat "$PRV_467"; printf '\n  another-check:\n    name: Another Check\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n'; } > "$WORK/jobs-mut-467/one-more-job.yml"
 for m in ungated-suite one-more-job; do
@@ -4489,17 +4517,22 @@ for m in ungated-suite one-more-job; do
   fi
 done
 
-# 2. Every name branch protection requires is reported by some workflow, in
-#    the Adapter and in this repository's installed copy, and no advisory
-#    check is required.
-unreported_expect_467 0 "every REQUIRED_CHECKS name is reported by an installed workflow" "$PRV_467" "${WF_467[@]}"
-unreported_expect_467 0 "... and by this repository's installed copies" "$SCRIPTS/../../.github/workflows/pr-validation.yml" "$SCRIPTS"/../../.github/workflows/*.yml
-sed -E 's/report "PR Size" required/report "PR Size Check" required/' "$PRV_467" > "$WORK/jobs-mut-467/renamed-check.yml"
-unreported_expect_467 1 "a renamed check leaves its required name unreported, and is refused" "$WORK/jobs-mut-467/renamed-check.yml" "$WORK/jobs-mut-467/renamed-check.yml" "${OTHER_WF_467[@]}"
+# 2. Every name branch protection requires is the name of a job, in the
+#    Adapter and in this repository's installed copy, and no advisory check is
+#    required. The mutants: a name required that only a step reports (the six
+#    names before this change), the PR Checks job renamed, an advisory check
+#    required.
+unreported_expect_467 0 "every REQUIRED_CHECKS name is reported by a job of an installed workflow" "$SBP_467" "$PRV_467" "${WF_467[@]}"
+unreported_expect_467 0 "... and by a job of this repository's installed copies" "$SBP_467" "$SCRIPTS/../../.github/workflows/pr-validation.yml" "$SCRIPTS"/../../.github/workflows/*.yml
+sed -E 's/^REQUIRED_CHECKS=[(]$/&\n  "PR Size"/' "$SBP_467" > "$WORK/jobs-mut-467/step-required.sh"
+unreported_expect_467 1 "a check that is a step of PR Checks, required by name, is refused" "$WORK/jobs-mut-467/step-required.sh" "$PRV_467" "${WF_467[@]}"
 expect_line "required but never reported: PR Size"
-sed -E 's/report "PR Size" required/report "PR Size" advisory/' "$PRV_467" > "$WORK/jobs-mut-467/demoted-check.yml"
-unreported_expect_467 1 "a required check reported as advisory is refused" "$WORK/jobs-mut-467/demoted-check.yml" "$WORK/jobs-mut-467/demoted-check.yml" "${OTHER_WF_467[@]}"
-expect_line "reported as advisory but required: PR Size"
+sed -E 's/^    name: PR Checks$/    name: PR Checks Job/' "$PRV_467" > "$WORK/jobs-mut-467/renamed-job.yml"
+unreported_expect_467 1 "the PR Checks job renamed leaves its required name unreported, and is refused" "$SBP_467" "$WORK/jobs-mut-467/renamed-job.yml" "$WORK/jobs-mut-467/renamed-job.yml" "${OTHER_WF_467[@]}"
+expect_line "required but never reported: PR Checks"
+sed -E 's/^REQUIRED_CHECKS=[(]$/&\n  "Risk Map (advisory)"/' "$SBP_467" > "$WORK/jobs-mut-467/advisory-required.sh"
+unreported_expect_467 1 "an advisory check required by name is refused" "$WORK/jobs-mut-467/advisory-required.sh" "$PRV_467" "${WF_467[@]}"
+expect_line "reported as advisory but required: Risk Map (advisory)"
 
 # 3. Every check step of the PR Checks job is reported, and none can fail the
 #    job by itself: as many `continue-on-error: true` steps as `report` lines.
@@ -4517,30 +4550,170 @@ fi
 for f in pr-validation framework-validation data-policy ci-build-test; do
   TOTAL=$((TOTAL + 1))
   CC_467="$(sed -n '/^concurrency:/,/^[A-Za-z]/p' "$SCRIPTS/../github-actions/$f.yml")"
+  WFTEXT_467="$(cat "$SCRIPTS/../github-actions/$f.yml")"
   if grep -qE '^  cancel-in-progress: true$' <<< "$CC_467" \
      && grep -qF 'github.event.pull_request.number' <<< "$CC_467" \
-     && { ! grep -qE '^  push:' "$SCRIPTS/../github-actions/$f.yml" || grep -qF 'github.run_id' <<< "$CC_467"; }; then
+     && { ! grep -qE '^  push:' <<< "$WFTEXT_467" || grep -qF 'github.run_id' <<< "$CC_467"; }; then
     [ -n "$VERBOSE" ] && printf '   ok   %s.yml: a newer event on the Pull Request cancels the run it replaces\n' "$f"
   else
     FAILED=$((FAILED + 1)); printf '   FAIL %s.yml: a newer event on the Pull Request cancels the run it replaces\n' "$f"
   fi
 done
 
-# 5. The job holding the token that writes check runs leaves no credential in
-#    .git/config for the PR's own scripts.
-TOTAL=$((TOTAL + 1))
-if sed -n '/^  checks:/,/^  [a-z0-9-]*:$/p' "$PRV_467" | grep -qE '^          persist-credentials: false$'; then
-  [ -n "$VERBOSE" ] && printf '   ok   the PR Checks job checks out with persist-credentials: false\n'
-else
-  FAILED=$((FAILED + 1)); printf '   FAIL the PR Checks job checks out with persist-credentials: false\n'
-fi
+# The guards of items 7 and 8 are defined here, before the first call to
+# guard_expect_467: shellcheck counts a function as called only by a call
+# made after its definition, and reports the body as unreachable otherwise.
+#
+# steps_467 <workflow> — the steps of the `checks` job in order, one per line:
+# position, id (the name, spaces as _, when it has none), and x when its code
+# runs a script of the Pull Request ("$SCRIPTS/..." or ./Adapters/...).
+steps_467() {
+  code_467 "$1" | awk '
+    function flush() { if (s != "") print n, s, x; s = "" }
+    /^[A-Za-z]/ { if (injob) flush(); injob = 0; next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { if (injob) flush(); injob = ($1 == "checks:"); next }
+    !injob { next }
+    /^      - / { flush(); n++; s = $0; sub(/^      - (name|uses):[[:space:]]*/, "", s); gsub(/ /, "_", s); x = "-"; next }
+    /^        id:[[:space:]]/ { s = $2 }
+    /[$]SCRIPTS\/|\.\/Adapters\// { x = "x" }
+    END { if (injob) flush() }
+  '
+}
+HOLD_467="Hold the result of the checks that read the change"
+# isolation_467 <workflow> — prints what breaks the isolation; returns 1 then.
+isolation_467() {
+  local steps first hold n s block bad=0
+  steps="$(steps_467 "$1")"
+  first="$(awk '$3 == "x" { print $1; exit }' <<< "$steps")"
+  if [ -z "$first" ]; then
+    echo "no step of the checks job runs a script of the Pull Request: the listing is broken"
+    return 1
+  fi
+  hold="$(awk -v h="${HOLD_467// /_}" '$2 == h { print $1 }' <<< "$steps")"
+  for s in suites pr_compliance shellcheck yaml_lint; do
+    n="$(awk -v s="$s" '$2 == s { print $1 }' <<< "$steps")"
+    if [ -z "$n" ] || [ "$n" -ge "$first" ]; then
+      echo "$s does not run before the first step that runs a script of the Pull Request"; bad=1
+    fi
+  done
+  for s in pr_compliance shellcheck yaml_lint; do
+    n="$(awk -v s="$s" '$2 == s { print $1 }' <<< "$steps")"
+    if [ -n "$n" ] && [ -n "$hold" ] && [ "$n" -ge "$hold" ]; then
+      echo "$s runs after the step that holds its result"; bad=1
+    fi
+  done
+  if [ -z "$hold" ] || [ "$hold" -ge "$first" ]; then
+    echo "no step holds the result of the checks that read the change before a script of the Pull Request runs"
+    return 1
+  fi
+  block="$(code_467 "$1" | awk -v h="      - name: $HOLD_467" '$0 == h { on = 1; print; next } on && /^      - / { exit } on { print }')"
+  if grep -q 'continue-on-error' <<< "$block"; then
+    echo "the step that holds the result continues on error"; bad=1
+  fi
+  for s in pr_compliance shellcheck yaml_lint; do
+    if ! grep -qF -- "steps.$s.outcome != 'success'" <<< "$block"; then
+      echo "the step that holds the result does not read $s"; bad=1
+    fi
+  done
+  return "$bad"
+}
+# persist_467 <workflow> — each job of the three whose checkout persists
+# credentials; returns 1 when there is one.
+persist_467() {
+  local j block bad=0
+  for j in checks script-tests hook-tests; do
+    block="$(sed -n "/^  $j:/,/^  [a-z0-9-]*:\$/p" "$1")"
+    if ! grep -qE '^          persist-credentials: false$' <<< "$block"; then
+      echo "job $j: its checkout persists credentials"; bad=1
+    fi
+  done
+  return "$bad"
+}
 
-# 6. The report step, run as the runner runs it, against a fake gh that
-#    records each check run it is asked to create.
+# 5. No write permission anywhere in the workflow, and no Checks API call:
+#    the required check is the job's own result. A token that writes check
+#    runs, in a job that runs the Pull Request's scripts, could forge any
+#    required check on any commit.
+# no_write_467 <workflow> — prints each code line that grants a write
+# permission or calls the Checks API; returns 1 when there is one.
+no_write_467() {
+  local hits
+  hits="$(code_467 "$1" | grep -nE '(:[[:space:]]*write([[:space:]]|$)|write-all|check-runs|check-suites)')"
+  [ -z "$hits" ] && return 0
+  printf '%s\n' "$hits"
+  return 1
+}
+guard_expect_467 0 "pr-validation.yml grants no write permission and calls no Checks API" no_write_467 "$PRV_467"
+guard_expect_467 0 "... nor does this repository's installed copy" no_write_467 "$SCRIPTS/../../.github/workflows/pr-validation.yml"
+sed -E 's/^      pull-requests: read$/&\n      checks: write/' "$PRV_467" > "$WORK/jobs-mut-467/checks-write.yml"
+guard_expect_467 1 "the guard refuses the mutant: checks: write given back to the job" no_write_467 "$WORK/jobs-mut-467/checks-write.yml"
+
+# 6. The token is handed to one step, the one that cannot work without it:
+#    Review Recorded reads the Pull Request's comments through the API.
+# token_steps_467 <workflow> — the step (or job, or the whole workflow) whose
+# code hands it a token, one per line.
+token_steps_467() {
+  code_467 "$1" | awk '
+    /^[A-Za-z]/ { where = "the whole workflow" }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { where = "job " $1 " (every step)" }
+    /^      - / { where = $0; sub(/^      - (name|uses):[[:space:]]*/, "", where) }
+    /github\.token|GITHUB_TOKEN|secrets\./ { print where }
+  ' | sort -u
+}
+token_expect_467() { # <workflow> — exit 1 and the list, unless it is exactly the Review Recorded step
+  local got
+  got="$(token_steps_467 "$1")"
+  [ "$got" = "Fetch the PR's review prose, then check for a recorded decision" ] && return 0
+  printf 'steps given a token: %s\n' "${got:-none}"
+  return 1
+}
+guard_expect_467 0 "only the Review Recorded step is given the token" token_expect_467 "$PRV_467"
+TOKEN_LIT_467="$(cat <<'LITERAL'
+          GH_TOKEN: ${{ github.token }}
+LITERAL
+)"
+awk -v add="$TOKEN_LIT_467" '{ print } /^        id: work_unit_exists$/ { f = 1 } f && /^        env:$/ { print add; f = 0 }' \
+  "$PRV_467" > "$WORK/jobs-mut-467/token-in-wue.yml"
+guard_expect_467 1 "the guard refuses the mutant: the token handed to Work Unit Exists" token_expect_467 "$WORK/jobs-mut-467/token-in-wue.yml"
+
+# 7. The checks that only read the change (and the suites decision) run
+#    before the first step that executes a file of the Pull Request, and a
+#    step without continue-on-error holds their failure in between
+#    (SECURITY.md, Where the boundary is).
+guard_expect_467 0 "the checks that read the change run first, and their result is held before the PR's code runs" isolation_467 "$PRV_467"
+guard_expect_467 0 "... in this repository's installed copy too" isolation_467 "$SCRIPTS/../../.github/workflows/pr-validation.yml"
+PRCODE_LIT_467="$(cat <<'LITERAL'
+          "$SCRIPTS/check-pr-size.sh" "$BASE_SHA" "$HEAD_SHA"
+LITERAL
+)"
+awk -v add="$PRCODE_LIT_467" '/^          shellcheck --version$/ { print add } { print }' "$PRV_467" > "$WORK/jobs-mut-467/grader-after-pr-code.yml"
+awk -v h="      - name: $HOLD_467" '$0 == h { skip = 1; next } skip && /^      - / { skip = 0 } !skip { print }' "$PRV_467" > "$WORK/jobs-mut-467/no-hold.yml"
+sed -E "s/^      - name: $HOLD_467\$/&\n        continue-on-error: true/" "$PRV_467" > "$WORK/jobs-mut-467/hold-continues.yml"
+for m in grader-after-pr-code no-hold hold-continues; do
+  guard_expect_467 1 "the guard refuses the mutant: $m" isolation_467 "$WORK/jobs-mut-467/$m.yml"
+done
+
+# 8. The job's checkouts leave no credential in .git/config, in the PR Checks
+#    job and in both suites. That does not keep the token from a step's
+#    scripts (a step can reach the runner's copy); it keeps it out of a file
+#    any script reads.
+guard_expect_467 0 "the PR Checks job checks out with persist-credentials: false, and so do both suites" persist_467 "$PRV_467"
+sed -E '/^  checks:/,/^  script-tests:/{/persist-credentials: false/d}' "$PRV_467" > "$WORK/jobs-mut-467/persisted.yml"
+guard_expect_467 1 "the guard refuses the mutant: the PR Checks job persists credentials" persist_467 "$WORK/jobs-mut-467/persisted.yml"
+
+# 9. The step that holds the result, run as the runner runs it: it fails.
+HOLDRUN_467="$WORK/hold-step-467.sh"
+wf_step_run "$PRV_467" "$HOLD_467" > "$HOLDRUN_467"
+expect 1 "the step that holds the result fails the job and says why" -- \
+  env OUT_PR_COMPLIANCE=success OUT_SHELLCHECK=failure OUT_YAML_LINT= bash "$HOLDRUN_467"
+expect_output "::error title=PR Checks::A check that reads the change did not pass: PR Compliance success, Shellcheck Adapters failure, Validate Workflow YAML not run."
+
+# 10. The report step, run as the runner runs it, with a gh on PATH that logs
+#     every call: it must make none.
 REPORT_467="$WORK/report-step-467.sh"
-wf_step_run "$PRV_467" "Report each check under its own name" > "$REPORT_467"
+wf_step_run "$PRV_467" "Report the checks, and fail on a required one" > "$REPORT_467"
 TOTAL=$((TOTAL + 1))
-if grep -q 'check-runs' "$REPORT_467"; then
+if grep -q 'FAILED_REQUIRED' "$REPORT_467"; then
   [ -n "$VERBOSE" ] && printf '   ok   the report step is lifted out of pr-validation.yml\n'
 else
   FAILED=$((FAILED + 1)); printf '   FAIL the report step could not be lifted out of pr-validation.yml\n'
@@ -4550,22 +4723,21 @@ mkdir -p "$GH_STUB_467"
 cat > "$GH_STUB_467/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_LOG_467"
-exit "${GH_RC_467:-0}"
+exit 0
 STUB
 chmod +x "$GH_STUB_467/gh"
 
 # report_467 <expected-exit> <description> [NAME=value...] — the step with
 # every check passed, except what the arguments set. LAST_OUTPUT is the step's
-# output; the summary and the gh calls are left in SUMMARY_467 and GH_LOG_467.
+# output; the summary is left in SUMMARY_467, the gh calls in GH_LOG_467.
 SUMMARY_467="$WORK/summary-467.md"
 GH_LOG_467="$WORK/gh-467.log"
+: > "$GH_LOG_467"
 report_467() {
   local want="$1" desc="$2"
   shift 2
   : > "$SUMMARY_467"
-  : > "$GH_LOG_467"
-  expect "$want" "$desc" -- env PATH="$GH_STUB_467:$PATH" GH_LOG_467="$GH_LOG_467" \
-    GITHUB_STEP_SUMMARY="$SUMMARY_467" REPO=owner/repo HEAD_SHA=0123abcd RUN_URL=https://example.invalid/run \
+  expect "$want" "$desc" -- env PATH="$GH_STUB_467:$PATH" GH_LOG_467="$GH_LOG_467" GITHUB_STEP_SUMMARY="$SUMMARY_467" \
     OUT_PR_COMPLIANCE=success OUT_WORK_UNIT_EXISTS=success OUT_EMPLOYEE_TRAILER=success \
     OUT_SHELLCHECK=success OUT_YAML_LINT=success OUT_PR_SIZE=success \
     OUT_REVIEW_RECORDED=success OUT_RISK_MAP=success OUT_INLINE_SUPPRESSION=success \
@@ -4573,39 +4745,40 @@ report_467() {
 }
 
 report_467 0 "every check passed: the PR Checks job passes"
-LAST_OUTPUT="$(grep -c 'check-runs' "$GH_LOG_467")"
-expect_line "9"
-LAST_OUTPUT="$(cat "$GH_LOG_467")"
-expect_output "repos/owner/repo/check-runs -f name=PR Compliance -f head_sha=0123abcd -f status=completed -f conclusion=success"
-expect_output "-f name=Inline Suppression (advisory)"
+expect_output "Every required check passed."
 LAST_OUTPUT="$(cat "$SUMMARY_467")"
 expect_line "| Shellcheck Adapters | required | passed |"
+expect_line "| Inline Suppression (advisory) | advisory | passed |"
 
 report_467 1 "a required check failed: the PR Checks job fails" OUT_PR_SIZE=failure
 expect_output "::error title=PR Size::PR Size FAILED"
-expect_output "Failed required checks: PR Size"
+expect_output "::error title=PR Checks::Failed required checks: PR Size"
 LAST_OUTPUT="$(cat "$SUMMARY_467")"
 expect_output "| PR Size | required | FAILED"
 expect_output "**Failed required checks:** PR Size"
-LAST_OUTPUT="$(cat "$GH_LOG_467")"
-expect_output "-f name=PR Size -f head_sha=0123abcd -f status=completed -f conclusion=failure"
 
-report_467 0 "only an advisory check failed: the PR Checks job still passes" OUT_RISK_MAP=failure OUT_REVIEW_RECORDED=failure
-expect_output "::warning title=Risk Map (advisory)::Risk Map (advisory) (advisory, does not block the merge) FAILED"
-LAST_OUTPUT="$(cat "$GH_LOG_467")"
-expect_output "-f name=Risk Map (advisory) -f head_sha=0123abcd -f status=completed -f conclusion=failure"
+report_467 0 "only advisory checks failed: the PR Checks job still passes" OUT_RISK_MAP=failure OUT_REVIEW_RECORDED=failure
+expect_output "::warning title=Risk Map (advisory)::Risk Map (advisory) (advisory, does not fail PR Checks) FAILED"
+expect_output "::warning title=Review Recorded (advisory)::"
+LAST_OUTPUT="$(cat "$SUMMARY_467")"
+expect_output "| Risk Map (advisory) | advisory | FAILED"
 
-report_467 1 "a required check whose step never ran is reported as failed, not left unreported" OUT_WORK_UNIT_EXISTS=skipped
-expect_output "::error title=Work Unit Exists::Work Unit Exists FAILED: not run (step outcome: skipped)"
-LAST_OUTPUT="$(cat "$GH_LOG_467")"
-expect_output "-f name=Work Unit Exists -f head_sha=0123abcd -f status=completed -f conclusion=failure"
+report_467 1 "a required check whose step was skipped counts as failed" OUT_WORK_UNIT_EXISTS=skipped
+expect_output "::error title=Work Unit Exists::Work Unit Exists FAILED: its step did not run (outcome: skipped)"
 
-report_467 1 "a check run GitHub refuses to create fails the job and is named" GH_RC_467=1
-expect_output "Could not report these checks on the Pull Request: PR Compliance, Work Unit Exists"
-expect_output "A Pull Request from a fork gets a read-only token"
+report_467 1 "a required check with no outcome at all counts as failed" OUT_EMPLOYEE_TRAILER=
+expect_output "::error title=Employee Trailer::Employee Trailer FAILED: its step did not run (outcome: none)"
 
-# 7. The suites decision, run as the runner runs it: skipped only on an
-#    adopter whose Pull Request leaves the framework pin where it was.
+TOTAL=$((TOTAL + 1))
+if [ ! -s "$GH_LOG_467" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   the report step makes no API call, in any case above\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL the report step called gh:\n'
+  sed 's/^/        | /' "$GH_LOG_467"
+fi
+
+# 11. The suites decision, run as the runner runs it: skipped only on an
+#     adopter whose Pull Request leaves the framework pin where it was.
 DECIDE_467="$WORK/decide-step-467.sh"
 wf_step_run "$PRV_467" "Decide whether the framework's suites run" > "$DECIDE_467"
 TOTAL=$((TOTAL + 1))
@@ -4614,13 +4787,17 @@ if grep -q 'decide false' "$DECIDE_467"; then
 else
   FAILED=$((FAILED + 1)); printf '   FAIL the suites decision could not be lifted out of pr-validation.yml\n'
 fi
+# The same decision without --ignore-submodules=none: the mutant the
+# ignore = all case below must tell apart, or that case proves nothing.
+DECIDE_MUT_467="$WORK/decide-step-467-mutant.sh"
+sed 's/ --ignore-submodules=none//' "$DECIDE_467" > "$DECIDE_MUT_467"
 OUT_467="$WORK/gh-output-467"
-# decide_467 <expected run=> <description> <base> <head> [framework root]
+# decide_467 <expected run=> <description> <base> <head> [framework root] [step]
 decide_467() {
-  local want="$1" desc="$2" base="$3" head="$4" root="${5-ia-engineering}"
+  local want="$1" desc="$2" base="$3" head="$4" root="${5-ia-engineering}" step="${6:-$DECIDE_467}"
   : > "$OUT_467"
   expect 0 "$desc" -- env GITHUB_OUTPUT="$OUT_467" GITHUB_STEP_SUMMARY="$WORK/decide-summary-467.md" \
-    BASE_SHA="$base" HEAD_SHA="$head" FRAMEWORK_ROOT="$root" bash "$DECIDE_467"
+    BASE_SHA="$base" HEAD_SHA="$head" FRAMEWORK_ROOT="$root" bash "$step"
   LAST_OUTPUT="$(cat "$OUT_467")"
   expect_line "run=$want"
 }
@@ -4643,6 +4820,21 @@ decide_467 false "an adopter's Pull Request that leaves the pin: the suites are 
 decide_467 true "an adopter's Pull Request that moves the pin: the suites run" "$BASE_467" "$PIN_467"
 decide_467 true "a base that cannot be read: the suites run" 0000000000000000000000000000000000000000 "$OWN_467"
 decide_467 true "no framework submodule located: the suites run" "$BASE_467" "$OWN_467" ""
+
+# A .gitmodules that says ignore = all hides a moved pin from a plain git
+# diff (Security Engineer, review of PR #586). The gitlink is written with
+# update-index, which no submodule setting filters.
+git config -f .gitmodules submodule.ia-engineering.ignore all
+git add .gitmodules && git commit -q -m "chore: ignore the framework submodule"
+IGN_BASE_467="$(git rev-parse HEAD)"
+git -C "$FW_467" commit -q --allow-empty -m "a framework newer still"
+git update-index --cacheinfo "160000,$(git -C "$FW_467" rev-parse HEAD),ia-engineering"
+git commit -q -m "chore: move the framework pin under ignore = all"
+IGN_HEAD_467="$(git rev-parse HEAD)"
+decide_467 true "a pin moved while .gitmodules says ignore = all: the suites run" "$IGN_BASE_467" "$IGN_HEAD_467"
+decide_467 false "... and the decision without --ignore-submodules=none misses it (the case tells them apart)" \
+  "$IGN_BASE_467" "$IGN_HEAD_467" ia-engineering "$DECIDE_MUT_467"
+
 cd "$FW_467" || exit 1
 mkdir -p Core
 printf '# AI Manifest\n' > Core/AI_MANIFEST.md
@@ -4650,12 +4842,13 @@ printf '# Agent Conduct\n' > Core/AGENT_CONDUCT.md
 git add -A && git commit -q -m "the framework's own Core"
 decide_467 true "the framework's own repository: the suites run" "$(git rev-parse HEAD~1)" "$(git rev-parse HEAD)" .
 
-# 8. The two suites carry exactly that gate: a skipped job starts no runner,
-#    and GitHub reports it as Success under its required name.
+# 12. The two suites carry exactly that gate: a skipped job starts no runner,
+#     and GitHub reports it as Success under its required name.
 for j in script-tests hook-tests; do
   TOTAL=$((TOTAL + 1))
-  if [ "$(sed -n "/^  $j:/,/^    runs-on:/p" "$PRV_467" | sed -nE 's/^    if:[[:space:]]*//p')" = "$GATE_467" ] \
-     && sed -n "/^  $j:/,/^    runs-on:/p" "$PRV_467" | grep -qE '^    needs: checks$'; then
+  HEADER_467="$(sed -n "/^  $j:/,/^    runs-on:/p" "$PRV_467")"
+  if [ "$(sed -nE 's/^    if:[[:space:]]*//p' <<< "$HEADER_467")" = "$GATE_467" ] \
+     && grep -qE '^    needs: checks$' <<< "$HEADER_467"; then
     [ -n "$VERBOSE" ] && printf '   ok   %s needs the PR Checks job and carries its gate\n' "$j"
   else
     FAILED=$((FAILED + 1)); printf '   FAIL %s needs the PR Checks job and carries its gate\n' "$j"
@@ -15097,10 +15290,11 @@ sbp433_no_esc() {
   return 1
 }
 
-# The ten checks setup-branch-protection.sh requires, written out by hand as
-# the oracle, sorted the way jq sorts strings: by code point, so a project's
-# lower-case check name ("build", "lint") sorts after all ten.
-SBP433_TEN='"Data Policy","Employee Trailer","Framework Validation","Hook Tests","PR Compliance","PR Size","Script Tests","Shellcheck Adapters","Validate Workflow YAML","Work Unit Exists"'
+# The checks setup-branch-protection.sh requires (five since WU-IAENG-467),
+# written out by hand as the oracle, sorted the way jq sorts strings: by code
+# point, so a project's lower-case check name ("build", "lint") sorts after
+# all five.
+SBP433_OURS='"Data Policy","Framework Validation","Hook Tests","PR Checks","Script Tests"'
 
 section "setup-branch-protection.sh — an existing repository keeps its own protection (WU-IAENG-433, #447)"
 
@@ -15117,8 +15311,8 @@ sbp433_fix repos/o/r/branches/develop '{"name":"develop","protected":true}'
 # (contexts is "closing down"), with "lint" tied to no app.
 sbp433_fix repos/o/r/branches/main/protection '{
   "url": "https://api.github.com/repos/o/r/branches/main/protection",
-  "required_status_checks": {"url": "u", "strict": false, "contexts": ["build", "PR Compliance", "legacy-ci"], "contexts_url": "u",
-    "checks": [{"context": "build", "app_id": 9999}, {"context": "PR Compliance", "app_id": 15368}]},
+  "required_status_checks": {"url": "u", "strict": false, "contexts": ["build", "Hook Tests", "legacy-ci"], "contexts_url": "u",
+    "checks": [{"context": "build", "app_id": 9999}, {"context": "Hook Tests", "app_id": 15368}]},
   "enforce_admins": {"url": "u", "enabled": true},
   "required_pull_request_reviews": {"url": "u", "dismiss_stale_reviews": false, "require_code_owner_reviews": true,
     "required_approving_review_count": 2, "require_last_push_approval": true},
@@ -15173,7 +15367,7 @@ sbp433_fix repos/o/r/rulesets/7 '{
       "require_code_owner_review": true, "require_last_push_approval": true, "required_review_thread_resolution": true,
       "allowed_merge_methods": ["squash"], "require_extra_approval_for_unattributed_changes": true, "required_reviewers": []}},
     {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": true, "do_not_enforce_on_create": true,
-      "required_status_checks": [{"context": "release-smoke", "integration_id": 15368}, {"context": "PR Compliance"}]}},
+      "required_status_checks": [{"context": "release-smoke", "integration_id": 15368}, {"context": "Hook Tests"}]}},
     {"type": "required_signatures"}
   ]
 }'
@@ -15181,11 +15375,11 @@ sbp433_run 0 "existing protection: the run completes"
 SBP433_MAIN=PUT-repos_o_r_branches_main_protection.json
 SBP433_DEV=PUT-repos_o_r_branches_develop_protection.json
 SBP433_RS=PUT-repos_o_r_rulesets_7.json
-sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | .context] | sort' "[$SBP433_TEN,\"build\",\"legacy-ci\"]" \
-  "main: the required checks are the project's (build, legacy-ci) and the framework's ten, each once"
+sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | .context] | sort' "[$SBP433_OURS,\"build\",\"legacy-ci\"]" \
+  "main: the required checks are the project's (build, legacy-ci) and the framework's five, each once"
 sbp433_sent "$SBP433_MAIN" '.required_status_checks | [has("checks"), has("contexts")]' '[true,false]' \
   "main: the body sends checks alone, never contexts beside it"
-sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | select(.context == "build" or .context == "PR Compliance") | .app_id]' \
+sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | select(.context == "build" or .context == "Hook Tests") | .app_id]' \
   '[9999,15368]' "main: each required check keeps the app it is tied to"
 sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | select(.context == "legacy-ci") | has("app_id")]' \
   '[false]' "main: a check listed in contexts alone is sent with no app, as contexts would"
@@ -15210,8 +15404,8 @@ sbp433_sent "$SBP433_MAIN" '[.required_linear_history, .required_conversation_re
 sbp433_sent "$SBP433_MAIN" '.required_status_checks.strict' 'true' "main: strict is on, the framework's value for main"
 sbp433_sent "$SBP433_MAIN" '[.allow_force_pushes, .allow_deletions]' '[false,false]' \
   "main: force-pushes and deletion are refused, the framework's rule over the project's allowance"
-sbp433_sent "$SBP433_DEV" '[.required_status_checks.checks[] | .context] | sort' "[$SBP433_TEN,\"lint\"]" \
-  "develop: the required checks are the project's (lint, in checks beside contexts: []) and the framework's ten"
+sbp433_sent "$SBP433_DEV" '[.required_status_checks.checks[] | .context] | sort' "[$SBP433_OURS,\"lint\"]" \
+  "develop: the required checks are the project's (lint, in checks beside contexts: []) and the framework's five"
 sbp433_sent "$SBP433_DEV" '[.required_status_checks.checks[] | select(.context == "lint") | .app_id]' \
   '[-1]' "develop: a check tied to no app is sent with -1, any app, as it was"
 sbp433_sent "$SBP433_DEV" '.required_status_checks.strict' 'true' "develop: strict the project turned on stays on"
@@ -15224,10 +15418,10 @@ sbp433_sent "$SBP433_DEV" '.required_pull_request_reviews | [.dismissal_restrict
   "develop: who may dismiss reviews and who may bypass them stay as they were"
 sbp433_sent "$SBP433_DEV" '.block_creations' 'true' "develop: block_creations stays on"
 sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | .context] | sort' \
-  "[$SBP433_TEN,\"release-smoke\"]" "release/*: the ruleset's own check (release-smoke) and the framework's ten, each once"
+  "[$SBP433_OURS,\"release-smoke\"]" "release/*: the ruleset's own check (release-smoke) and the framework's five, each once"
 sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context == "release-smoke") | .integration_id]' \
   '[15368]' "release/*: the ruleset's own check keeps the app it must come from"
-sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context == "PR Compliance" or .context == "Data Policy") | .integration_id]' \
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context == "Hook Tests" or .context == "Data Policy") | .integration_id]' \
   '[null,15368]' "release/*: a check the ruleset has keeps its app (none), a new framework check is tied to GitHub Actions"
 sbp433_sent "$SBP433_RS" '.bypass_actors' '[]' "release/*: no bypass is added to a ruleset that has none"
 sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "pull_request") | .parameters | .require_code_owner_review, .require_last_push_approval]' \
@@ -15283,7 +15477,7 @@ sbp433_run 0 "no protection and no ruleset yet: the run completes"
 SBP433_CANON='walk(if type == "array" then sort elif type == "object" then (to_entries | sort_by(.key) | from_entries) else . end)'
 sbp433_sent PUT-repos_o_r_branches_main_protection.json "$SBP433_CANON" \
   "$(jq -cn "{required_status_checks: {strict: true,
-      checks: ([$SBP433_TEN] | map({context: ., app_id: 15368}))}, enforce_admins: false,
+      checks: ([$SBP433_OURS] | map({context: ., app_id: 15368}))}, enforce_admins: false,
     required_pull_request_reviews: {required_approving_review_count: 0, dismiss_stale_reviews: true},
     restrictions: null, allow_force_pushes: false, allow_deletions: false} | $SBP433_CANON" | strip_eol_cr)" \
   "no protection: main gets the framework's rules, each check tied to GitHub Actions"
@@ -15291,17 +15485,17 @@ sbp433_sent POST-repos_o_r_rulesets.json '[.rules[] | select(.type == "required_
   '[15368]' "no ruleset yet: each framework check of the new one is tied to GitHub Actions"
 
 # After the PUT the required checks are read back. Here GitHub answers that
-# "Data Policy" is tied to another app and "PR Size" is not required: the run
+# "Data Policy" is tied to another app and "PR Checks" is not required: the run
 # stops, names both, and says what was already applied.
 sbp433_new readback
 sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
 sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
 sbp433_err repos/o/r/branches/develop 404 "Branch not found"
-sbp433_fix repos/o/r/branches/main/protection/required_status_checks "$(jq -cn "{strict: true, contexts: [$SBP433_TEN],
-  checks: ([$SBP433_TEN] | map(select(. != \"PR Size\") | {context: ., app_id: (if . == \"Data Policy\" then 1 else 15368 end)}))}")"
+sbp433_fix repos/o/r/branches/main/protection/required_status_checks "$(jq -cn "{strict: true, contexts: [$SBP433_OURS],
+  checks: ([$SBP433_OURS] | map(select(. != \"PR Checks\") | {context: ., app_id: (if . == \"Data Policy\" then 1 else 15368 end)}))}")"
 sbp433_run 1 "a required check GitHub did not keep as sent: the run stops"
 expect_output "GitHub did not keep these required checks of main as sent:"
-expect_output "PR Size (missing)"
+expect_output "PR Checks (missing)"
 expect_output "Data Policy (app changed)"
 expect_output "The new protection of main is already written: check it in"
 expect_output "Already applied before the refusal: main."
@@ -15319,6 +15513,144 @@ sbp433_no_esc "a check name with an ESC in it reaches the terminal without the E
 sbp433_sent POST-repos_o_r_rulesets.json '[.conditions.ref_name.include, .bypass_actors]' \
   '[["refs/heads/release/*"],[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]]' \
   "no ruleset yet: the new one targets release/* and gives the admin role its bypass"
+
+section "setup-branch-protection.sh — the six names PR Checks replaced are retired (WU-IAENG-467, #559)"
+
+# A repository protected before WU-IAENG-467 requires the six short checks by
+# name, and no workflow reports them any more: every Pull Request would wait
+# on them for ever. The run removes exactly those six (RETIRED_CHECKS), in the
+# write that requires PR Checks. A name of the project's own survives, and a
+# second run, against what the first one wrote, sends the same bodies again:
+# it changes nothing. The fake gh is the one above, which refuses a filter
+# and a protection body with both `contexts` and `checks`, as GitHub does.
+sbp433_new retire
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_fix repos/o/r/branches/develop '{"name":"develop","protected":true}'
+# The protection v0.0.16 wrote, as GitHub's GET answers it: its ten names tied
+# to GitHub Actions and the project's own "build" tied to another app; and its
+# release ruleset, with a "release-smoke" of the project's own.
+SBP467_TEN='"PR Compliance","Work Unit Exists","Employee Trailer","Shellcheck Adapters","Validate Workflow YAML","Hook Tests","Script Tests","PR Size","Framework Validation","Data Policy"'
+sbp467_prot() { # <strict>
+  jq -cn --argjson strict "$1" "([$SBP467_TEN] | map({context: ., app_id: 15368})) + [{context: \"build\", app_id: 9999}]
+    | {required_status_checks: {url: \"u\", strict: \$strict, contexts_url: \"u\", contexts: map(.context), checks: .},
+       enforce_admins: {url: \"u\", enabled: false}, required_signatures: {url: \"u\", enabled: false},
+       required_pull_request_reviews: {url: \"u\", dismiss_stale_reviews: true, required_approving_review_count: 0},
+       allow_force_pushes: {enabled: false}, allow_deletions: {enabled: false}}" | strip_eol_cr
+}
+sbp433_fix repos/o/r/branches/main/protection "$(sbp467_prot true)"
+sbp433_fix repos/o/r/branches/develop/protection "$(sbp467_prot false)"
+sbp433_fix repos/o/r/rulesets '[{"id": 7, "name": "release-branch-protection", "target": "branch", "source_type": "Repository", "source": "o/r", "enforcement": "active"}]'
+sbp433_fix repos/o/r/rulesets/7 "$(jq -cn "{id: 7, name: \"release-branch-protection\", target: \"branch\", source_type: \"Repository\",
+  source: \"o/r\", enforcement: \"active\", bypass_actors: [{actor_id: 5, actor_type: \"RepositoryRole\", bypass_mode: \"always\"}],
+  conditions: {ref_name: {include: [\"refs/heads/release/*\"], exclude: []}},
+  rules: [{type: \"deletion\"}, {type: \"non_fast_forward\"},
+    {type: \"pull_request\", parameters: {required_approving_review_count: 0, dismiss_stale_reviews_on_push: true}},
+    {type: \"required_status_checks\", parameters: {strict_required_status_checks_policy: true,
+      required_status_checks: ([$SBP467_TEN, \"release-smoke\"] | map({context: ., integration_id: 15368}))}}]}" | strip_eol_cr)"
+SBP467_SIX="PR Compliance, Work Unit Exists, Employee Trailer, Shellcheck Adapters, Validate Workflow YAML, PR Size"
+sbp433_run 0 "the six old names required: the run completes"
+SBP433_MAIN=PUT-repos_o_r_branches_main_protection.json
+SBP433_DEV=PUT-repos_o_r_branches_develop_protection.json
+SBP433_RS=PUT-repos_o_r_rulesets_7.json
+sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | .context] | sort' "[$SBP433_OURS,\"build\"]" \
+  "main: PR Checks is required, the six old names are not, and the project's build survives"
+sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | select(.context == "PR Checks" or .context == "build") | .app_id]' \
+  '[9999,15368]' "main: build keeps its app, PR Checks is tied to GitHub Actions"
+sbp433_sent "$SBP433_DEV" '[.required_status_checks.checks[] | .context] | sort' "[$SBP433_OURS,\"build\"]" \
+  "develop: PR Checks is required, the six old names are not, and build survives"
+sbp433_sent "$SBP433_DEV" '.required_status_checks.strict' 'false' "develop: strict stays off"
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | .context] | sort' \
+  "[$SBP433_OURS,\"release-smoke\"]" "release/*: PR Checks is required, the six old names are not, and release-smoke survives"
+expect_output "retired on main, replaced by PR Checks: $SBP467_SIX"
+expect_output "retired on develop, replaced by PR Checks: $SBP467_SIX"
+expect_output "retired on release/*, replaced by PR Checks: $SBP467_SIX"
+expect_output "kept on main: required checks of its own: build. retired on main"
+sbp433_absent "required checks of its own: build, " "a retired name is not reported as a check of the project's own"
+
+# The second run reads what the first one wrote, as GitHub's GET answers it.
+SBP467_FIRST="$SBP433_OUT"
+sbp467_as_get() { # <PUT body> — the protection GitHub answers after that PUT
+  jq -c '{required_status_checks: {url: "u", strict: .required_status_checks.strict, contexts_url: "u",
+      contexts: [.required_status_checks.checks[] | .context], checks: .required_status_checks.checks},
+    enforce_admins: {url: "u", enabled: .enforce_admins},
+    required_pull_request_reviews: (.required_pull_request_reviews + {url: "u"}),
+    allow_force_pushes: {enabled: .allow_force_pushes}, allow_deletions: {enabled: .allow_deletions}}' "$1" | strip_eol_cr
+}
+sbp433_new retire-again
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_fix repos/o/r/branches/develop '{"name":"develop","protected":true}'
+sbp433_fix repos/o/r/branches/main/protection "$(sbp467_as_get "$SBP467_FIRST/$SBP433_MAIN")"
+sbp433_fix repos/o/r/branches/develop/protection "$(sbp467_as_get "$SBP467_FIRST/$SBP433_DEV")"
+sbp433_fix repos/o/r/rulesets '[{"id": 7, "name": "release-branch-protection", "target": "branch", "source_type": "Repository", "source": "o/r", "enforcement": "active"}]'
+sbp433_fix repos/o/r/rulesets/7 "$(jq -c '. + {id: 7, source_type: "Repository", source: "o/r"}' "$SBP467_FIRST/$SBP433_RS" | strip_eol_cr)"
+sbp433_run 0 "a second run, against what the first one wrote: the run completes"
+sbp433_absent "retired on" "a second run retires nothing"
+for f in "$SBP433_MAIN" "$SBP433_DEV" "$SBP433_RS"; do
+  sbp433_sent "$f" '.' "$(jq -c . "$SBP467_FIRST/$f" | strip_eol_cr)" "a second run sends $f as the first one did: nothing changes"
+done
+
+# --only develop: the order of gestures retires the six names on develop
+# first, and on main and release/* at the release. Everything is read; only
+# develop is written.
+sbp433_new only-develop
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_fix repos/o/r/branches/develop '{"name":"develop","protected":true}'
+sbp433_fix repos/o/r/branches/main/protection "$(sbp467_prot true)"
+sbp433_fix repos/o/r/branches/develop/protection "$(sbp467_prot false)"
+sbp433_fix repos/o/r/rulesets '[]'
+expect 0 "--only develop: the run completes" -- \
+  env PATH="$SBP433_BIN:$PATH" SBP433_FIX="$SBP433_FIX" SBP433_OUT="$SBP433_OUT" bash "$SBP" o/r --only develop
+expect_output "-> main: not written (--only develop)."
+expect_output "-> release/* (ruleset): not written (--only develop)."
+expect_output "retired on develop, replaced by PR Checks: $SBP467_SIX"
+sbp433_sent "$SBP433_DEV" '[.required_status_checks.checks[] | .context] | sort' "[$SBP433_OURS,\"build\"]" \
+  "--only develop: develop requires PR Checks and no longer the six old names"
+TOTAL=$((TOTAL + 1))
+SBP467_CALLS="$(cat "$SBP433_OUT/calls")"
+if grep -qF -- 'api repos/o/r/branches/main/protection' <<< "$SBP467_CALLS" \
+   && ! grep -qE -- '--method (PUT|POST) .*(branches/main/|rulesets)' <<< "$SBP467_CALLS"; then
+  [ -n "$VERBOSE" ] && printf '   ok   --only develop: main is read and not written, the ruleset is not written\n'
+else
+  printf '   FAIL --only develop: main was not read, or main or the ruleset was written; calls:\n'
+  printf '%s\n' "$SBP467_CALLS" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+fi
+sbp433_new only-unknown
+expect 1 "--only with a target it does not know: the run refuses" -- \
+  env PATH="$SBP433_BIN:$PATH" SBP433_FIX="$SBP433_FIX" SBP433_OUT="$SBP433_OUT" bash "$SBP" o/r --only staging
+expect_output "--only takes main, develop or release, not 'staging'. Nothing was changed."
+TOTAL=$((TOTAL + 1))
+if [ ! -s "$SBP433_OUT/calls" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   --only with an unknown target: no call to GitHub is made\n'
+else
+  printf '   FAIL --only with an unknown target: the script called gh; calls:\n'
+  sed 's/^/        | /' "$SBP433_OUT/calls"
+  FAILED=$((FAILED + 1))
+fi
+
+# The two lists are checked against each other before anything is read: a
+# copy of the script whose REQUIRED_CHECKS lacks PR Checks, or also requires
+# a retired name, refuses and calls nothing.
+mkdir -p "$WORK/sbp467-mut"
+sed '/^REQUIRED_CHECKS=(/,/^)/{/"PR Checks"/d}' "$SBP" > "$WORK/sbp467-mut/no-replacement.sh"
+sed -E 's/^REQUIRED_CHECKS=[(]$/&\n  "PR Size"/' "$SBP" > "$WORK/sbp467-mut/both.sh"
+for m in no-replacement both; do
+  sbp433_new "mut-$m"
+  expect 1 "a script whose lists disagree ($m) refuses" -- \
+    env PATH="$SBP433_BIN:$PATH" SBP433_FIX="$SBP433_FIX" SBP433_OUT="$SBP433_OUT" bash "$WORK/sbp467-mut/$m.sh" o/r
+  case "$m" in
+    no-replacement) expect_output "replaced by 'PR Checks', which is not in REQUIRED_CHECKS. Nothing was changed." ;;
+    both) expect_output "'PR Size' is both required and retired. Nothing was changed." ;;
+  esac
+  TOTAL=$((TOTAL + 1))
+  if [ ! -s "$SBP433_OUT/calls" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s: no call to GitHub is made\n' "$m"
+  else
+    printf '   FAIL %s: the script called gh; calls:\n' "$m"
+    sed 's/^/        | /' "$SBP433_OUT/calls"
+    FAILED=$((FAILED + 1))
+  fi
+done
 
 section "setup-branch-protection.sh — the default branch, and reads that fail (WU-IAENG-433, #447)"
 
@@ -15545,7 +15877,7 @@ sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
 sbp433_fix repos/o/r/branches/main/protection "$SBP433_ANY"
 sbp433_err repos/o/r/branches/develop 404 "Branch not found"
 sbp433_fix repos/o/r/branches/main/protection/required_status_checks "$(jq -cn "{strict: true,
-  checks: ([{context: \"lint\", app_id: null}] + ([$SBP433_TEN] | map({context: ., app_id: 15368})))}")"
+  checks: ([{context: \"lint\", app_id: null}] + ([$SBP433_OURS] | map({context: ., app_id: 15368})))}")"
 sbp433_run 0 "a check sent as any app comes back with no app: the run completes"
 
 sbp433_new any-app-moved
@@ -15554,7 +15886,7 @@ sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
 sbp433_fix repos/o/r/branches/main/protection "$SBP433_ANY"
 sbp433_err repos/o/r/branches/develop 404 "Branch not found"
 sbp433_fix repos/o/r/branches/main/protection/required_status_checks "$(jq -cn "{strict: true,
-  checks: ([{context: \"lint\", app_id: 42}] + ([$SBP433_TEN] | map({context: ., app_id: 15368})))}")"
+  checks: ([{context: \"lint\", app_id: 42}] + ([$SBP433_OURS] | map({context: ., app_id: 15368})))}")"
 sbp433_run 1 "a check sent as any app comes back tied to an app: the run stops"
 expect_output "lint (app changed)"
 

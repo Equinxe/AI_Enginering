@@ -11,15 +11,28 @@ name: IA Engineering - PR Validation
 # 2,000 free minutes of a month were gone in under two days, and once they are
 # spent GitHub starts no job at all, so nothing could merge.
 #
-# EACH CHECK STILL REPORTS UNDER ITS OWN NAME. Branch protection requires
-# checks by name (Adapters/scripts/setup-branch-protection.sh, REQUIRED_CHECKS),
-# and a required name that no workflow reports blocks every Pull Request for
-# ever. So the job's last step, `Report each check under its own name`, posts
-# one check run per check through the Checks API, named exactly as the job
-# used to be: the required names are unchanged, and no repository has to
-# change its branch protection. That step also writes the table of every
-# check and its result to the job summary, and names each failed check in an
-# error annotation. It needs `checks: write`, the one permission this job adds.
+# THE REQUIRED CHECK IS THE JOB, `PR Checks`. Branch protection requires it by
+# name (Adapters/scripts/setup-branch-protection.sh, REQUIRED_CHECKS), in place
+# of the six short checks that were required one by one; the script retires
+# those six names in the same write that adds `PR Checks` (RETIRED_CHECKS).
+# The job's last step, `Report the checks, and fail on a required one`, writes
+# the table of every check and its result to the job summary, names each
+# failed check in an annotation (`::error` for a required one, `::warning` for
+# an advisory one), and fails the job when a required check failed or did not
+# run, never because of an advisory one. Nothing is posted through the Checks
+# API and no step holds a write permission: GitHub advises against creating
+# check runs with GITHUB_TOKEN (they may attach to another workflow's check
+# suite and stop counting), and a token that writes check runs, in a job that
+# runs the Pull Request's own scripts, could forge any required check.
+#
+# THE CHECKS THAT ONLY READ THE CHANGE RUN FIRST. PR Compliance reads the
+# event; shellcheck and the YAML parser read files and are isolated from their
+# configuration (SECURITY.md, Where the boundary is). They run before the
+# first step that executes a script from the Pull Request, and the step `Hold
+# the result of the checks that read the change` fails the job then and there
+# if one of them failed: a later step, which runs the change's own code,
+# cannot turn that failure back into a pass. The steps after it run all the
+# same (`if: !cancelled()`), so one run shows every result.
 #
 #   - PR Compliance: every PR must trace to a Work Unit and have a real,
 #     filled-in description (Templates/WORK_UNIT.md, Templates/PULL_REQUEST.md)
@@ -58,8 +71,8 @@ name: IA Engineering - PR Validation
 #     body text, because applying one requires write permission on the
 #     repository and pasting a sentence does not
 #   - Review Recorded (advisory), Risk Map (advisory), Inline Suppression
-#     (advisory): see below. An advisory check goes RED when it finds
-#     something and never makes the `PR Checks` job fail.
+#     (advisory): see below. An advisory check is named in a warning when it
+#     finds something and never makes the `PR Checks` job fail.
 #
 # THE TWO SUITES, Hook Tests and Script Tests, are jobs of their own, because
 # they take minutes and run side by side:
@@ -83,12 +96,13 @@ name: IA Engineering - PR Validation
 # Install in a project that has imported IA Engineering as a submodule:
 #   ./ia-engineering/Adapters/scripts/install.sh
 #
-# Then add "PR Compliance", "Work Unit Exists", "Employee Trailer", "Shellcheck
-# Adapters", "Validate Workflow YAML", "Hook Tests", "Script Tests", "PR Size",
-# "Framework Validation" (from framework-validation.yml) and "Data Policy"
-# (from data-policy.yml) as required status checks in branch protection.
-# Adapters/scripts/setup-branch-protection.sh already sets all ten. The job
-# name "PR Checks" is not one of them and does not need to be.
+# Then require "PR Checks", "Hook Tests", "Script Tests", "Framework
+# Validation" (from framework-validation.yml) and "Data Policy" (from
+# data-policy.yml) as status checks in branch protection.
+# Adapters/scripts/setup-branch-protection.sh sets all five. A repository that
+# required the six short checks by name before WU-IAENG-467 runs it again from
+# the version that brings this workflow, before merging it: the six names are
+# then removed and "PR Checks" added, in one write per branch.
 #
 # "Risk Map (advisory)" verifies the project's Risk Map and then reports the
 # highest change zone this Pull Request touches, requiring a RISK: record when
@@ -143,15 +157,15 @@ jobs:
   checks:
     name: PR Checks
     runs-on: ubuntu-latest
-    # The union of what the nine checks used to have, and `checks: write` to
-    # report each one under its name. Declaring the block sets every other
-    # scope to none: before, the jobs without a block had the repository's
-    # default token, which may be write-all.
+    # Read-only, the union of what the nine checks used to have; Review
+    # Recorded reads the Pull Request's comments. Declaring the block sets
+    # every other scope to none: before, the jobs without a block had the
+    # repository's default token, which may be write-all. Nothing in this
+    # workflow is granted a write permission.
     permissions:
       contents: read
       issues: read
       pull-requests: read
-      checks: write
     outputs:
       suites: ${{ steps.suites.outputs.run }}
     steps:
@@ -159,13 +173,21 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
-          # The checks run the PR's own scripts. None of them needs git
-          # credentials after the checkout, so the token that can write check
-          # runs is not left in .git/config for them.
+          # No step needs git credentials after the checkout, so the token is
+          # not written to .git/config. That does not keep it from the Pull
+          # Request's scripts: a step of the job can still reach the runner's
+          # copy. What bounds them is that it is read-only, and that only the
+          # one step that needs it is given it in its environment (Review
+          # Recorded, below).
           persist-credentials: false
 
+      # From here to `Hold the result of the checks that read the change`, no
+      # step executes a file of the Pull Request: these steps read it. Every
+      # step runs unless the run was cancelled, so a failed step does not hide
+      # the result of the ones after it.
       - name: Locate the framework
         id: locate
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           for candidate in . ia-engineering; do
@@ -180,6 +202,7 @@ jobs:
 
       - name: Decide whether the framework's suites run
         id: suites
+        if: ${{ !cancelled() }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -213,6 +236,7 @@ jobs:
 
       - name: Check the Work Unit reference and the PR description
         id: pr_compliance
+        if: ${{ !cancelled() }}
         continue-on-error: true
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
@@ -240,28 +264,9 @@ jobs:
 
           echo "PR description present and filled in."
 
-      - name: Resolve each commit's Work Unit trailer against the registry
-        id: work_unit_exists
-        continue-on-error: true
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SCRIPTS: ${{ steps.locate.outputs.scripts }}
-        run: |
-          "$SCRIPTS/check-work-units.sh" "$BASE_SHA" "$HEAD_SHA"
-
-      - name: Re-validate the Employee trailer on every commit in the PR
-        id: employee_trailer
-        continue-on-error: true
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SCRIPTS: ${{ steps.locate.outputs.scripts }}
-        run: |
-          "$SCRIPTS/check-employee-trailers.sh" "$BASE_SHA" "$HEAD_SHA"
-
       - name: Run shellcheck on git hooks and scripts
         id: shellcheck
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           # shellcheck is preinstalled on GitHub-hosted ubuntu-latest runners —
@@ -326,6 +331,7 @@ jobs:
 
       - name: Validate YAML syntax
         id: yaml_lint
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           # DERIVED, like the shellcheck list. The two hard-coded directories
@@ -375,8 +381,48 @@ jobs:
           echo "Parsed ${#YAML_FILES[@]} YAML files."
           exit "$fail"
 
+      # The job fails here, for good, when a check that only read the change
+      # failed or did not run. This step has no continue-on-error, so its
+      # failure is the job's whatever a later step does; a later step runs the
+      # Pull Request's own scripts, and could otherwise reach the report step
+      # (through GITHUB_ENV, BASH_ENV or GITHUB_PATH) and make it pass.
+      - name: Hold the result of the checks that read the change
+        if: ${{ !cancelled() && (steps.pr_compliance.outcome != 'success' || steps.shellcheck.outcome != 'success' || steps.yaml_lint.outcome != 'success') }}
+        env:
+          OUT_PR_COMPLIANCE: ${{ steps.pr_compliance.outcome }}
+          OUT_SHELLCHECK: ${{ steps.shellcheck.outcome }}
+          OUT_YAML_LINT: ${{ steps.yaml_lint.outcome }}
+        run: |
+          echo "::error title=PR Checks::A check that reads the change did not pass: PR Compliance ${OUT_PR_COMPLIANCE:-not run}, Shellcheck Adapters ${OUT_SHELLCHECK:-not run}, Validate Workflow YAML ${OUT_YAML_LINT:-not run}. The steps below still run, so this run shows every result."
+          exit 1
+
+      # From here on, the steps run the Pull Request's own scripts: on an
+      # adopter, those of a moved pin or a changed .gitmodules too.
+      - name: Resolve each commit's Work Unit trailer against the registry
+        id: work_unit_exists
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SCRIPTS: ${{ steps.locate.outputs.scripts }}
+        run: |
+          "$SCRIPTS/check-work-units.sh" "$BASE_SHA" "$HEAD_SHA"
+
+      - name: Re-validate the Employee trailer on every commit in the PR
+        id: employee_trailer
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SCRIPTS: ${{ steps.locate.outputs.scripts }}
+        run: |
+          "$SCRIPTS/check-employee-trailers.sh" "$BASE_SHA" "$HEAD_SHA"
+
       - name: Count changed lines outside generated files
         id: pr_size
+        if: ${{ !cancelled() }}
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -386,8 +432,12 @@ jobs:
         run: |
           "$SCRIPTS/check-pr-size.sh" "$BASE_SHA" "$HEAD_SHA"
 
+      # The one step given the token: the fetcher reads the Pull Request's
+      # comments and reviews through the API. The token is read-only (the
+      # job's permissions, above), and the check is advisory.
       - name: Fetch the PR's review prose, then check for a recorded decision
         id: review_recorded
+        if: ${{ !cancelled() }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -411,6 +461,7 @@ jobs:
 
       - name: Verify the map, then classify this change set
         id: risk_map
+        if: ${{ !cancelled() }}
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -426,6 +477,7 @@ jobs:
 
       - name: Scan the added lines for inline suppression directives
         id: inline_suppression
+        if: ${{ !cancelled() }}
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -437,36 +489,25 @@ jobs:
           # human, another runtime). It scans the merge-base diff's ADDED lines.
           "$SCRIPTS/check-inline-suppression.sh" "$BASE_SHA" "$HEAD_SHA"
 
-      # Runs unless the run was cancelled, so a check whose step never ran (an
-      # earlier step failed) is reported as failed, never left unreported: a
-      # required name that is never reported blocks the merge with no reason
-      # shown. A cancelled run reports nothing; the run that replaced it does.
-      - name: Report each check under its own name
+      # The verdict of the job. It runs unless the run was cancelled, and a
+      # check whose step did not run (an outcome of skipped, cancelled, or none
+      # at all) counts as failed. It calls no API: the job's own result is the
+      # required check.
+      - name: Report the checks, and fail on a required one
         if: ${{ !cancelled() }}
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           OUT_PR_COMPLIANCE: ${{ steps.pr_compliance.outcome }}
-          OUT_WORK_UNIT_EXISTS: ${{ steps.work_unit_exists.outcome }}
-          OUT_EMPLOYEE_TRAILER: ${{ steps.employee_trailer.outcome }}
           OUT_SHELLCHECK: ${{ steps.shellcheck.outcome }}
           OUT_YAML_LINT: ${{ steps.yaml_lint.outcome }}
+          OUT_WORK_UNIT_EXISTS: ${{ steps.work_unit_exists.outcome }}
+          OUT_EMPLOYEE_TRAILER: ${{ steps.employee_trailer.outcome }}
           OUT_PR_SIZE: ${{ steps.pr_size.outcome }}
           OUT_REVIEW_RECORDED: ${{ steps.review_recorded.outcome }}
           OUT_RISK_MAP: ${{ steps.risk_map.outcome }}
           OUT_INLINE_SUPPRESSION: ${{ steps.inline_suppression.outcome }}
         run: |
-          # A check run is created on the Pull Request's head commit, under
-          # the name the check had as a job of its own. A check run created
-          # with this job's token belongs to the GitHub Actions app, the app
-          # setup-branch-protection.sh ties the required checks to. The token
-          # of a Pull Request from a fork is read-only: there, no check run
-          # can be created, and this step says so.
           set -uo pipefail
           FAILED_REQUIRED=""
-          NOT_POSTED=""
           {
             echo "### PR Checks"
             echo
@@ -474,51 +515,37 @@ jobs:
             echo "|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
           report() {
-            local name="$1" kind="$2" outcome="$3" conclusion result
+            local name="$1" kind="$2" outcome="$3" result
             case "$outcome" in
-              success) conclusion=success; result="passed" ;;
-              failure) conclusion=failure; result="FAILED: read the step log in the PR Checks job" ;;
-              *) conclusion=failure; result="FAILED: not run (step outcome: ${outcome:-none}), an earlier step of the PR Checks job failed" ;;
+              success) result="passed" ;;
+              failure) result="FAILED: its step's log in this job says why" ;;
+              *) result="FAILED: its step did not run (outcome: ${outcome:-none})" ;;
             esac
             echo "| $name | $kind | $result |" >> "$GITHUB_STEP_SUMMARY"
-            if [ "$conclusion" = failure ]; then
-              if [ "$kind" = required ]; then
-                echo "::error title=$name::$name $result"
-                FAILED_REQUIRED="${FAILED_REQUIRED:+$FAILED_REQUIRED, }$name"
-              else
-                echo "::warning title=$name::$name (advisory, does not block the merge) $result"
-              fi
-            else
+            if [ "$outcome" = success ]; then
               echo "$name: passed"
-            fi
-            if ! gh api --method POST "repos/$REPO/check-runs" \
-                -f "name=$name" -f "head_sha=$HEAD_SHA" -f status=completed \
-                -f "conclusion=$conclusion" -f "output[title]=$name: $result" \
-                -f "output[summary]=Run as a step of the PR Checks job: $RUN_URL" > /dev/null; then
-              NOT_POSTED="${NOT_POSTED:+$NOT_POSTED, }$name"
+            elif [ "$kind" = required ]; then
+              echo "::error title=$name::$name $result"
+              FAILED_REQUIRED="${FAILED_REQUIRED:+$FAILED_REQUIRED, }$name"
+            else
+              echo "::warning title=$name::$name (advisory, does not fail PR Checks) $result"
             fi
           }
           report "PR Compliance" required "$OUT_PR_COMPLIANCE"
-          report "Work Unit Exists" required "$OUT_WORK_UNIT_EXISTS"
-          report "Employee Trailer" required "$OUT_EMPLOYEE_TRAILER"
           report "Shellcheck Adapters" required "$OUT_SHELLCHECK"
           report "Validate Workflow YAML" required "$OUT_YAML_LINT"
+          report "Work Unit Exists" required "$OUT_WORK_UNIT_EXISTS"
+          report "Employee Trailer" required "$OUT_EMPLOYEE_TRAILER"
           report "PR Size" required "$OUT_PR_SIZE"
           report "Review Recorded (advisory)" advisory "$OUT_REVIEW_RECORDED"
           report "Risk Map (advisory)" advisory "$OUT_RISK_MAP"
           report "Inline Suppression (advisory)" advisory "$OUT_INLINE_SUPPRESSION"
-          rc=0
-          if [ -n "$NOT_POSTED" ]; then
-            echo "::error::Could not report these checks on the Pull Request: $NOT_POSTED. A required one among them is never reported, and the merge waits on it. A Pull Request from a fork gets a read-only token, which cannot create a check run."
-            printf '\n**Not reported on the Pull Request:** %s\n' "$NOT_POSTED" >> "$GITHUB_STEP_SUMMARY"
-            rc=1
-          fi
           if [ -n "$FAILED_REQUIRED" ]; then
-            echo "::error::Failed required checks: $FAILED_REQUIRED"
+            echo "::error title=PR Checks::Failed required checks: $FAILED_REQUIRED"
             printf '\n**Failed required checks:** %s\n' "$FAILED_REQUIRED" >> "$GITHUB_STEP_SUMMARY"
-            rc=1
+            exit 1
           fi
-          exit "$rc"
+          echo "Every required check passed."
 
   script-tests:
     name: Script Tests
@@ -534,6 +561,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          # The suites run the Pull Request's scripts and need no git
+          # credentials: the token is not written to .git/config.
+          persist-credentials: false
       - name: Locate the framework
         id: locate
         run: |
@@ -563,6 +593,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          # The suites run the Pull Request's scripts and need no git
+          # credentials: the token is not written to .git/config.
+          persist-credentials: false
       - name: Locate the framework
         id: locate
         run: |
