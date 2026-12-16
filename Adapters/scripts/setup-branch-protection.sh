@@ -61,8 +61,10 @@
 #
 # --only writes the protection of one target alone: main, develop, or the
 # release/* ruleset. Everything is still read first, and automatic head-branch
-# deletion is still turned off. It exists for a change of the required names
-# (WU-IAENG-467): develop takes the new name when the change merges into it,
+# deletion is still turned off. A branch it names that does not exist on
+# GitHub stops the run, non-zero, before any write. It exists for a change of
+# the required names (WU-IAENG-467): develop takes the new name when the
+# change merges into it,
 # while main and release/* keep the old names until the release brings them
 # the workflow that reports the new one.
 #
@@ -163,9 +165,12 @@ REQUIRED_CHECKS=(
 # RETIRED_CHECKS — names this script used to require and no workflow reports
 # any more. They are the only exception to the union (see "Reading before
 # writing"): a branch or ruleset that requires one has it removed, and only
-# in the write that also requires RETIRED_BY. A repository's protection then
-# never requires a name that is not reported, and never loses one of them
-# without its replacement. Every other name a repository requires is kept.
+# in the write that also requires RETIRED_BY, and only when it is tied to
+# GitHub Actions, to any app or to none; tied to another app, it is a
+# project's own check of the same name, and it is kept. A repository's
+# protection then never requires a name that is not reported, and never loses
+# one of them without its replacement. Every other name a repository requires
+# is kept.
 # A name goes here only when the framework stops reporting it, and never one
 # a project could have chosen for a check of its own without the framework.
 RETIRED_BY="PR Checks"
@@ -249,7 +254,7 @@ if ! command -v jq > /dev/null 2>&1; then
 fi
 
 if [ -n "$ONLY" ]; then
-  echo "Configuring branch protection on $REPO for: $ONLY only (--only); the rest is read, not written"
+  echo "Configuring branch protection on $REPO for: $ONLY only (--only); the other targets are read, not written. Automatic head-branch deletion is still turned off if it is on"
 else
   echo "Configuring branch protection on $REPO for: main, develop, release/*"
 fi
@@ -500,6 +505,16 @@ apply() {
 # an empty list for a present one, so `contexts: []` beside a filled `checks`
 # would have dropped every check. No `#` comment in here: the program is
 # joined onto one line.
+#
+# A RETIRED NAME IS DROPPED ONLY WHEN IT IS THE FRAMEWORK'S: tied to GitHub
+# Actions ($app), to -1 (any app), or to no app. The same name tied to
+# another app is a project's own check, which happens to share the name, and
+# it is kept (Security Engineer, SEC-IAENG-467-07). The condition that
+# empties $drop unless $ours requires $by cannot be false as the script runs:
+# the shell refuses, before any call, lists where RETIRED_BY is not required.
+# It is kept as defence in depth, so the merge itself never drops a retired
+# name without its replacement whatever lists it is given. The same holds for
+# merge_ruleset below.
 PROTECTION_JQ="$(cat <<'JQ'
 def logins: [(. // [])[] | .login];
 def slugs: [(. // [])[] | .slug];
@@ -512,8 +527,9 @@ def merge_protection($strict; $ours; $branch; $app; $retired; $by):
   | ($rsc.checks // []) as $pinned
   | ([$pinned[] | {context, app_id: (.app_id // -1)}]
      + [(($rsc.contexts // []) - [$pinned[] | .context])[] | {context: .}]) as $found_checks
-  | [$found_checks[] | select(.context | IN($drop[])) | .context] as $retired_here
-  | [$found_checks[] | select(.context | IN($drop[]) | not)] as $kept_checks
+  | [$found_checks[] | select((.context | IN($drop[])) and ((.app_id // -1) | IN(-1, $app)))] as $dropped
+  | [$dropped[] | .context] as $retired_here
+  | [$found_checks[] | select(IN($dropped[]) | not)] as $kept_checks
   | [$kept_checks[] | .context] as $have
   | ($kept_checks + [($ours - $have)[] | {context: ., app_id: $app}]) as $checks
   | ({
@@ -659,6 +675,12 @@ for branch in main develop; do
   strict="$(strict_for "$branch")" || exit 1
   if ! gh_read "repos/$REPO/branches/$branch"; then
     if answered "Branch not found"; then
+      # The one target --only names must be written, or the run did not do
+      # what was asked: it stops here, before any write.
+      if [ "$ONLY" = "$branch" ]; then
+        echo "setup-branch-protection.sh: --only $branch, and branch '$branch' does not exist on $REPO. Nothing was changed." >&2
+        exit 1
+      fi
       echo "-> $branch: branch not found on remote, skipped."
       continue
     fi
@@ -745,9 +767,11 @@ RELEASE_RULESET_NAME="release-branch-protection"
 
 # RULESET_JQ — merge_ruleset($name; $ours; $app; $retired; $by) reads a
 # ruleset as GitHub's GET returns it, or {} for a new one, and prints the body
-# and the kept line, as merge_protection does, retired names included. Field names: REST docs, Rules (Get and Update a
-# repository ruleset, and the pull_request and required_status_checks rule
-# parameters).
+# and the kept line, as merge_protection does, retired names included: one is
+# dropped only when its `integration_id` is GitHub Actions, -1 or absent, and
+# $drop is empty unless $ours requires $by (defence in depth, as there).
+# Field names: REST docs, Rules (Get and Update a repository ruleset, and the
+# pull_request and required_status_checks rule parameters).
 RULESET_JQ="$(cat <<'JQ'
 def merge_ruleset($name; $ours; $app; $retired; $by):
   . as $cur
@@ -756,8 +780,9 @@ def merge_ruleset($name; $ours; $app; $retired; $by):
   | ([$rules[] | select(.type == "pull_request")][0].parameters // {}) as $pr
   | ([$rules[] | select(.type == "required_status_checks")][0].parameters // {}) as $sc
   | ($sc.required_status_checks // []) as $found
-  | [$found[] | select(.context | IN($drop[])) | .context] as $retired_here
-  | [$found[] | select(.context | IN($drop[]) | not)] as $have
+  | [$found[] | select((.context | IN($drop[])) and ((.integration_id // -1) | IN(-1, $app)))] as $dropped
+  | [$dropped[] | .context] as $retired_here
+  | [$found[] | select(IN($dropped[]) | not)] as $have
   | [$have[] | .context] as $have_names
   | ($cur.conditions.ref_name.include // []) as $include
   | [$rules[] | select(.type | IN("deletion", "non_fast_forward", "pull_request", "required_status_checks") | not)

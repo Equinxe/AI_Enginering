@@ -4349,8 +4349,10 @@ cd "$CWD_466" || exit 1
 # the required check, and the two suites are skipped on an adopter unless the
 # pin moves. The cases hold the job count, every required name to a job, the
 # job to the Security Engineer's review of the first design (no write
-# permission, the token in one step, the checks that read the change first and
-# their failure held), and the report and decision steps to their behaviour.
+# permission, the token in one step, the checks that read the change first,
+# each check reported under its name and kind from its own step, no required
+# step continuing on error), and the report and decision steps to their
+# behaviour.
 # Every grep reads a captured string, never a pipe (Capture, THEN grep, above).
 
 section "installed CI is cheap on an adopter (WU-IAENG-467, #559)"
@@ -4478,6 +4480,7 @@ guard_expect_467() {
     token_expect_467) LAST_OUTPUT="$(token_expect_467 "$file" 2>&1)" ;;
     isolation_467) LAST_OUTPUT="$(isolation_467 "$file" 2>&1)" ;;
     persist_467) LAST_OUTPUT="$(persist_467 "$file" 2>&1)" ;;
+    table_467) LAST_OUTPUT="$(table_467 "$file" 2>&1)" ;;
     *) LAST_OUTPUT="no such guard: $guard"; false ;;
   esac
   got=$?
@@ -4534,34 +4537,8 @@ sed -E 's/^REQUIRED_CHECKS=[(]$/&\n  "Risk Map (advisory)"/' "$SBP_467" > "$WORK
 unreported_expect_467 1 "an advisory check required by name is refused" "$WORK/jobs-mut-467/advisory-required.sh" "$PRV_467" "${WF_467[@]}"
 expect_line "reported as advisory but required: Risk Map (advisory)"
 
-# 3. Every check step of the PR Checks job is reported, and none can fail the
-#    job by itself: as many `continue-on-error: true` steps as `report` lines.
-TOTAL=$((TOTAL + 1))
-COE_467="$(grep -cE '^        continue-on-error: true[[:space:]]*$' "$PRV_467")"
-REP_467="$(grep -cE '^[[:space:]]*report "[^"]+" (required|advisory) "[$]OUT_[A-Z_]+"$' "$PRV_467")"
-if [ "$COE_467" -eq 9 ] && [ "$REP_467" -eq 9 ]; then
-  [ -n "$VERBOSE" ] && printf '   ok   the nine check steps each continue on error and are each reported\n'
-else
-  FAILED=$((FAILED + 1)); printf '   FAIL the nine check steps each continue on error and are each reported: %s steps, %s report lines\n' "$COE_467" "$REP_467"
-fi
-
-# 4. A newer push cancels the run it replaces, and a push to a protected
-#    branch is never cancelled by another.
-for f in pr-validation framework-validation data-policy ci-build-test; do
-  TOTAL=$((TOTAL + 1))
-  CC_467="$(sed -n '/^concurrency:/,/^[A-Za-z]/p' "$SCRIPTS/../github-actions/$f.yml")"
-  WFTEXT_467="$(cat "$SCRIPTS/../github-actions/$f.yml")"
-  if grep -qE '^  cancel-in-progress: true$' <<< "$CC_467" \
-     && grep -qF 'github.event.pull_request.number' <<< "$CC_467" \
-     && { ! grep -qE '^  push:' <<< "$WFTEXT_467" || grep -qF 'github.run_id' <<< "$CC_467"; }; then
-    [ -n "$VERBOSE" ] && printf '   ok   %s.yml: a newer event on the Pull Request cancels the run it replaces\n' "$f"
-  else
-    FAILED=$((FAILED + 1)); printf '   FAIL %s.yml: a newer event on the Pull Request cancels the run it replaces\n' "$f"
-  fi
-done
-
-# The guards of items 7 and 8 are defined here, before the first call to
-# guard_expect_467: shellcheck counts a function as called only by a call
+# The guards of items 3, 5, 6, 7 and 8 are defined here, before the first call
+# to guard_expect_467: shellcheck counts a function as called only by a call
 # made after its definition, and reports the body as unreachable otherwise.
 #
 # steps_467 <workflow> — the steps of the `checks` job in order, one per line:
@@ -4579,40 +4556,129 @@ steps_467() {
     END { if (injob) flush() }
   '
 }
-HOLD_467="Hold the result of the checks that read the change"
+# step_block_467 <workflow> <id or name> — the code lines of the `checks`
+# job's step with that id, or with that name; nothing when there is none.
+step_block_467() {
+  code_467 "$1" | awk -v key="$2" '
+    /^[A-Za-z]/ { injob = 0; next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { injob = ($1 == "checks:"); next }
+    !injob { next }
+    /^      - / { if (found) exit; buf = $0; found = ($0 == "      - name: " key); next }
+    { buf = buf "\n" $0 }
+    $0 == "        id: " key { found = 1 }
+    END { if (found) print buf }
+  '
+}
+REPORT_STEP_467="Report the checks, and fail on a required one"
+# Workflow lines as the file writes them, read from a quoted heredoc so that
+# no `$` in them is the shell's: the condition every check step carries, and
+# the lines the mutants of item 3 replace and what they replace them with.
+{
+  IFS= read -r IF_ALWAYS_467
+  IFS= read -r IF_SUCCESS_467
+  IFS= read -r WUE_ENV_467
+  IFS= read -r WUE_ENV_M1_467
+  IFS= read -r WUE_REPORT_467
+  IFS= read -r WUE_REPORT_M1_467
+  IFS= read -r PRC_REPORT_467
+  IFS= read -r PRC_REPORT_M2_467
+} <<'LITERAL'
+        if: ${{ !cancelled() }}
+        if: ${{ success() }}
+          OUT_WORK_UNIT_EXISTS: ${{ steps.work_unit_exists.outcome }}
+          OUT_WORK_UNIT_EXISTS: ${{ steps.employee_trailer.outcome }}
+          report "Work Unit Exists" required "$OUT_WORK_UNIT_EXISTS"
+          report "Work Unit Exists" required "$OUT_EMPLOYEE_TRAILER"
+          report "PR Compliance" required "$OUT_PR_COMPLIANCE"
+          report "PR Compliance" advisory "$OUT_PR_COMPLIANCE"
+LITERAL
+# CHECKS_467 — THE NINE CHECKS, written out by hand as the oracle: the name
+# each one is reported under, the id of its step, and its kind. The report
+# step must read each check's outcome from that check's own step
+# (OUT_<ID>: steps.<id>.outcome) and report it under its own name and kind. A
+# copy-paste slip there (one check reading another's outcome, a required
+# check reported as advisory) lets a failed check through, and nothing else
+# would see it (Code Reviewer, CR-467-01).
+CHECKS_467="$(cat <<'TABLE'
+PR Compliance|pr_compliance|required
+Shellcheck Adapters|shellcheck|required
+Validate Workflow YAML|yaml_lint|required
+Work Unit Exists|work_unit_exists|required
+Employee Trailer|employee_trailer|required
+PR Size|pr_size|required
+Review Recorded (advisory)|review_recorded|advisory
+Risk Map (advisory)|risk_map|advisory
+Inline Suppression (advisory)|inline_suppression|advisory
+TABLE
+)"
+mapfile -t ROWS_467 <<< "$CHECKS_467"
+# table_467 <workflow> — prints each way the workflow departs from CHECKS_467
+# and from the rule of the job; returns 1 then. The rule (Security Engineer,
+# SEC-IAENG-467-05): no required step continues on error, so its failure is
+# the job's whatever a later step does; every advisory step does, and runs
+# after every required step; every check step runs unless the run was
+# cancelled; no other step of the job continues on error.
+table_467() {
+  local wf="$1" steps report row name id kind var block n pos lastreq=0 firstadv=0 nadv=0 bad=0
+  steps="$(steps_467 "$wf")"
+  report="$(step_block_467 "$wf" "$REPORT_STEP_467")"
+  if [ -z "$report" ]; then
+    echo "the step '$REPORT_STEP_467' is not in the checks job"
+    return 1
+  fi
+  n="$(grep -cE '^          OUT_[A-Z_]+:' <<< "$report")"
+  [ "$n" -eq "${#ROWS_467[@]}" ] || { echo "the report step reads $n outcomes, not ${#ROWS_467[@]}"; bad=1; }
+  n="$(grep -cE '^[[:space:]]*report "' <<< "$report")"
+  [ "$n" -eq "${#ROWS_467[@]}" ] || { echo "the report step reports $n checks, not ${#ROWS_467[@]}"; bad=1; }
+  for row in "${ROWS_467[@]}"; do
+    IFS='|' read -r name id kind <<< "$row"
+    var="OUT_${id^^}"
+    n="$(grep -cxF -- "          $var: \${{ steps.$id.outcome }}" <<< "$report")"
+    [ "$n" -eq 1 ] || { echo "$name: the report step does not read $var from steps.$id.outcome, once"; bad=1; }
+    n="$(grep -cxF -- "          report \"$name\" $kind \"\$$var\"" <<< "$report")"
+    [ "$n" -eq 1 ] || { echo "$name: the report step does not report it once, as $kind, from \$$var"; bad=1; }
+    n="$(awk -v s="$id" '$2 == s { c++ } END { print c + 0 }' <<< "$steps")"
+    if [ "$n" -ne 1 ]; then
+      echo "$name: $n steps of the checks job have the id $id, not 1"; bad=1; continue
+    fi
+    pos="$(awk -v s="$id" '$2 == s { print $1 }' <<< "$steps")"
+    block="$(step_block_467 "$wf" "$id")"
+    grep -qxF -- "$IF_ALWAYS_467" <<< "$block" \
+      || { echo "$name: its step does not run whenever the run is not cancelled"; bad=1; }
+    if [ "$kind" = required ]; then
+      grep -q 'continue-on-error' <<< "$block" && { echo "$name: a required step continues on error"; bad=1; }
+      [ "$pos" -gt "$lastreq" ] && lastreq="$pos"
+    else
+      nadv=$((nadv + 1))
+      grep -qxF -- '        continue-on-error: true' <<< "$block" \
+        || { echo "$name: an advisory step does not continue on error"; bad=1; }
+      { [ "$firstadv" -eq 0 ] || [ "$pos" -lt "$firstadv" ]; } && firstadv="$pos"
+    fi
+  done
+  if [ "$firstadv" -ne 0 ] && [ "$firstadv" -lt "$lastreq" ]; then
+    echo "an advisory step runs before a required one"; bad=1
+  fi
+  n="$(code_467 "$wf" | awk '
+    /^[A-Za-z]/ { injob = 0 }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { injob = ($1 == "checks:") }
+    injob && /continue-on-error/ { c++ }
+    END { print c + 0 }')"
+  [ "$n" -eq "$nadv" ] || { echo "$n steps of the checks job continue on error; only the $nadv advisory ones may"; bad=1; }
+  return "$bad"
+}
 # isolation_467 <workflow> — prints what breaks the isolation; returns 1 then.
 isolation_467() {
-  local steps first hold n s block bad=0
+  local steps first n s bad=0
   steps="$(steps_467 "$1")"
   first="$(awk '$3 == "x" { print $1; exit }' <<< "$steps")"
   if [ -z "$first" ]; then
     echo "no step of the checks job runs a script of the Pull Request: the listing is broken"
     return 1
   fi
-  hold="$(awk -v h="${HOLD_467// /_}" '$2 == h { print $1 }' <<< "$steps")"
   for s in suites pr_compliance shellcheck yaml_lint; do
     n="$(awk -v s="$s" '$2 == s { print $1 }' <<< "$steps")"
     if [ -z "$n" ] || [ "$n" -ge "$first" ]; then
       echo "$s does not run before the first step that runs a script of the Pull Request"; bad=1
-    fi
-  done
-  for s in pr_compliance shellcheck yaml_lint; do
-    n="$(awk -v s="$s" '$2 == s { print $1 }' <<< "$steps")"
-    if [ -n "$n" ] && [ -n "$hold" ] && [ "$n" -ge "$hold" ]; then
-      echo "$s runs after the step that holds its result"; bad=1
-    fi
-  done
-  if [ -z "$hold" ] || [ "$hold" -ge "$first" ]; then
-    echo "no step holds the result of the checks that read the change before a script of the Pull Request runs"
-    return 1
-  fi
-  block="$(code_467 "$1" | awk -v h="      - name: $HOLD_467" '$0 == h { on = 1; print; next } on && /^      - / { exit } on { print }')"
-  if grep -q 'continue-on-error' <<< "$block"; then
-    echo "the step that holds the result continues on error"; bad=1
-  fi
-  for s in pr_compliance shellcheck yaml_lint; do
-    if ! grep -qF -- "steps.$s.outcome != 'success'" <<< "$block"; then
-      echo "the step that holds the result does not read $s"; bad=1
     fi
   done
   return "$bad"
@@ -4629,13 +4695,8 @@ persist_467() {
   done
   return "$bad"
 }
-
-# 5. No write permission anywhere in the workflow, and no Checks API call:
-#    the required check is the job's own result. A token that writes check
-#    runs, in a job that runs the Pull Request's scripts, could forge any
-#    required check on any commit.
 # no_write_467 <workflow> — prints each code line that grants a write
-# permission or calls the Checks API; returns 1 when there is one.
+# permission or calls the Checks API; returns 1 when there is one (item 5).
 no_write_467() {
   local hits
   hits="$(code_467 "$1" | grep -nE '(:[[:space:]]*write([[:space:]]|$)|write-all|check-runs|check-suites)')"
@@ -4643,15 +4704,8 @@ no_write_467() {
   printf '%s\n' "$hits"
   return 1
 }
-guard_expect_467 0 "pr-validation.yml grants no write permission and calls no Checks API" no_write_467 "$PRV_467"
-guard_expect_467 0 "... nor does this repository's installed copy" no_write_467 "$SCRIPTS/../../.github/workflows/pr-validation.yml"
-sed -E 's/^      pull-requests: read$/&\n      checks: write/' "$PRV_467" > "$WORK/jobs-mut-467/checks-write.yml"
-guard_expect_467 1 "the guard refuses the mutant: checks: write given back to the job" no_write_467 "$WORK/jobs-mut-467/checks-write.yml"
-
-# 6. The token is handed to one step, the one that cannot work without it:
-#    Review Recorded reads the Pull Request's comments through the API.
 # token_steps_467 <workflow> — the step (or job, or the whole workflow) whose
-# code hands it a token, one per line.
+# code hands it a token, one per line (item 6).
 token_steps_467() {
   code_467 "$1" | awk '
     /^[A-Za-z]/ { where = "the whole workflow" }
@@ -4667,6 +4721,93 @@ token_expect_467() { # <workflow> — exit 1 and the list, unless it is exactly 
   printf 'steps given a token: %s\n' "${got:-none}"
   return 1
 }
+
+# 3. Each check is reported under its own name and kind, from its own step's
+#    outcome, and the job holds the rule of table_467 (SEC-IAENG-467-05,
+#    CR-467-01). The table itself has nine distinct ids and nine distinct
+#    names. The mutants: one check reading another's outcome (M1, and its
+#    form in the report line), a required check reported as advisory (M2), a
+#    required step given back continue-on-error (it replaces the hold step's
+#    mutant M8: the hold step is gone, and this rule is what held), an
+#    advisory step that no longer continues on error, an advisory step moved
+#    before a required one, a check step that stops running after a failure,
+#    and the report step continuing on error.
+TOTAL=$((TOTAL + 1))
+if [ "$(cut -d'|' -f2 <<< "$CHECKS_467" | sort -u | wc -l)" -eq 9 ] \
+   && [ "$(cut -d'|' -f1 <<< "$CHECKS_467" | sort -u | wc -l)" -eq 9 ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   the table of the nine checks has nine distinct ids and nine distinct names\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL the table of the nine checks has nine distinct ids and nine distinct names\n'
+fi
+guard_expect_467 0 "each check is reported under its name and kind from its own step, and no required step continues on error" table_467 "$PRV_467"
+guard_expect_467 0 "... in this repository's installed copy too" table_467 "$SCRIPTS/../../.github/workflows/pr-validation.yml"
+# mut_line_467 <name> <exact line> <replacement, or "" to delete it> [<anchor>]
+# — the workflow with the first <exact line> after <anchor> (or anywhere)
+# replaced; written to $WORK/jobs-mut-467/<name>.yml.
+mut_line_467() {
+  awk -v old="$2" -v new="$3" -v anchor="${4:-}" '
+    anchor == "" || $0 == anchor { armed = 1 }
+    armed && !done && $0 == old { done = 1; if (new != "") print new; next }
+    { print }
+  ' "$PRV_467" > "$WORK/jobs-mut-467/$1.yml"
+}
+# mut_add_467 <name> <anchor> <line> — the workflow with <line> added after <anchor>.
+mut_add_467() {
+  awk -v anchor="$2" -v add="$3" '{ print } $0 == anchor { print add }' "$PRV_467" > "$WORK/jobs-mut-467/$1.yml"
+}
+mut_line_467 m1-outcome "$WUE_ENV_467" "$WUE_ENV_M1_467"
+mut_line_467 m1-report "$WUE_REPORT_467" "$WUE_REPORT_M1_467"
+mut_line_467 m2-advisory "$PRC_REPORT_467" "$PRC_REPORT_M2_467"
+mut_add_467 required-continues '        id: pr_size' '        continue-on-error: true'
+mut_line_467 advisory-stops '        continue-on-error: true' '' '        id: risk_map'
+mut_line_467 stops-after-failure "$IF_ALWAYS_467" "$IF_SUCCESS_467" '        id: employee_trailer'
+mut_add_467 report-continues "      - name: $REPORT_STEP_467" '        continue-on-error: true'
+awk -v mv="      - name: Fetch the PR's review prose, then check for a recorded decision" \
+    -v at="      - name: Resolve each commit's Work Unit trailer against the registry" '
+  NR == FNR { if ($0 == mv) on = 1; else if (on && /^      - /) on = 0; if (on) blk = blk $0 "\n"; next }
+  $0 == mv { skip = 1; next }
+  skip && /^      - / { skip = 0 }
+  skip { next }
+  $0 == at { printf "%s", blk }
+  { print }
+' "$PRV_467" "$PRV_467" > "$WORK/jobs-mut-467/advisory-first.yml"
+for m in m1-outcome m1-report m2-advisory required-continues advisory-stops advisory-first stops-after-failure report-continues; do
+  guard_expect_467 1 "the guard refuses the mutant: $m" table_467 "$WORK/jobs-mut-467/$m.yml"
+  case "$m" in
+    m1-outcome) expect_line "Work Unit Exists: the report step does not read OUT_WORK_UNIT_EXISTS from steps.work_unit_exists.outcome, once" ;;
+    m2-advisory) expect_line "PR Compliance: the report step does not report it once, as required, from \$OUT_PR_COMPLIANCE" ;;
+    required-continues) expect_line "PR Size: a required step continues on error" ;;
+    advisory-first) expect_line "an advisory step runs before a required one" ;;
+  esac
+done
+
+# 4. A newer push cancels the run it replaces, and a push to a protected
+#    branch is never cancelled by another.
+for f in pr-validation framework-validation data-policy ci-build-test; do
+  TOTAL=$((TOTAL + 1))
+  CC_467="$(sed -n '/^concurrency:/,/^[A-Za-z]/p' "$SCRIPTS/../github-actions/$f.yml")"
+  WFTEXT_467="$(cat "$SCRIPTS/../github-actions/$f.yml")"
+  if grep -qE '^  cancel-in-progress: true$' <<< "$CC_467" \
+     && grep -qF 'github.event.pull_request.number' <<< "$CC_467" \
+     && { ! grep -qE '^  push:' <<< "$WFTEXT_467" || grep -qF 'github.run_id' <<< "$CC_467"; }; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s.yml: a newer event on the Pull Request cancels the run it replaces\n' "$f"
+  else
+    FAILED=$((FAILED + 1)); printf '   FAIL %s.yml: a newer event on the Pull Request cancels the run it replaces\n' "$f"
+  fi
+done
+
+# 5. No write permission anywhere in the workflow, and no Checks API call:
+#    the required check is the job's own result. A token that writes check
+#    runs, in a job that runs the Pull Request's scripts, could forge any
+#    required check on any commit. The guard is no_write_467, above.
+guard_expect_467 0 "pr-validation.yml grants no write permission and calls no Checks API" no_write_467 "$PRV_467"
+guard_expect_467 0 "... nor does this repository's installed copy" no_write_467 "$SCRIPTS/../../.github/workflows/pr-validation.yml"
+sed -E 's/^      pull-requests: read$/&\n      checks: write/' "$PRV_467" > "$WORK/jobs-mut-467/checks-write.yml"
+guard_expect_467 1 "the guard refuses the mutant: checks: write given back to the job" no_write_467 "$WORK/jobs-mut-467/checks-write.yml"
+
+# 6. The token is handed to one step, the one that cannot work without it:
+#    Review Recorded reads the Pull Request's comments through the API. The
+#    guard is token_expect_467, above.
 guard_expect_467 0 "only the Review Recorded step is given the token" token_expect_467 "$PRV_467"
 TOKEN_LIT_467="$(cat <<'LITERAL'
           GH_TOKEN: ${{ github.token }}
@@ -4677,21 +4818,18 @@ awk -v add="$TOKEN_LIT_467" '{ print } /^        id: work_unit_exists$/ { f = 1 
 guard_expect_467 1 "the guard refuses the mutant: the token handed to Work Unit Exists" token_expect_467 "$WORK/jobs-mut-467/token-in-wue.yml"
 
 # 7. The checks that only read the change (and the suites decision) run
-#    before the first step that executes a file of the Pull Request, and a
-#    step without continue-on-error holds their failure in between
-#    (SECURITY.md, Where the boundary is).
-guard_expect_467 0 "the checks that read the change run first, and their result is held before the PR's code runs" isolation_467 "$PRV_467"
+#    before the first step that executes a file of the Pull Request
+#    (SECURITY.md, Where the boundary is). Their failure is the job's in
+#    their own step: they are required, and item 3 holds that no required
+#    step continues on error.
+guard_expect_467 0 "the checks that read the change run before the PR's code runs" isolation_467 "$PRV_467"
 guard_expect_467 0 "... in this repository's installed copy too" isolation_467 "$SCRIPTS/../../.github/workflows/pr-validation.yml"
 PRCODE_LIT_467="$(cat <<'LITERAL'
           "$SCRIPTS/check-pr-size.sh" "$BASE_SHA" "$HEAD_SHA"
 LITERAL
 )"
 awk -v add="$PRCODE_LIT_467" '/^          shellcheck --version$/ { print add } { print }' "$PRV_467" > "$WORK/jobs-mut-467/grader-after-pr-code.yml"
-awk -v h="      - name: $HOLD_467" '$0 == h { skip = 1; next } skip && /^      - / { skip = 0 } !skip { print }' "$PRV_467" > "$WORK/jobs-mut-467/no-hold.yml"
-sed -E "s/^      - name: $HOLD_467\$/&\n        continue-on-error: true/" "$PRV_467" > "$WORK/jobs-mut-467/hold-continues.yml"
-for m in grader-after-pr-code no-hold hold-continues; do
-  guard_expect_467 1 "the guard refuses the mutant: $m" isolation_467 "$WORK/jobs-mut-467/$m.yml"
-done
+guard_expect_467 1 "the guard refuses the mutant: grader-after-pr-code" isolation_467 "$WORK/jobs-mut-467/grader-after-pr-code.yml"
 
 # 8. The job's checkouts leave no credential in .git/config, in the PR Checks
 #    job and in both suites. That does not keep the token from a step's
@@ -4701,17 +4839,13 @@ guard_expect_467 0 "the PR Checks job checks out with persist-credentials: false
 sed -E '/^  checks:/,/^  script-tests:/{/persist-credentials: false/d}' "$PRV_467" > "$WORK/jobs-mut-467/persisted.yml"
 guard_expect_467 1 "the guard refuses the mutant: the PR Checks job persists credentials" persist_467 "$WORK/jobs-mut-467/persisted.yml"
 
-# 9. The step that holds the result, run as the runner runs it: it fails.
-HOLDRUN_467="$WORK/hold-step-467.sh"
-wf_step_run "$PRV_467" "$HOLD_467" > "$HOLDRUN_467"
-expect 1 "the step that holds the result fails the job and says why" -- \
-  env OUT_PR_COMPLIANCE=success OUT_SHELLCHECK=failure OUT_YAML_LINT= bash "$HOLDRUN_467"
-expect_output "::error title=PR Checks::A check that reads the change did not pass: PR Compliance success, Shellcheck Adapters failure, Validate Workflow YAML not run."
-
+# 9. (The step that held the result of the checks that read the change is
+#    gone: item 3's rule holds each required check in its own step.)
+#
 # 10. The report step, run as the runner runs it, with a gh on PATH that logs
 #     every call: it must make none.
 REPORT_467="$WORK/report-step-467.sh"
-wf_step_run "$PRV_467" "Report the checks, and fail on a required one" > "$REPORT_467"
+wf_step_run "$PRV_467" "$REPORT_STEP_467" > "$REPORT_467"
 TOTAL=$((TOTAL + 1))
 if grep -q 'FAILED_REQUIRED' "$REPORT_467"; then
   [ -n "$VERBOSE" ] && printf '   ok   the report step is lifted out of pr-validation.yml\n'
@@ -4769,6 +4903,20 @@ expect_output "::error title=Work Unit Exists::Work Unit Exists FAILED: its step
 report_467 1 "a required check with no outcome at all counts as failed" OUT_EMPLOYEE_TRAILER=
 expect_output "::error title=Employee Trailer::Employee Trailer FAILED: its step did not run (outcome: none)"
 
+# Each of the nine, failed alone, from the table: a required one fails the
+# job under its own name, an advisory one only warns.
+for ROW_467 in "${ROWS_467[@]}"; do
+  IFS='|' read -r NAME_467 ID_467 KIND_467 <<< "$ROW_467"
+  if [ "$KIND_467" = required ]; then
+    report_467 1 "$NAME_467 failed: the PR Checks job fails and names it" "OUT_${ID_467^^}=failure"
+    expect_output "::error title=$NAME_467::$NAME_467 FAILED: its step's log in this job says why"
+    expect_output "::error title=PR Checks::Failed required checks: $NAME_467"
+  else
+    report_467 0 "$NAME_467 failed: the PR Checks job still passes, with a warning" "OUT_${ID_467^^}=failure"
+    expect_output "::warning title=$NAME_467::$NAME_467 (advisory, does not fail PR Checks) FAILED"
+  fi
+done
+
 TOTAL=$((TOTAL + 1))
 if [ ! -s "$GH_LOG_467" ]; then
   [ -n "$VERBOSE" ] && printf '   ok   the report step makes no API call, in any case above\n'
@@ -4820,6 +4968,19 @@ decide_467 false "an adopter's Pull Request that leaves the pin: the suites are 
 decide_467 true "an adopter's Pull Request that moves the pin: the suites run" "$BASE_467" "$PIN_467"
 decide_467 true "a base that cannot be read: the suites run" 0000000000000000000000000000000000000000 "$OWN_467"
 decide_467 true "no framework submodule located: the suites run" "$BASE_467" "$OWN_467" ""
+
+# The base moved the pin after the branch forked, and the branch did not
+# touch it (Code Reviewer, CR-467-07). The decision diffs from the merge base
+# (three dots), so the branch's own change is all it sees, and the suites are
+# skipped: the merge result's pin was tested on the Pull Request that moved
+# it. The same decision with two dots compares the base's tip with the
+# branch, sees the pin differ, and runs them: the case tells them apart.
+SIDE_467="$(git commit-tree "$BASE_467^{tree}" -p "$BASE_467" -m "a branch forked before the pin moved" < /dev/null)"
+DECIDE_TWO_DOTS_467="$WORK/decide-step-467-two-dots.sh"
+sed 's/\("[$]BASE_SHA[.][.]\)[.]\([$]HEAD_SHA"\)/\1\2/' "$DECIDE_467" > "$DECIDE_TWO_DOTS_467"
+decide_467 false "the base moved the pin, the branch did not: the suites are skipped" "$PIN_467" "$SIDE_467"
+decide_467 true "... and the decision with two dots runs them (the case tells them apart)" \
+  "$PIN_467" "$SIDE_467" ia-engineering "$DECIDE_TWO_DOTS_467"
 
 # A .gitmodules that says ignore = all hides a moved pin from a plain git
 # diff (Security Engineer, review of PR #586). The gitlink is written with
@@ -15615,6 +15776,69 @@ else
   printf '%s\n' "$SBP467_CALLS" | sed 's/^/        | /'
   FAILED=$((FAILED + 1))
 fi
+# The banner says what is written besides the target (CR-467-08): the
+# repository setting is still turned off when it is on.
+expect_output "Configuring branch protection on o/r for: develop only (--only); the other targets are read, not written. Automatic head-branch deletion is still turned off if it is on"
+sbp433_absent "the rest is read, not written" "--only: the banner does not say that nothing else is written"
+
+# --only names a branch that does not exist: the one target asked for cannot
+# be written, so the run stops, non-zero, before any write.
+sbp433_new only-missing
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_fix repos/o/r/branches/main/protection "$(sbp467_prot true)"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+expect 1 "--only develop where develop does not exist: the run refuses" -- \
+  env PATH="$SBP433_BIN:$PATH" SBP433_FIX="$SBP433_FIX" SBP433_OUT="$SBP433_OUT" bash "$SBP" o/r --only develop
+expect_output "--only develop, and branch 'develop' does not exist on o/r. Nothing was changed."
+sbp433_absent "Done." "--only develop where develop does not exist: the run does not say it is done"
+sbp433_no_write "--only develop where develop does not exist: nothing is written"
+# Without --only, a missing develop is still skipped, as before.
+sbp433_new missing-no-only
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_fix repos/o/r/branches/main/protection "$(sbp467_prot true)"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 0 "develop does not exist and no --only: the run completes"
+expect_output "-> develop: branch not found on remote, skipped."
+
+# A retired name tied to another app is a project's own check that shares
+# the name: it is kept (SEC-IAENG-467-07). One tied to GitHub Actions, to no
+# app, or listed in contexts alone is the framework's, and it is dropped. On
+# main and on the release/* ruleset. The oracle is the framework's five and
+# the kept PR Size, written out in jq's sort order.
+SBP467_WITH_SIZE='["Data Policy","Framework Validation","Hook Tests","PR Checks","PR Size","Script Tests"]'
+sbp433_new retire-foreign
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":true}'
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_fix repos/o/r/branches/main/protection '{
+  "required_status_checks": {"url": "u", "strict": true, "contexts_url": "u",
+    "contexts": ["PR Compliance", "PR Size", "Work Unit Exists", "Employee Trailer"],
+    "checks": [{"context": "PR Compliance", "app_id": 15368}, {"context": "PR Size", "app_id": 9999},
+      {"context": "Work Unit Exists", "app_id": null}]},
+  "enforce_admins": {"url": "u", "enabled": false},
+  "required_pull_request_reviews": {"url": "u", "dismiss_stale_reviews": true, "required_approving_review_count": 0},
+  "allow_force_pushes": {"enabled": false}, "allow_deletions": {"enabled": false}
+}'
+sbp433_fix repos/o/r/rulesets '[{"id": 7, "name": "release-branch-protection", "target": "branch", "source_type": "Repository", "source": "o/r", "enforcement": "active"}]'
+sbp433_fix repos/o/r/rulesets/7 '{"id": 7, "name": "release-branch-protection", "target": "branch", "source_type": "Repository",
+  "source": "o/r", "enforcement": "active", "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}],
+  "conditions": {"ref_name": {"include": ["refs/heads/release/*"], "exclude": []}},
+  "rules": [{"type": "deletion"}, {"type": "non_fast_forward"},
+    {"type": "pull_request", "parameters": {"required_approving_review_count": 0, "dismiss_stale_reviews_on_push": true}},
+    {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": true,
+      "required_status_checks": [{"context": "PR Size", "integration_id": 9999}, {"context": "PR Compliance", "integration_id": 15368},
+        {"context": "Shellcheck Adapters"}]}}]}'
+sbp433_run 0 "retired names tied to another app: the run completes"
+sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | .context] | sort' "$SBP467_WITH_SIZE" \
+  "main: PR Size tied to another app is kept; tied to GitHub Actions, to no app or in contexts alone, a retired name is dropped"
+sbp433_sent "$SBP433_MAIN" '[.required_status_checks.checks[] | select(.context == "PR Size") | .app_id]' '[9999]' \
+  "main: the kept PR Size keeps its app"
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | .context] | sort' \
+  "$SBP467_WITH_SIZE" "release/*: PR Size tied to another app is kept; tied to GitHub Actions or to no app, a retired name is dropped"
+sbp433_sent "$SBP433_RS" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context == "PR Size") | .integration_id]' \
+  '[9999]' "release/*: the kept PR Size keeps its app"
+expect_output "kept on main: required checks of its own: PR Size. retired on main, replaced by PR Checks: PR Compliance, Work Unit Exists, Employee Trailer"
+expect_output "kept on release/*: required checks of its own: PR Size. retired on release/*, replaced by PR Checks: PR Compliance, Shellcheck Adapters"
+
 sbp433_new only-unknown
 expect 1 "--only with a target it does not know: the run refuses" -- \
   env PATH="$SBP433_BIN:$PATH" SBP433_FIX="$SBP433_FIX" SBP433_OUT="$SBP433_OUT" bash "$SBP" o/r --only staging

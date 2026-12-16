@@ -25,14 +25,20 @@ name: IA Engineering - PR Validation
 # suite and stop counting), and a token that writes check runs, in a job that
 # runs the Pull Request's own scripts, could forge any required check.
 #
-# THE CHECKS THAT ONLY READ THE CHANGE RUN FIRST. PR Compliance reads the
-# event; shellcheck and the YAML parser read files and are isolated from their
-# configuration (SECURITY.md, Where the boundary is). They run before the
-# first step that executes a script from the Pull Request, and the step `Hold
-# the result of the checks that read the change` fails the job then and there
-# if one of them failed: a later step, which runs the change's own code,
-# cannot turn that failure back into a pass. The steps after it run all the
-# same (`if: !cancelled()`), so one run shows every result.
+# EVERY REQUIRED CHECK FAILS THE JOB IN ITS OWN STEP. No required step has
+# `continue-on-error`: when one fails, the runner records the job's failure at
+# that step, and no later step can undo it. A later step runs the change's own
+# code, and could otherwise reach the report step (through GITHUB_ENV,
+# BASH_ENV, GITHUB_PATH or a process left running) and make it pass. Every
+# advisory step has `continue-on-error` and runs after every required one.
+# Every check step runs unless the run was cancelled (`if: !cancelled()`), so
+# a failed step does not hide the result of the ones after it, and one run
+# shows every result. The checks that only read the change run first: PR
+# Compliance reads the event; shellcheck and the YAML parser read files and
+# are isolated from their configuration (SECURITY.md, Where the boundary is).
+# They run before the first step that executes a script from the Pull
+# Request. Adapters/scripts/tests/run.sh holds each check to its step, its
+# name and its kind (required or advisory), and holds this rule.
 #
 #   - PR Compliance: every PR must trace to a Work Unit and have a real,
 #     filled-in description (Templates/WORK_UNIT.md, Templates/PULL_REQUEST.md)
@@ -181,10 +187,11 @@ jobs:
           # Recorded, below).
           persist-credentials: false
 
-      # From here to `Hold the result of the checks that read the change`, no
-      # step executes a file of the Pull Request: these steps read it. Every
-      # step runs unless the run was cancelled, so a failed step does not hide
-      # the result of the ones after it.
+      # From here to `Validate YAML syntax`, no step executes a file of the
+      # Pull Request: these steps read it. Every step runs unless the run was
+      # cancelled, so a failed step does not hide the result of the ones after
+      # it. A required step has no continue-on-error: its failure is the
+      # job's, whatever a later step does.
       - name: Locate the framework
         id: locate
         if: ${{ !cancelled() }}
@@ -237,7 +244,6 @@ jobs:
       - name: Check the Work Unit reference and the PR description
         id: pr_compliance
         if: ${{ !cancelled() }}
-        continue-on-error: true
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
@@ -267,7 +273,6 @@ jobs:
       - name: Run shellcheck on git hooks and scripts
         id: shellcheck
         if: ${{ !cancelled() }}
-        continue-on-error: true
         run: |
           # shellcheck is preinstalled on GitHub-hosted ubuntu-latest runners —
           # no third-party action, no extra install step.
@@ -284,9 +289,14 @@ jobs:
           # the framework is the submodule ia-engineering/, Adapters/ is not
           # at the root, and listing it there found nothing: the zero-match
           # guard made this check red on every adopter Pull Request. There the
-          # files are the project's own tracked *.sh. The submodule is not
-          # checked out, and `git ls-files` does not list its files: the
-          # framework's shell is graded in the framework's own repository.
+          # files are the project's own tracked *.sh. `git ls-files` does not
+          # list the submodule's files, so the framework's shell is graded in
+          # the framework's own repository. The job does check the submodule
+          # out (submodules: recursive), so -x below can follow a project
+          # script's `source` into ia-engineering/: that file is read for
+          # context, its own findings are not reported, and only a file that
+          # does not parse is (SC1094). Without the submodule the same
+          # `source` was reported as not followed (SC1091).
           #
           # -x follows `source`, and -P SCRIPTDIR resolves each hook's
           # `# shellcheck source=lib.sh` directive relative to the hook's own
@@ -332,7 +342,6 @@ jobs:
       - name: Validate YAML syntax
         id: yaml_lint
         if: ${{ !cancelled() }}
-        continue-on-error: true
         run: |
           # DERIVED, like the shellcheck list. The two hard-coded directories
           # missed Adapters/ai-runtimes/claude-code/review-bot.yml, so the
@@ -381,27 +390,13 @@ jobs:
           echo "Parsed ${#YAML_FILES[@]} YAML files."
           exit "$fail"
 
-      # The job fails here, for good, when a check that only read the change
-      # failed or did not run. This step has no continue-on-error, so its
-      # failure is the job's whatever a later step does; a later step runs the
-      # Pull Request's own scripts, and could otherwise reach the report step
-      # (through GITHUB_ENV, BASH_ENV or GITHUB_PATH) and make it pass.
-      - name: Hold the result of the checks that read the change
-        if: ${{ !cancelled() && (steps.pr_compliance.outcome != 'success' || steps.shellcheck.outcome != 'success' || steps.yaml_lint.outcome != 'success') }}
-        env:
-          OUT_PR_COMPLIANCE: ${{ steps.pr_compliance.outcome }}
-          OUT_SHELLCHECK: ${{ steps.shellcheck.outcome }}
-          OUT_YAML_LINT: ${{ steps.yaml_lint.outcome }}
-        run: |
-          echo "::error title=PR Checks::A check that reads the change did not pass: PR Compliance ${OUT_PR_COMPLIANCE:-not run}, Shellcheck Adapters ${OUT_SHELLCHECK:-not run}, Validate Workflow YAML ${OUT_YAML_LINT:-not run}. The steps below still run, so this run shows every result."
-          exit 1
-
       # From here on, the steps run the Pull Request's own scripts: on an
-      # adopter, those of a moved pin or a changed .gitmodules too.
+      # adopter, those of a moved pin or a changed .gitmodules too. The three
+      # required ones come first, each without continue-on-error; the three
+      # advisory ones after them, each with it.
       - name: Resolve each commit's Work Unit trailer against the registry
         id: work_unit_exists
         if: ${{ !cancelled() }}
-        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -412,7 +407,6 @@ jobs:
       - name: Re-validate the Employee trailer on every commit in the PR
         id: employee_trailer
         if: ${{ !cancelled() }}
-        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -423,7 +417,6 @@ jobs:
       - name: Count changed lines outside generated files
         id: pr_size
         if: ${{ !cancelled() }}
-        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -489,10 +482,11 @@ jobs:
           # human, another runtime). It scans the merge-base diff's ADDED lines.
           "$SCRIPTS/check-inline-suppression.sh" "$BASE_SHA" "$HEAD_SHA"
 
-      # The verdict of the job. It runs unless the run was cancelled, and a
+      # The table of the job. It runs unless the run was cancelled, and a
       # check whose step did not run (an outcome of skipped, cancelled, or none
-      # at all) counts as failed. It calls no API: the job's own result is the
-      # required check.
+      # at all) counts as failed. A failed required step has already failed
+      # the job in its own step; this step names it, and fails too. It calls no
+      # API: the job's own result is the required check.
       - name: Report the checks, and fail on a required one
         if: ${{ !cancelled() }}
         env:
