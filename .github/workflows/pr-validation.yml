@@ -231,6 +231,10 @@ jobs:
           case "${FRAMEWORK_ROOT:-}" in
             "" | .) decide true "run: the framework's submodule could not be located" ;;
           esac
+          # An empty side would make git diff compare HEAD with itself.
+          if [ -z "${BASE_SHA:-}" ] || [ -z "${HEAD_SHA:-}" ]; then
+            decide true "run: the event names no base or head commit"
+          fi
           # Tree to tree, the gitlink is compared by its commit id: the diff
           # is empty exactly when the Pull Request leaves the pin where it was.
           git diff --quiet --ignore-submodules=none "$BASE_SHA...$HEAD_SHA" -- "$FRAMEWORK_ROOT"

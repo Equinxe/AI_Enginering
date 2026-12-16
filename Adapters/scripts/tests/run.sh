@@ -4968,6 +4968,11 @@ decide_467 false "an adopter's Pull Request that leaves the pin: the suites are 
 decide_467 true "an adopter's Pull Request that moves the pin: the suites run" "$BASE_467" "$PIN_467"
 decide_467 true "a base that cannot be read: the suites run" 0000000000000000000000000000000000000000 "$OWN_467"
 decide_467 true "no framework submodule located: the suites run" "$BASE_467" "$OWN_467" ""
+# An event that names no base or no head commit (QA, DEF-586-06). git fills
+# an empty side with HEAD, here the commit that moved the pin, and both diffs
+# below would read "pin not moved": the step must decide on the empty value.
+decide_467 true "an event with no base commit: the suites run" "" "$OWN_467"
+decide_467 true "an event with no head commit: the suites run" "$PIN_467" ""
 
 # The base moved the pin after the branch forked, and the branch did not
 # touch it (Code Reviewer, CR-467-07). The decision diffs from the merge base
@@ -15848,6 +15853,21 @@ if [ ! -s "$SBP433_OUT/calls" ]; then
   [ -n "$VERBOSE" ] && printf '   ok   --only with an unknown target: no call to GitHub is made\n'
 else
   printf '   FAIL --only with an unknown target: the script called gh; calls:\n'
+  sed 's/^/        | /' "$SBP433_OUT/calls"
+  FAILED=$((FAILED + 1))
+fi
+
+# A second --only is refused like a second repository (QA, DEF-586-05): the
+# last one must not win silently.
+sbp433_new only-twice
+expect 1 "--only given twice: the run refuses" -- \
+  env PATH="$SBP433_BIN:$PATH" SBP433_FIX="$SBP433_FIX" SBP433_OUT="$SBP433_OUT" bash "$SBP" o/r --only develop --only main
+expect_output "one --only only, not 'develop' and 'main'. Nothing was changed."
+TOTAL=$((TOTAL + 1))
+if [ ! -s "$SBP433_OUT/calls" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   --only given twice: no call to GitHub is made\n'
+else
+  printf '   FAIL --only given twice: the script called gh; calls:\n'
   sed 's/^/        | /' "$SBP433_OUT/calls"
   FAILED=$((FAILED + 1))
 fi

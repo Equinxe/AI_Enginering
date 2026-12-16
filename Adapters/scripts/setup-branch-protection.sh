@@ -101,7 +101,9 @@ ONLY=""
 REPO_ARG=""
 while [ $# -gt 0 ]; do
   case "$1:${2:-}" in
-    --only:main | --only:develop | --only:release) ONLY="$2"; shift 2 ;;
+    --only:main | --only:develop | --only:release)
+      [ -z "$ONLY" ] || { echo "setup-branch-protection.sh: one --only only, not '$ONLY' and '$2'. Nothing was changed." >&2; exit 1; }
+      ONLY="$2"; shift 2 ;;
     --only:*) echo "setup-branch-protection.sh: --only takes main, develop or release, not '${2:-}'. Nothing was changed." >&2; exit 1 ;;
     -*) echo "setup-branch-protection.sh: unknown option '$1'. Nothing was changed." >&2; exit 1 ;;
     *)

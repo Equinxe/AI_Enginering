@@ -458,6 +458,24 @@ git config --global core.longpaths true
 
 ---
 
+## AF. A Pull Request's `PR Checks` stays "Expected — Waiting for status to be reported"
+
+**Symptom.** The merge box lists `PR Checks` as "Expected — Waiting for status to be reported", and it never turns green or red. Re-running the checks does not change it. The mirror case: the Pull Request reports `PR Checks`, and the merge box waits in the same way on one or more of `PR Compliance`, `Work Unit Exists`, `Employee Trailer`, `Shellcheck Adapters`, `Validate Workflow YAML` and `PR Size`.
+
+**Cause.** WU-IAENG-467 (#559) changed the required names: `PR Checks` replaced those six, in `pr-validation.yml` and in the protection `setup-branch-protection.sh` writes. The names a Pull Request reports come from the workflow its run used. The names it waits on come from the protection of its base branch. GitHub waits on a required name that nothing reports, for ever: it cannot tell "not yet" from "never".
+- Waiting on `PR Checks`: the branch still carries the old workflow. Its last run was made before its base took the new one, or the repository's protection was changed before the branch merged its base. A re-run repeats that run, with the same workflow, so it reports the old names again.
+- Waiting on the old names: the branch carries the new workflow, and the protection of its base still requires the old names. It was not re-applied yet: for `develop` before the upgrade merges into it, for `main` and the `release/*` ruleset before the upgrade reaches them.
+
+**Remedy.** What the Pull Request's author does:
+- Waiting on `PR Checks`: merge the base branch into the Pull Request's branch and push (`git fetch origin`, `git merge origin/<base>`, `git push`). The new run uses the new workflow and reports `PR Checks`.
+- Waiting on the old names: change nothing on the branch. Ask whoever administers the repository to re-apply the protection of the base, in the order the release's changelog Notes give: `setup-branch-protection.sh --only develop` for `develop`; with no option for `main` and the `release/*` ruleset. The merge box then reads the `PR Checks` result already reported.
+
+To see what a branch requires (read-only): `gh api repos/<owner>/<repo>/branches/<branch>/protection/required_status_checks`, or `gh api repos/<owner>/<repo>/rules/branches/<branch>` for a branch a ruleset protects.
+
+**Prevention.** The changelog Notes of WU-IAENG-467 give the order: the protection of each branch changes just before the workflow change merges into it. `setup-branch-protection.sh` removes the six old names only in the write that requires `PR Checks`, and prints each one it removed (`retired on <branch>`). `Adapters/scripts/tests/run.sh` fails when a `REQUIRED_CHECKS` name is not the name of a job in an installed workflow, so the framework cannot ship a required name that nothing reports.
+
+---
+
 # Adding an Entry
 
 1. The Work Unit that fixes the incident adds the entry — same commit, or the fix is not complete (`Governance/CONTRIBUTING.md`, Section 7).
