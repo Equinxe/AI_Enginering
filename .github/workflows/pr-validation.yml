@@ -1,10 +1,30 @@
 name: IA Engineering - PR Validation
 
-# Eight checks, each mechanically enforcing something the framework already
-# documents instead of relying on a human or AI reviewer to remember it:
-#   - pr-compliance: every PR must trace to a Work Unit and have a real,
+# Nine short checks and two test suites, each mechanically enforcing something
+# the framework already documents instead of relying on a human or AI reviewer
+# to remember it.
+#
+# THE SHORT CHECKS RUN AS STEPS OF ONE JOB, `PR Checks` (WU-IAENG-467, issue
+# #559). They used to be one job each, and GitHub bills every job by the
+# started minute: nine jobs of 3 to 13 seconds cost nine minutes, and with the
+# two suites one run of this workflow billed sixteen. On a private adopter the
+# 2,000 free minutes of a month were gone in under two days, and once they are
+# spent GitHub starts no job at all, so nothing could merge.
+#
+# EACH CHECK STILL REPORTS UNDER ITS OWN NAME. Branch protection requires
+# checks by name (Adapters/scripts/setup-branch-protection.sh, REQUIRED_CHECKS),
+# and a required name that no workflow reports blocks every Pull Request for
+# ever. So the job's last step, `Report each check under its own name`, posts
+# one check run per check through the Checks API, named exactly as the job
+# used to be: the required names are unchanged, and no repository has to
+# change its branch protection. That step also writes the table of every
+# check and its result to the job summary, and names each failed check in an
+# error annotation. It needs `checks: write`, the one permission this job adds.
+#
+#   - PR Compliance: every PR must trace to a Work Unit and have a real,
 #     filled-in description (Templates/WORK_UNIT.md, Templates/PULL_REQUEST.md)
-# THE FOUR CHECKS BELOW ARE THIN WRAPPERS. Their logic lives in
+#
+# THE CHECKS BELOW ARE THIN WRAPPERS. Their logic lives in
 # Adapters/scripts/check-*.sh and is exercised by Adapters/scripts/tests/run.sh,
 # which the `script-tests` job runs. It used to live here, as 262 lines of
 # shell inside this file, and that had three costs: it ran on GitHub and
@@ -15,41 +35,50 @@ name: IA Engineering - PR Validation
 # diagnosing it needed a separate program to lift the run: block out of this
 # file so it could be executed at all.
 #
-#   - work-unit-exists: each commit's `Work Unit:` trailer resolves against
+#   - Work Unit Exists: each commit's `Work Unit:` trailer resolves against
 #     Registry/work-units.yml, rather than a format regex matching a string in
 #     the PR description — closing the gap Adapters/README.md listed under
-#     Planned since v0.0.9. Reads trailers, not prose: see the job for why
-#     both prose-based versions were wrong
-#   - employee-trailer: every non-merge commit in the PR carries a valid
+#     Planned since v0.0.9. Reads trailers, not prose
+#   - Employee Trailer: every non-merge commit in the PR carries a valid
 #     `Employee: <Name>` trailer, validated against Registry/employees.yml —
 #     a server-side backstop for Adapters/git-hooks/commit-msg, which is
 #     bypassable with --no-verify or by never installing the hook
 #     (Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline)
-#   - shellcheck-adapters: the git hooks and scripts we ship must actually be
+#   - Shellcheck Adapters: the git hooks and scripts we ship must actually be
 #     valid, warning-free shell (Standards/CODE_QUALITY_STANDARD.md applies to
 #     Adapters code exactly as it does to any other code); in an adopting
 #     project, the project's own tracked *.sh
-#   - yaml-lint: every YAML file we ship — workflows and the issue-template
-#     config alike — must at minimum parse. The file list is derived from
-#     git ls-files, not from two hard-coded directories, which is what used to
-#     leave ai-runtimes/claude-code/review-bot.yml unchecked while the claim
-#     said otherwise
-#   - hook-tests: the runtime hooks in Adapters/ai-runtimes/claude-code/hooks/
-#     still refuse what Standards/GIT_STANDARD.md forbids and still permit what
-#     it does not. Their correctness is behaviour, not structure, so neither
-#     shellcheck nor the validator can see it
-#   - pr-size: the PR changes at most 1,500 lines outside files marked
+#   - Validate Workflow YAML: every YAML file we ship — workflows and the
+#     issue-template config alike — must at minimum parse. The file list is
+#     derived from git ls-files, not from two hard-coded directories
+#   - PR Size: the PR changes at most 1,500 lines outside files marked
 #     `linguist-generated` in .gitattributes (Standards/PULL_REQUEST_STANDARD.md,
 #     Reviewability). Beyond that a PR is not reviewed, it is skimmed. The
 #     Director overrides by applying the `size/approved` label — a label, not
 #     body text, because applying one requires write permission on the
 #     repository and pasting a sentence does not
-#   - review-recorded: ADVISORY — surfaces whether a Code Reviewer decision was
-#     actually recorded on the PR (Workflows/CODE_REVIEW.md). It goes RED when
-#     none is found, but is not in required_status_checks.contexts, so it does
-#     not block the merge. Advisory here means "red does not block", not "green
-#     means nothing" — see the job for why exiting 0 either way made it
-#     indistinguishable from a passing gate.
+#   - Review Recorded (advisory), Risk Map (advisory), Inline Suppression
+#     (advisory): see below. An advisory check goes RED when it finds
+#     something and never makes the `PR Checks` job fail.
+#
+# THE TWO SUITES, Hook Tests and Script Tests, are jobs of their own, because
+# they take minutes and run side by side:
+#   - Hook Tests: the runtime hooks in Adapters/ai-runtimes/claude-code/hooks/
+#     still refuse what Standards/GIT_STANDARD.md forbids and still permit what
+#     it does not. Their correctness is behaviour, not structure, so neither
+#     shellcheck nor the validator can see it
+#   - Script Tests: Adapters/scripts/tests/run.sh, the behaviour suite of the
+#     check scripts above
+# They test the FRAMEWORK's hooks and scripts, not an adopting project's
+# product. So they run in the framework's own repository, and in an adopting
+# project only when the Pull Request moves the framework pin (the gitlink of
+# the submodule). Otherwise the job is skipped: a skipped job starts no runner
+# and bills nothing, and GitHub reports it as Success, so the required check
+# under its name is satisfied ("A job that is skipped will report its status
+# as Success. It will not prevent a pull request from merging, even if it is a
+# required check", GitHub Docs, Using conditions to control job execution).
+# The decision is the `PR Checks` step `Decide whether the framework's suites
+# run`; when it could not decide, they run.
 #
 # Install in a project that has imported IA Engineering as a submodule:
 #   ./ia-engineering/Adapters/scripts/install.sh
@@ -58,7 +87,8 @@ name: IA Engineering - PR Validation
 # Adapters", "Validate Workflow YAML", "Hook Tests", "Script Tests", "PR Size",
 # "Framework Validation" (from framework-validation.yml) and "Data Policy"
 # (from data-policy.yml) as required status checks in branch protection.
-# Adapters/scripts/setup-branch-protection.sh already sets all ten.
+# Adapters/scripts/setup-branch-protection.sh already sets all ten. The job
+# name "PR Checks" is not one of them and does not need to be.
 #
 # "Risk Map (advisory)" verifies the project's Risk Map and then reports the
 # highest change zone this Pull Request touches, requiring a RISK: record when
@@ -80,7 +110,9 @@ name: IA Engineering - PR Validation
 #
 # "Review Recorded (advisory)" is deliberately NOT required: it matches comment
 # text, which can be satisfied by pasting the block, so requiring it would buy
-# false confidence. Promoting it stays a Director decision (see the job).
+# false confidence. Promoting it stays a Director decision. Advisory here means
+# "red does not block", not "green means nothing": exiting 0 either way made it
+# indistinguishable from a passing gate.
 #
 # Scoped to PRs targeting a protected branch — main, develop, or release/*
 # (see `branches:` below). This workflow enforces the Git Standard's
@@ -101,12 +133,87 @@ on:
     # applying or removing it must re-run the check.
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
 
+# A newer event on the same Pull Request cancels the run it replaces: only the
+# latest run's result counts, and a cancelled job bills only what it used.
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
-  pr-compliance:
-    name: PR Compliance
+  checks:
+    name: PR Checks
     runs-on: ubuntu-latest
+    # The union of what the nine checks used to have, and `checks: write` to
+    # report each one under its name. Declaring the block sets every other
+    # scope to none: before, the jobs without a block had the repository's
+    # default token, which may be write-all.
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: write
+    outputs:
+      suites: ${{ steps.suites.outputs.run }}
     steps:
-      - name: Check for a Work Unit reference
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          # The checks run the PR's own scripts. None of them needs git
+          # credentials after the checkout, so the token that can write check
+          # runs is not left in .git/config for them.
+          persist-credentials: false
+
+      - name: Locate the framework
+        id: locate
+        run: |
+          set -euo pipefail
+          for candidate in . ia-engineering; do
+            if [ -x "$candidate/Adapters/scripts/check-work-units.sh" ]; then
+              echo "root=$candidate" >> "$GITHUB_OUTPUT"
+              echo "scripts=$candidate/Adapters/scripts" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::error::Could not locate Adapters/scripts/ (looked in . and ia-engineering/). If the framework is imported at another path, adjust this workflow's Locate step."
+          exit 1
+
+      - name: Decide whether the framework's suites run
+        id: suites
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FRAMEWORK_ROOT: ${{ steps.locate.outputs.root }}
+        run: |
+          # Prints run=true or run=false to GITHUB_OUTPUT. Anything it cannot
+          # establish counts as true: the suites then run and cost minutes,
+          # rather than being skipped, which GitHub would report as passing.
+          set -uo pipefail
+          decide() {
+            echo "run=$1" >> "$GITHUB_OUTPUT"
+            echo "Hook Tests and Script Tests: $2"
+            printf -- '- **Hook Tests**, **Script Tests**: %s\n' "$2" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          if git ls-files --error-unmatch Core/AI_MANIFEST.md Core/AGENT_CONDUCT.md > /dev/null 2>&1; then
+            decide true "run: this is the framework's own repository"
+          fi
+          case "${FRAMEWORK_ROOT:-}" in
+            "" | .) decide true "run: the framework's submodule could not be located" ;;
+          esac
+          # Tree to tree, the gitlink is compared by its commit id: the diff
+          # is empty exactly when the Pull Request leaves the pin where it was.
+          git diff --quiet --ignore-submodules=none "$BASE_SHA...$HEAD_SHA" -- "$FRAMEWORK_ROOT"
+          rc=$?
+          case "$rc" in
+            0) decide false "skipped: this Pull Request does not move the framework pin ($FRAMEWORK_ROOT)" ;;
+            1) decide true "run: this Pull Request moves the framework pin ($FRAMEWORK_ROOT)" ;;
+            *) decide true "run: whether this Pull Request moves the framework pin could not be read (git diff exit $rc)" ;;
+          esac
+
+      - name: Check the Work Unit reference and the PR description
+        id: pr_compliance
+        continue-on-error: true
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
@@ -121,10 +228,6 @@ jobs:
             exit 1
           fi
 
-      - name: Check the PR description is not empty or unfilled
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
           if [ -z "${PR_BODY// /}" ]; then
             echo "::error::PR description is empty. Per Templates/PULL_REQUEST.md, every PR must use the Pull Request template with 'What changed', 'Why', and 'How to test' filled in."
             exit 1
@@ -137,29 +240,9 @@ jobs:
 
           echo "PR description present and filled in."
 
-  work-unit-exists:
-    name: Work Unit Exists
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          submodules: recursive
-      - name: Locate the framework
-        id: locate
-        run: |
-          set -euo pipefail
-          for candidate in . ia-engineering; do
-            if [ -x "$candidate/Adapters/scripts/check-work-units.sh" ]; then
-              echo "scripts=$candidate/Adapters/scripts" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "::error::Could not locate Adapters/scripts/check-work-units.sh (looked in . and ia-engineering/). If the framework is imported at another path, adjust this workflow's Locate step."
-          exit 1
       - name: Resolve each commit's Work Unit trailer against the registry
+        id: work_unit_exists
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -167,29 +250,9 @@ jobs:
         run: |
           "$SCRIPTS/check-work-units.sh" "$BASE_SHA" "$HEAD_SHA"
 
-  employee-trailer:
-    name: Employee Trailer
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          submodules: recursive
-      - name: Locate the framework
-        id: locate
-        run: |
-          set -euo pipefail
-          for candidate in . ia-engineering; do
-            if [ -x "$candidate/Adapters/scripts/check-employee-trailers.sh" ]; then
-              echo "scripts=$candidate/Adapters/scripts" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "::error::Could not locate Adapters/scripts/check-employee-trailers.sh (looked in . and ia-engineering/). If the framework is imported at another path, adjust this workflow's Locate step."
-          exit 1
       - name: Re-validate the Employee trailer on every commit in the PR
+        id: employee_trailer
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -197,12 +260,9 @@ jobs:
         run: |
           "$SCRIPTS/check-employee-trailers.sh" "$BASE_SHA" "$HEAD_SHA"
 
-  shellcheck-adapters:
-    name: Shellcheck Adapters
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - name: Run shellcheck on git hooks and scripts
+        id: shellcheck
+        continue-on-error: true
         run: |
           # shellcheck is preinstalled on GitHub-hosted ubuntu-latest runners —
           # no third-party action, no extra install step.
@@ -264,12 +324,9 @@ jobs:
           shellcheck --version
           shellcheck --norc -x -P SCRIPTDIR "${SHELL_FILES[@]}"
 
-  yaml-lint:
-    name: Validate Workflow YAML
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - name: Validate YAML syntax
+        id: yaml_lint
+        continue-on-error: true
         run: |
           # DERIVED, like the shellcheck list. The two hard-coded directories
           # missed Adapters/ai-runtimes/claude-code/review-bot.yml, so the
@@ -318,30 +375,20 @@ jobs:
           echo "Parsed ${#YAML_FILES[@]} YAML files."
           exit "$fail"
 
-  review-recorded:
-    name: Review Recorded (advisory)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      - name: Locate the framework
-        id: locate
+      - name: Count changed lines outside generated files
+        id: pr_size
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          IAENG_PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          SCRIPTS: ${{ steps.locate.outputs.scripts }}
         run: |
-          set -euo pipefail
-          for candidate in . ia-engineering; do
-            if [ -x "$candidate/Adapters/scripts/check-review-recorded.sh" ]; then
-              echo "scripts=$candidate/Adapters/scripts" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "::error::Could not locate Adapters/scripts/check-review-recorded.sh (looked in . and ia-engineering/). If the framework is imported at another path, adjust this workflow's Locate step."
-          exit 1
+          "$SCRIPTS/check-pr-size.sh" "$BASE_SHA" "$HEAD_SHA"
+
       - name: Fetch the PR's review prose, then check for a recorded decision
+        id: review_recorded
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -362,29 +409,9 @@ jobs:
             *) echo "::error::The review-comment fetcher failed outright (exit $rc). Nothing was read, so nothing is established."; exit 1 ;;
           esac
 
-  risk-map:
-    name: Risk Map (advisory)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          submodules: recursive
-      - name: Locate the framework
-        id: locate
-        run: |
-          set -euo pipefail
-          for candidate in . ia-engineering; do
-            if [ -x "$candidate/Adapters/scripts/check-risk-map.sh" ]; then
-              echo "scripts=$candidate/Adapters/scripts" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "::error::Could not locate Adapters/scripts/check-risk-map.sh (looked in . and ia-engineering/)."
-          exit 1
       - name: Verify the map, then classify this change set
+        id: risk_map
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -397,29 +424,9 @@ jobs:
           "$SCRIPTS/check-risk-map.sh" .
           "$SCRIPTS/check-risk-map.sh" --range "$BASE_SHA" "$HEAD_SHA" .
 
-  inline-suppression:
-    name: Inline Suppression (advisory)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          submodules: recursive
-      - name: Locate the framework
-        id: locate
-        run: |
-          set -euo pipefail
-          for candidate in . ia-engineering; do
-            if [ -x "$candidate/Adapters/scripts/check-inline-suppression.sh" ]; then
-              echo "scripts=$candidate/Adapters/scripts" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "::error::Could not locate Adapters/scripts/check-inline-suppression.sh (looked in . and ia-engineering/)."
-          exit 1
       - name: Scan the added lines for inline suppression directives
+        id: inline_suppression
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -430,8 +437,96 @@ jobs:
           # human, another runtime). It scans the merge-base diff's ADDED lines.
           "$SCRIPTS/check-inline-suppression.sh" "$BASE_SHA" "$HEAD_SHA"
 
+      # Runs unless the run was cancelled, so a check whose step never ran (an
+      # earlier step failed) is reported as failed, never left unreported: a
+      # required name that is never reported blocks the merge with no reason
+      # shown. A cancelled run reports nothing; the run that replaced it does.
+      - name: Report each check under its own name
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUT_PR_COMPLIANCE: ${{ steps.pr_compliance.outcome }}
+          OUT_WORK_UNIT_EXISTS: ${{ steps.work_unit_exists.outcome }}
+          OUT_EMPLOYEE_TRAILER: ${{ steps.employee_trailer.outcome }}
+          OUT_SHELLCHECK: ${{ steps.shellcheck.outcome }}
+          OUT_YAML_LINT: ${{ steps.yaml_lint.outcome }}
+          OUT_PR_SIZE: ${{ steps.pr_size.outcome }}
+          OUT_REVIEW_RECORDED: ${{ steps.review_recorded.outcome }}
+          OUT_RISK_MAP: ${{ steps.risk_map.outcome }}
+          OUT_INLINE_SUPPRESSION: ${{ steps.inline_suppression.outcome }}
+        run: |
+          # A check run is created on the Pull Request's head commit, under
+          # the name the check had as a job of its own. A check run created
+          # with this job's token belongs to the GitHub Actions app, the app
+          # setup-branch-protection.sh ties the required checks to. The token
+          # of a Pull Request from a fork is read-only: there, no check run
+          # can be created, and this step says so.
+          set -uo pipefail
+          FAILED_REQUIRED=""
+          NOT_POSTED=""
+          {
+            echo "### PR Checks"
+            echo
+            echo "| Check | Kind | Result |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          report() {
+            local name="$1" kind="$2" outcome="$3" conclusion result
+            case "$outcome" in
+              success) conclusion=success; result="passed" ;;
+              failure) conclusion=failure; result="FAILED: read the step log in the PR Checks job" ;;
+              *) conclusion=failure; result="FAILED: not run (step outcome: ${outcome:-none}), an earlier step of the PR Checks job failed" ;;
+            esac
+            echo "| $name | $kind | $result |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$conclusion" = failure ]; then
+              if [ "$kind" = required ]; then
+                echo "::error title=$name::$name $result"
+                FAILED_REQUIRED="${FAILED_REQUIRED:+$FAILED_REQUIRED, }$name"
+              else
+                echo "::warning title=$name::$name (advisory, does not block the merge) $result"
+              fi
+            else
+              echo "$name: passed"
+            fi
+            if ! gh api --method POST "repos/$REPO/check-runs" \
+                -f "name=$name" -f "head_sha=$HEAD_SHA" -f status=completed \
+                -f "conclusion=$conclusion" -f "output[title]=$name: $result" \
+                -f "output[summary]=Run as a step of the PR Checks job: $RUN_URL" > /dev/null; then
+              NOT_POSTED="${NOT_POSTED:+$NOT_POSTED, }$name"
+            fi
+          }
+          report "PR Compliance" required "$OUT_PR_COMPLIANCE"
+          report "Work Unit Exists" required "$OUT_WORK_UNIT_EXISTS"
+          report "Employee Trailer" required "$OUT_EMPLOYEE_TRAILER"
+          report "Shellcheck Adapters" required "$OUT_SHELLCHECK"
+          report "Validate Workflow YAML" required "$OUT_YAML_LINT"
+          report "PR Size" required "$OUT_PR_SIZE"
+          report "Review Recorded (advisory)" advisory "$OUT_REVIEW_RECORDED"
+          report "Risk Map (advisory)" advisory "$OUT_RISK_MAP"
+          report "Inline Suppression (advisory)" advisory "$OUT_INLINE_SUPPRESSION"
+          rc=0
+          if [ -n "$NOT_POSTED" ]; then
+            echo "::error::Could not report these checks on the Pull Request: $NOT_POSTED. A required one among them is never reported, and the merge waits on it. A Pull Request from a fork gets a read-only token, which cannot create a check run."
+            printf '\n**Not reported on the Pull Request:** %s\n' "$NOT_POSTED" >> "$GITHUB_STEP_SUMMARY"
+            rc=1
+          fi
+          if [ -n "$FAILED_REQUIRED" ]; then
+            echo "::error::Failed required checks: $FAILED_REQUIRED"
+            printf '\n**Failed required checks:** %s\n' "$FAILED_REQUIRED" >> "$GITHUB_STEP_SUMMARY"
+            rc=1
+          fi
+          exit "$rc"
+
   script-tests:
     name: Script Tests
+    needs: checks
+    # Skipped (no runner, nothing billed, reported as Success) only when the
+    # PR Checks job decided so: in an adopting project, on a Pull Request that
+    # does not move the framework pin. An empty decision runs it.
+    if: ${{ !cancelled() && needs.checks.outputs.suites != 'false' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -458,6 +553,9 @@ jobs:
 
   hook-tests:
     name: Hook Tests
+    needs: checks
+    # Same gate as Script Tests, above.
+    if: ${{ !cancelled() && needs.checks.outputs.suites != 'false' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -487,36 +585,3 @@ jobs:
           # so a green check shows every case by name rather than only an exit
           # status (Adapters/README.md, the Check Convention).
           ./Adapters/ai-runtimes/claude-code/hooks/tests/run.sh --verbose
-
-  pr-size:
-    name: PR Size
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # Full history so the merge base is computable, and the head
-          # checkout's .gitattributes is what `git check-attr` reads.
-          fetch-depth: 0
-          submodules: recursive
-      - name: Locate the framework
-        id: locate
-        run: |
-          set -euo pipefail
-          for candidate in . ia-engineering; do
-            if [ -x "$candidate/Adapters/scripts/check-pr-size.sh" ]; then
-              echo "scripts=$candidate/Adapters/scripts" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "::error::Could not locate Adapters/scripts/check-pr-size.sh (looked in . and ia-engineering/). If the framework is imported at another path, adjust this workflow's Locate step."
-          exit 1
-      - name: Count changed lines outside generated files
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          IAENG_PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          SCRIPTS: ${{ steps.locate.outputs.scripts }}
-        run: |
-          "$SCRIPTS/check-pr-size.sh" "$BASE_SHA" "$HEAD_SHA"

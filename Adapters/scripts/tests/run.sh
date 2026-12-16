@@ -4093,17 +4093,18 @@ for WFP in "$SCRIPTS"/../github-actions/*.yml "$SCRIPTS"/../../.github/workflows
 done
 
 # Mutation cases: the shape of the develop workflow before the fix (the
-# review-recorded job without contents: read), and a workflow-level block
-# without it. The guard must reject both, or it could pass on anything.
+# review-recorded job without contents: read; since WU-IAENG-467 its step is in
+# the `checks` job), and a workflow-level block without it. The guard must
+# reject both, or it could pass on anything.
 mkdir -p "$WORK/wfp-mut"
-sed -E '/^  review-recorded:/,/^    steps:/{/contents: read/d}' "$SCRIPTS/../github-actions/pr-validation.yml" > "$WORK/wfp-mut/job-without-contents.yml"
+sed -E '/^  checks:/,/^    steps:/{/contents: read/d}' "$SCRIPTS/../github-actions/pr-validation.yml" > "$WORK/wfp-mut/job-without-contents.yml"
 printf 'permissions:\n  issues: read\n\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n' > "$WORK/wfp-mut/workflow-level-without-contents.yml"
 wfp_expect 1 "guard rejects the mutant: a job block without contents: read" "$WORK/wfp-mut/job-without-contents.yml"
 wfp_expect 1 "guard rejects the mutant: an inherited workflow block without contents: read" "$WORK/wfp-mut/workflow-level-without-contents.yml"
 # Counted whether it passes or fails (issue #275): it used to add to TOTAL
 # only on failure, so a green run reported one check fewer than a red one.
 TOTAL=$((TOTAL + 1))
-if [ "$(wfp_guard "$WORK/wfp-mut/job-without-contents.yml")" = "job review-recorded: checks out but its permissions lack contents: read" ]; then
+if [ "$(wfp_guard "$WORK/wfp-mut/job-without-contents.yml")" = "job checks: checks out but its permissions lack contents: read" ]; then
   [ -n "$VERBOSE" ] && printf '   ok   the guard names the offending job\n'
 else
   FAILED=$((FAILED + 1)); printf '   FAIL the guard names the offending job\n'
@@ -4339,6 +4340,328 @@ sed -E '/^[[:space:]]+submodules:/d' "$SCRIPTS/../github-actions/ci-build-test.y
 wf_sub_expect 1 "guard rejects the mutant: ci-build-test.yml without the submodule" "$WORK/wfs-mut/no-submodules.yml"
 expect_line "job build-test: looks for the framework under ia-engineering/ but its checkout does not fetch the submodule"
 cd "$CWD_466" || exit 1
+
+# ------ the installed CI is cheap on an adopter (WU-IAENG-467, issue #559) ---
+#
+# GitHub bills every job by the started minute. A push to an adopter's Pull
+# Request started fourteen jobs of the framework's, nine of them 3 to 13
+# seconds long, and billed about nineteen minutes: the 2,000 free minutes of a
+# month went in under two days. The nine short checks of pr-validation.yml now
+# run as steps of ONE job, `PR Checks`, which reports each under its old name
+# as a check run; Hook Tests and Script Tests are skipped on an adopter unless
+# the Pull Request moves the framework pin. The cases below hold
+#   - the number of jobs an adopter's push starts to MAX_JOBS_467, so the cost
+#     cannot creep back unnoticed;
+#   - every name branch protection requires to a workflow that reports it, so
+#     merging jobs can never leave a required check unreported;
+#   - the report step and the suites decision to their behaviour, run as the
+#     runner runs them, lifted out of the workflow (wf_step_run, above).
+
+section "installed CI is cheap on an adopter (WU-IAENG-467, #559)"
+
+CWD_467="$PWD"
+PRV_467="$SCRIPTS/../github-actions/pr-validation.yml"
+
+# The jobs a push to an adopter's Pull Request starts, in the four workflows
+# install.sh installs: PR Checks, Framework Validation, Data Policy and
+# Control Path Guard. Raising it is a decision about an adopter's bill: state
+# the new cost in the Pull Request that raises it.
+MAX_JOBS_467=4
+
+# The gate of the two suites, as the workflow writes it. A job with exactly
+# this condition starts only where the PR Checks job decided the suites run.
+GATE_467="$(cat <<'LITERAL'
+${{ !cancelled() && needs.checks.outputs.suites != 'false' }}
+LITERAL
+)"
+
+# installed_wf_467 — the workflows install.sh installs, one path per line,
+# derived from its install_file lines rather than listed here.
+installed_wf_467() {
+  grep -oE 'Adapters/github-actions/[A-Za-z0-9_.-]+\.yml' "$SCRIPTS/install.sh" | sort -u \
+    | sed "s#^Adapters/#$SCRIPTS/../#"
+}
+
+# jobs_started_467 <workflow...> — one line per job a push starts (every job
+# but those gated by GATE_467), then the count on the last line. Comments are
+# stripped first.
+jobs_started_467() {
+  local f
+  for f in "$@"; do
+    sed -E -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//' "$f"
+  done | awk -v gate="$GATE_467" '
+    function flush() { if (job != "" && cond != gate) { n++; print "job " job }; job = "" }
+    /^[A-Za-z]/ { if (injobs) flush(); injobs = ($0 ~ /^jobs:/); next }
+    injobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { flush(); job = $1; sub(/:$/, "", job); cond = ""; next }
+    injobs && /^    if:[[:space:]]/ { c = $0; sub(/^    if:[[:space:]]*/, "", c); sub(/[[:space:]]+$/, "", c); cond = c }
+    END { flush(); print n + 0 }
+  '
+}
+
+# jobs_expect_467 <description> <workflow...> — passes when the push starts
+# at most MAX_JOBS_467 jobs; prints the jobs it counted otherwise.
+jobs_expect_467() {
+  local desc="$1" out n
+  shift
+  out="$(jobs_started_467 "$@")"
+  n="$(printf '%s\n' "$out" | tail -n 1)"
+  TOTAL=$((TOTAL + 1))
+  if [ -n "$n" ] && [ "$n" -le "$MAX_JOBS_467" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s (%s jobs)\n' "$desc" "$n"
+    return 0
+  fi
+  FAILED=$((FAILED + 1))
+  printf '   FAIL %s: %s jobs, at most %s allowed\n' "$desc" "${n:-?}" "$MAX_JOBS_467"
+  printf '%s\n' "$out" | sed 's/^/        | /'
+  return 1
+}
+
+# unreported_467 <pr-validation> <workflow...> — each REQUIRED_CHECKS name no
+# workflow reports, one per line; returns 1 when there is one. A name is
+# reported by a job's own `name:` (a skipped job reports Success under it) or
+# by a `report "<name>" required` line of the PR Checks job.
+unreported_467() {
+  local prv="$1" req reported bad=0 f
+  shift
+  req="$(sed -n '/^REQUIRED_CHECKS=(/,/^)/p' "$SCRIPTS/setup-branch-protection.sh" | grep -oE '"[^"]+"' | tr -d '"')"
+  [ -n "$req" ] || { echo "REQUIRED_CHECKS could not be read"; return 1; }
+  reported="$(
+    for f in "$@"; do
+      sed -E -e '/^[[:space:]]*#/d' "$f" | sed -nE 's/^    name:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p'
+    done
+    sed -nE 's/^[[:space:]]*report "([^"]+)" required .*/\1/p' "$prv"
+  )"
+  while IFS= read -r c; do
+    if ! grep -qxF -- "$c" <<< "$reported"; then
+      echo "required but never reported: $c"; bad=1
+    fi
+  done <<< "$req"
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    if grep -qxF -- "$c" <<< "$req"; then
+      echo "reported as advisory but required: $c"; bad=1
+    fi
+  done < <(sed -nE 's/^[[:space:]]*report "([^"]+)" advisory .*/\1/p' "$prv")
+  return "$bad"
+}
+
+# unreported_expect_467 <expected-exit> <description> <pr-validation> <workflow...>
+unreported_expect_467() {
+  local want="$1" desc="$2" got
+  shift 2
+  TOTAL=$((TOTAL + 1))
+  LAST_OUTPUT="$(unreported_467 "$@" 2>&1)"
+  got=$?
+  if [ "$got" = "$want" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$desc"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$desc"
+  printf '        expected exit %s, got %s\n' "$want" "$got"
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+mapfile -t WF_467 < <(installed_wf_467)
+# The same list without pr-validation.yml, for a mutant to take its place.
+mapfile -t OTHER_WF_467 < <(installed_wf_467 | grep -v '/pr-validation\.yml$')
+TOTAL=$((TOTAL + 1))
+if [ "${#WF_467[@]}" -eq 4 ] && [ -f "${WF_467[0]}" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   install.sh installs four workflows, read from its install_file lines\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL install.sh installs four workflows, read from its install_file lines: found %s\n' "${#WF_467[@]}"
+fi
+
+# 1. The cost: at most MAX_JOBS_467 jobs per push, and the mutants that put a
+#    job back are refused.
+jobs_expect_467 "an adopter's push starts at most $MAX_JOBS_467 jobs of the installed workflows" "${WF_467[@]}"
+mkdir -p "$WORK/jobs-mut-467"
+sed -E '/^  hook-tests:/,/^    runs-on:/{/^    if:/d}' "$PRV_467" > "$WORK/jobs-mut-467/ungated-suite.yml"
+{ cat "$PRV_467"; printf '\n  another-check:\n    name: Another Check\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n'; } > "$WORK/jobs-mut-467/one-more-job.yml"
+for m in ungated-suite one-more-job; do
+  TOTAL=$((TOTAL + 1))
+  n="$(jobs_started_467 "$WORK/jobs-mut-467/$m.yml" "${OTHER_WF_467[@]}" 2>/dev/null | tail -n 1)"
+  if [ -n "$n" ] && [ "$n" -gt "$MAX_JOBS_467" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   the count refuses the mutant: %s (%s jobs)\n' "$m" "$n"
+  else
+    FAILED=$((FAILED + 1)); printf '   FAIL the count refuses the mutant: %s (%s jobs)\n' "$m" "${n:-?}"
+  fi
+done
+
+# 2. Every name branch protection requires is reported by some workflow, in
+#    the Adapter and in this repository's installed copy, and no advisory
+#    check is required.
+unreported_expect_467 0 "every REQUIRED_CHECKS name is reported by an installed workflow" "$PRV_467" "${WF_467[@]}"
+unreported_expect_467 0 "... and by this repository's installed copies" "$SCRIPTS/../../.github/workflows/pr-validation.yml" "$SCRIPTS"/../../.github/workflows/*.yml
+sed -E 's/report "PR Size" required/report "PR Size Check" required/' "$PRV_467" > "$WORK/jobs-mut-467/renamed-check.yml"
+unreported_expect_467 1 "a renamed check leaves its required name unreported, and is refused" "$WORK/jobs-mut-467/renamed-check.yml" "$WORK/jobs-mut-467/renamed-check.yml" "${OTHER_WF_467[@]}"
+expect_line "required but never reported: PR Size"
+sed -E 's/report "PR Size" required/report "PR Size" advisory/' "$PRV_467" > "$WORK/jobs-mut-467/demoted-check.yml"
+unreported_expect_467 1 "a required check reported as advisory is refused" "$WORK/jobs-mut-467/demoted-check.yml" "$WORK/jobs-mut-467/demoted-check.yml" "${OTHER_WF_467[@]}"
+expect_line "reported as advisory but required: PR Size"
+
+# 3. Every check step of the PR Checks job is reported, and none can fail the
+#    job by itself: as many `continue-on-error: true` steps as `report` lines.
+TOTAL=$((TOTAL + 1))
+COE_467="$(grep -cE '^        continue-on-error: true[[:space:]]*$' "$PRV_467")"
+REP_467="$(grep -cE '^[[:space:]]*report "[^"]+" (required|advisory) "[$]OUT_[A-Z_]+"$' "$PRV_467")"
+if [ "$COE_467" -eq 9 ] && [ "$REP_467" -eq 9 ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   the nine check steps each continue on error and are each reported\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL the nine check steps each continue on error and are each reported: %s steps, %s report lines\n' "$COE_467" "$REP_467"
+fi
+
+# 4. A newer push cancels the run it replaces, and a push to a protected
+#    branch is never cancelled by another.
+for f in pr-validation framework-validation data-policy ci-build-test; do
+  TOTAL=$((TOTAL + 1))
+  CC_467="$(sed -n '/^concurrency:/,/^[A-Za-z]/p' "$SCRIPTS/../github-actions/$f.yml")"
+  if grep -qE '^  cancel-in-progress: true$' <<< "$CC_467" \
+     && grep -qF 'github.event.pull_request.number' <<< "$CC_467" \
+     && { ! grep -qE '^  push:' "$SCRIPTS/../github-actions/$f.yml" || grep -qF 'github.run_id' <<< "$CC_467"; }; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s.yml: a newer event on the Pull Request cancels the run it replaces\n' "$f"
+  else
+    FAILED=$((FAILED + 1)); printf '   FAIL %s.yml: a newer event on the Pull Request cancels the run it replaces\n' "$f"
+  fi
+done
+
+# 5. The job holding the token that writes check runs leaves no credential in
+#    .git/config for the PR's own scripts.
+TOTAL=$((TOTAL + 1))
+if sed -n '/^  checks:/,/^  [a-z0-9-]*:$/p' "$PRV_467" | grep -qE '^          persist-credentials: false$'; then
+  [ -n "$VERBOSE" ] && printf '   ok   the PR Checks job checks out with persist-credentials: false\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL the PR Checks job checks out with persist-credentials: false\n'
+fi
+
+# 6. The report step, run as the runner runs it, against a fake gh that
+#    records each check run it is asked to create.
+REPORT_467="$WORK/report-step-467.sh"
+wf_step_run "$PRV_467" "Report each check under its own name" > "$REPORT_467"
+TOTAL=$((TOTAL + 1))
+if grep -q 'check-runs' "$REPORT_467"; then
+  [ -n "$VERBOSE" ] && printf '   ok   the report step is lifted out of pr-validation.yml\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL the report step could not be lifted out of pr-validation.yml\n'
+fi
+GH_STUB_467="$WORK/gh-stub-467"
+mkdir -p "$GH_STUB_467"
+cat > "$GH_STUB_467/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_LOG_467"
+exit "${GH_RC_467:-0}"
+STUB
+chmod +x "$GH_STUB_467/gh"
+
+# report_467 <expected-exit> <description> [NAME=value...] — the step with
+# every check passed, except what the arguments set. LAST_OUTPUT is the step's
+# output; the summary and the gh calls are left in SUMMARY_467 and GH_LOG_467.
+SUMMARY_467="$WORK/summary-467.md"
+GH_LOG_467="$WORK/gh-467.log"
+report_467() {
+  local want="$1" desc="$2"
+  shift 2
+  : > "$SUMMARY_467"
+  : > "$GH_LOG_467"
+  expect "$want" "$desc" -- env PATH="$GH_STUB_467:$PATH" GH_LOG_467="$GH_LOG_467" \
+    GITHUB_STEP_SUMMARY="$SUMMARY_467" REPO=owner/repo HEAD_SHA=0123abcd RUN_URL=https://example.invalid/run \
+    OUT_PR_COMPLIANCE=success OUT_WORK_UNIT_EXISTS=success OUT_EMPLOYEE_TRAILER=success \
+    OUT_SHELLCHECK=success OUT_YAML_LINT=success OUT_PR_SIZE=success \
+    OUT_REVIEW_RECORDED=success OUT_RISK_MAP=success OUT_INLINE_SUPPRESSION=success \
+    "$@" bash "$REPORT_467"
+}
+
+report_467 0 "every check passed: the PR Checks job passes"
+LAST_OUTPUT="$(grep -c 'check-runs' "$GH_LOG_467")"
+expect_line "9"
+LAST_OUTPUT="$(cat "$GH_LOG_467")"
+expect_output "repos/owner/repo/check-runs -f name=PR Compliance -f head_sha=0123abcd -f status=completed -f conclusion=success"
+expect_output "-f name=Inline Suppression (advisory)"
+LAST_OUTPUT="$(cat "$SUMMARY_467")"
+expect_line "| Shellcheck Adapters | required | passed |"
+
+report_467 1 "a required check failed: the PR Checks job fails" OUT_PR_SIZE=failure
+expect_output "::error title=PR Size::PR Size FAILED"
+expect_output "Failed required checks: PR Size"
+LAST_OUTPUT="$(cat "$SUMMARY_467")"
+expect_output "| PR Size | required | FAILED"
+expect_output "**Failed required checks:** PR Size"
+LAST_OUTPUT="$(cat "$GH_LOG_467")"
+expect_output "-f name=PR Size -f head_sha=0123abcd -f status=completed -f conclusion=failure"
+
+report_467 0 "only an advisory check failed: the PR Checks job still passes" OUT_RISK_MAP=failure OUT_REVIEW_RECORDED=failure
+expect_output "::warning title=Risk Map (advisory)::Risk Map (advisory) (advisory, does not block the merge) FAILED"
+LAST_OUTPUT="$(cat "$GH_LOG_467")"
+expect_output "-f name=Risk Map (advisory) -f head_sha=0123abcd -f status=completed -f conclusion=failure"
+
+report_467 1 "a required check whose step never ran is reported as failed, not left unreported" OUT_WORK_UNIT_EXISTS=skipped
+expect_output "::error title=Work Unit Exists::Work Unit Exists FAILED: not run (step outcome: skipped)"
+LAST_OUTPUT="$(cat "$GH_LOG_467")"
+expect_output "-f name=Work Unit Exists -f head_sha=0123abcd -f status=completed -f conclusion=failure"
+
+report_467 1 "a check run GitHub refuses to create fails the job and is named" GH_RC_467=1
+expect_output "Could not report these checks on the Pull Request: PR Compliance, Work Unit Exists"
+expect_output "A Pull Request from a fork gets a read-only token"
+
+# 7. The suites decision, run as the runner runs it: skipped only on an
+#    adopter whose Pull Request leaves the framework pin where it was.
+DECIDE_467="$WORK/decide-step-467.sh"
+wf_step_run "$PRV_467" "Decide whether the framework's suites run" > "$DECIDE_467"
+TOTAL=$((TOTAL + 1))
+if grep -q 'decide false' "$DECIDE_467"; then
+  [ -n "$VERBOSE" ] && printf '   ok   the suites decision is lifted out of pr-validation.yml\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL the suites decision could not be lifted out of pr-validation.yml\n'
+fi
+OUT_467="$WORK/gh-output-467"
+# decide_467 <expected run=> <description> <base> <head> [framework root]
+decide_467() {
+  local want="$1" desc="$2" base="$3" head="$4" root="${5-ia-engineering}"
+  : > "$OUT_467"
+  expect 0 "$desc" -- env GITHUB_OUTPUT="$OUT_467" GITHUB_STEP_SUMMARY="$WORK/decide-summary-467.md" \
+    BASE_SHA="$base" HEAD_SHA="$head" FRAMEWORK_ROOT="$root" bash "$DECIDE_467"
+  LAST_OUTPUT="$(cat "$OUT_467")"
+  expect_line "run=$want"
+}
+
+new_repo fw-467
+FW_467="$PWD"
+new_repo adopter-467
+git -c protocol.file.allow=always submodule add -q "$FW_467" ia-engineering >/dev/null 2>&1
+git commit -q -m "chore(adopt): add the framework"
+BASE_467="$(git rev-parse HEAD)"
+echo "a change of the project's own" > product.txt
+git add product.txt && git commit -q -m "feat: the project's own change"
+OWN_467="$(git rev-parse HEAD)"
+git -C "$FW_467" commit -q --allow-empty -m "a newer framework"
+git -C ia-engineering -c protocol.file.allow=always fetch -q origin && git -C ia-engineering checkout -q FETCH_HEAD
+git add ia-engineering && git commit -q -m "chore: move the framework pin"
+PIN_467="$(git rev-parse HEAD)"
+
+decide_467 false "an adopter's Pull Request that leaves the pin: the suites are skipped" "$BASE_467" "$OWN_467"
+decide_467 true "an adopter's Pull Request that moves the pin: the suites run" "$BASE_467" "$PIN_467"
+decide_467 true "a base that cannot be read: the suites run" 0000000000000000000000000000000000000000 "$OWN_467"
+decide_467 true "no framework submodule located: the suites run" "$BASE_467" "$OWN_467" ""
+cd "$FW_467" || exit 1
+mkdir -p Core
+printf '# AI Manifest\n' > Core/AI_MANIFEST.md
+printf '# Agent Conduct\n' > Core/AGENT_CONDUCT.md
+git add -A && git commit -q -m "the framework's own Core"
+decide_467 true "the framework's own repository: the suites run" "$(git rev-parse HEAD~1)" "$(git rev-parse HEAD)" .
+
+# 8. The two suites carry exactly that gate: a skipped job starts no runner,
+#    and GitHub reports it as Success under its required name.
+for j in script-tests hook-tests; do
+  TOTAL=$((TOTAL + 1))
+  if [ "$(sed -n "/^  $j:/,/^    runs-on:/p" "$PRV_467" | sed -nE 's/^    if:[[:space:]]*//p')" = "$GATE_467" ] \
+     && sed -n "/^  $j:/,/^    runs-on:/p" "$PRV_467" | grep -qE '^    needs: checks$'; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s needs the PR Checks job and carries its gate\n' "$j"
+  else
+    FAILED=$((FAILED + 1)); printf '   FAIL %s needs the PR Checks job and carries its gate\n' "$j"
+  fi
+done
+cd "$CWD_467" || exit 1
 
 # ------------------------------------- check-control-paths.sh (WU-IAENG-309) --
 

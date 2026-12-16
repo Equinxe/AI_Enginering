@@ -6,7 +6,7 @@
 #   - Standards/BRANCH_STANDARD.md — no direct push to protected branches
 #   - Workflows/CODE_REVIEW.md — a Pull Request must be reviewed before merge
 #   - Adapters/github-actions/pr-validation.yml and
-#     Adapters/github-actions/framework-validation.yml — their blocking jobs
+#     Adapters/github-actions/framework-validation.yml — their blocking checks
 #     (PR Compliance, Work Unit Exists, Employee Trailer, Shellcheck Adapters,
 #     Validate Workflow YAML, Hook Tests, Script Tests, PR Size, Framework
 #     Validation, Data Policy) become required status checks once this
@@ -118,6 +118,14 @@ fi
 # text, which is softer evidence than a native gate and can be satisfied by
 # pasting the block; making it required would buy false confidence. Promoting
 # it stays a Director decision, as its own job comment states.
+#
+# SIX OF THESE NAMES ARE NOT JOBS since WU-IAENG-467 (#559): they are steps of
+# pr-validation.yml's one `PR Checks` job, which posts a check run under each
+# name, so a repository's protection kept working when the jobs were merged.
+# A name here that no workflow reports blocks every Pull Request with no
+# reason shown, and Adapters/scripts/tests/run.sh fails when one is not
+# reported. Renaming one strands every repository whose protection still
+# requires the old name: this script only ever adds names (see below).
 REQUIRED_CHECKS=(
   "PR Compliance"
   "Work Unit Exists"
