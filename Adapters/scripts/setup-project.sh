@@ -278,5 +278,6 @@ echo ""
 echo "$ME: $N of $N steps done. Nothing was committed."
 echo "  Start a new Claude Code session in this project: it reads the hooks (.claude/settings.json)"
 echo "  and the skills (.claude/skills/) at session start. Then /create-project runs"
-echo "  Workflows/PROJECT_BOOTSTRAP.md, the adoption commit and CLAUDE.md included."
+echo "  Workflows/PROJECT_BOOTSTRAP.md: the adoption commit, which carries the minimal"
+echo "  CLAUDE.md step 1 wrote, then the contract Work Unit that completes it."
 exit 0
