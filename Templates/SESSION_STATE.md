@@ -23,7 +23,7 @@ So: `.ia-engineering/SESSION_STATE.md` is in `.gitignore` from the project's fir
 ## Reading order on resume
 
 1. `CLAUDE.md` — the contract.
-2. `.ia-engineering/SESSION_STATE.md` — where things actually stand. Read **before any other action**, not only when in doubt. If it does not exist, create it before doing anything else: run the framework's `Adapters/scripts/create-session-state.sh` from the project root, or copy the fenced block under **Template** below by hand.
+2. `.ia-engineering/SESSION_STATE.md` — where things actually stand. Read **before any other action**, not only when in doubt. If it does not exist, create it once `CLAUDE.md` exists, contract first, and before any other work: run the framework's `Adapters/scripts/create-session-state.sh` from the project root, or copy the fenced block under **Template** below by hand.
 3. Only then, the task.
 
 ## Cadence

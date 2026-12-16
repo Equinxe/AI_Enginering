@@ -31,7 +31,7 @@ An existing project that uses Claude Code usually has a `CLAUDE.md` already, hol
 
 **Who does it, and when.** The Main Agent dispatches the DevOps Engineer, through an Employee Brief (`Templates/EMPLOYEE_BRIEF.md`), to carry out steps 1 to 6 and make the commit. The Main Agent relays the Director's step 3 decisions. It never writes the file or signs the commit itself (`Core/MAIN_AGENT_CONDUCT.md`, Dispatch Discipline). Run the procedure after the adoption commit, and before any other commit. The adoption commit then holds none of the merge, and `HEAD` still holds the project's original instruction files, which step 5 compares against.
 
-1. **Keep one contract file, at the project root.** Claude Code reads project instructions from `CLAUDE.md` or `.claude/CLAUDE.md` ([memory documentation](https://code.claude.com/docs/en/memory)). The framework's session-start hook checks only the root `CLAUDE.md`.
+1. **Keep one contract file, at the project root.** Claude Code reads project instructions from `CLAUDE.md` or `.claude/CLAUDE.md` ([memory documentation](https://code.claude.com/docs/en/memory)). The framework's session-start hook and its installer take either one as the contract, whatever the letter case of its name, and the installer writes no second contract beside it.
    - If the project's file is `.claude/CLAUDE.md`, move it with `git mv .claude/CLAUDE.md CLAUDE.md`.
    - If the project has both files, merge `.claude/CLAUDE.md` into `CLAUDE.md` as well, then remove it with `git rm .claude/CLAUDE.md`.
 
