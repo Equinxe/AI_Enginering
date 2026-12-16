@@ -4109,6 +4109,237 @@ else
   FAILED=$((FAILED + 1)); printf '   FAIL the guard names the offending job\n'
 fi
 
+# ------ installed workflows on an adopter layout (WU-IAENG-466, issue #558) ---
+#
+# The installed CI was red on every Pull Request of an adopting project, and no
+# case above could see it: they read the workflows as text in THIS repository,
+# where Adapters/ is at the root. In an adopter the framework is the submodule
+# ia-engineering/, and
+#   - Build & Test checked out without the submodule, so the step that looks
+#     for resolve-stack.sh under ia-engineering/ found an empty directory;
+#   - Shellcheck Adapters listed Adapters/ at the root, found nothing, and
+#     failed on its own zero-match guard.
+# The cases below run the shipped steps' own shell, lifted out of the
+# installed workflows, in an adopter fixture (shellcheck stubbed: what is under
+# test is the listing, not shellcheck), and hold every job that looks for the
+# framework under ia-engineering/ to a checkout that fetches it.
+
+section "installed workflows on an adopter layout (WU-IAENG-466, #558)"
+
+# The sections after this one run where the one before it left the shell.
+CWD_466="$PWD"
+
+# wf_step_run <workflow> <step name> — the step's `run: |` block, de-indented,
+# as the runner executes it. Empty when the step or its run block is absent;
+# each caller checks for that, so a renamed step cannot pass vacuously.
+wf_step_run() {
+  awk -v want="$2" '
+    inrun {
+      if ($0 ~ /^[[:space:]]*$/) { print ""; next }
+      match($0, /^[[:space:]]*/)
+      if (RLENGTH <= key) exit
+      if (!ind) ind = RLENGTH
+      print substr($0, ind + 1)
+      next
+    }
+    found && /^[[:space:]]*- name: / { exit }
+    found && /^[[:space:]]*run: \|[[:space:]]*$/ { match($0, /^[[:space:]]*/); key = RLENGTH; inrun = 1; next }
+    /^[[:space:]]*- name: / {
+      n = $0; sub(/^[[:space:]]*- name: /, "", n)
+      if (n == want) found = 1
+    }
+  ' "$1"
+}
+
+# wf_sub_guard <workflow> — every job whose code names ia-engineering checks
+# out with `submodules:`; prints each offender and returns 1. Comments are
+# stripped first, as in wfp_guard.
+wf_sub_guard() {
+  sed -E -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//' "$1" | awk '
+    function flush() {
+      if (job != "" && names && !subs) {
+        print "job " job ": looks for the framework under ia-engineering/ but its checkout does not fetch the submodule"
+        bad = 1
+      }
+      job = ""
+    }
+    /^[A-Za-z]/ { if (injobs) flush(); injobs = ($0 ~ /^jobs:/); next }
+    injobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+      flush(); job = $1; sub(/:$/, "", job); names = 0; subs = 0; next
+    }
+    /ia-engineering/ { names = 1 }
+    /^[[:space:]]+submodules:[[:space:]]*(recursive|true)[[:space:]]*$/ { subs = 1 }
+    END { flush(); exit bad }
+  '
+}
+
+# wf_sub_expect <expected-exit> <description> <file> — like wfp_expect.
+wf_sub_expect() {
+  local want="$1" desc="$2" file="$3" got
+  TOTAL=$((TOTAL + 1))
+  LAST_OUTPUT="$(wf_sub_guard "$file" 2>&1)"
+  got=$?
+  if [ "$got" = "$want" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$desc"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$desc"
+  printf '        expected exit %s, got %s\n' "$want" "$got"
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# sc_files_466 — the files the stubbed shellcheck was asked to check, one per
+# line (its options dropped); empty when it was never asked.
+sc_files_466() {
+  [ -f "$SC_ARGS_466" ] || return 0
+  grep -vxE -- '--norc|-x|-P|SCRIPTDIR' "$SC_ARGS_466"
+}
+
+# The framework, as an adopter imports it: Core/ at its root (what the
+# Shellcheck Adapters step reads to tell the framework from an adopter) and
+# Adapters/.
+new_repo fw-466
+mkdir -p Core
+printf '# AI Manifest\n' > Core/AI_MANIFEST.md
+printf '# Agent Conduct\n' > Core/AGENT_CONDUCT.md
+cp -R "$SCRIPTS/.." ./Adapters
+git add -A && git commit -q -m "framework fixture"
+FW_466="$PWD"
+
+# The adopter: the framework as the submodule ia-engineering/, its workflows
+# installed as install.sh and the bootstrap copy them, committed.
+new_repo adopter-466
+# git's default, as on a runner, whatever this machine's global config says:
+# a non-ASCII path is listed quoted unless asked otherwise (case 2b).
+git config core.quotePath true
+git -c protocol.file.allow=always submodule add -q "$FW_466" ia-engineering >/dev/null 2>&1
+mkdir -p .github/workflows
+cp ia-engineering/Adapters/github-actions/pr-validation.yml ia-engineering/Adapters/github-actions/ci-build-test.yml .github/workflows/
+git add -A && git commit -q -m "chore(adopt): add the framework and its workflows"
+ADOPTER_466="$PWD"
+
+SC_STUB_466="$WORK/sc-stub-466"
+SC_ARGS_466="$WORK/sc-466.args"
+mkdir -p "$SC_STUB_466"
+# The stub records its arguments in the file SC_ARGS_466 names, which each
+# call below passes in its environment.
+cat > "$SC_STUB_466/shellcheck" <<'STUB'
+#!/usr/bin/env bash
+[ "${1:-}" = "--version" ] && { echo "shellcheck stub"; exit 0; }
+printf '%s\n' "$@" > "$SC_ARGS_466"
+STUB
+chmod +x "$SC_STUB_466/shellcheck"
+
+SC_RUN_466="$WORK/shellcheck-step-466.sh"
+wf_step_run .github/workflows/pr-validation.yml "Run shellcheck on git hooks and scripts" > "$SC_RUN_466"
+TOTAL=$((TOTAL + 1))
+if grep -q 'shellcheck --norc' "$SC_RUN_466"; then
+  [ -n "$VERBOSE" ] && printf '   ok   the Shellcheck Adapters step is lifted out of the installed pr-validation.yml\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL the Shellcheck Adapters step could not be lifted out of the installed pr-validation.yml\n'
+fi
+
+# 1. An adopter with no shell file of its own: nothing to check is a pass.
+rm -f "$SC_ARGS_466"
+expect 0 "Shellcheck Adapters passes on an adopter with no shell file of its own" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+expect_output "nothing to check"
+LAST_OUTPUT="$(sc_files_466)"
+TOTAL=$((TOTAL + 1))
+if [ -z "$LAST_OUTPUT" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   ... and asks shellcheck to check no file\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL ... and asks shellcheck to check no file\n'
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+fi
+
+# 2. An adopter with a script of its own: that script, and nothing of the
+#    framework's.
+mkdir -p tools
+printf '#!/usr/bin/env bash\necho build\n' > tools/build.sh
+git add tools/build.sh && git commit -q -m "chore: a script of the project's own"
+rm -f "$SC_ARGS_466"
+expect 0 "Shellcheck Adapters checks an adopter's own tracked script" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+LAST_OUTPUT="$(sc_files_466)"
+expect_line "tools/build.sh"
+TOTAL=$((TOTAL + 1))
+if ! grep -qE '^(ia-engineering|Adapters)/' <<< "$LAST_OUTPUT"; then
+  [ -n "$VERBOSE" ] && printf '   ok   ... and stays in the adopter: nothing under ia-engineering/ or Adapters/\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL ... and stays in the adopter: nothing under ia-engineering/ or Adapters/\n'
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+fi
+
+# 2b. A clean script whose name carries an accent reaches shellcheck under its
+#     real name. Listed without -z, git quoted it ("d\303\251ployer.sh"), a
+#     path that does not exist, and the job was red on a clean adopter.
+printf '#!/usr/bin/env bash\necho deploy\n' > déployer.sh
+git add déployer.sh && git commit -q -m "chore: a script with an accent in its name"
+rm -f "$SC_ARGS_466"
+expect 0 "Shellcheck Adapters checks an adopter's script whose name carries an accent" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+LAST_OUTPUT="$(sc_files_466)"
+expect_line "déployer.sh"
+SC_MISSING_466=""
+while IFS= read -r f; do
+  [ -n "$f" ] && [ ! -f "$f" ] && SC_MISSING_466="$SC_MISSING_466$f"$'\n'
+done <<< "$LAST_OUTPUT"
+TOTAL=$((TOTAL + 1))
+if [ -z "$LAST_OUTPUT" ] || [ -n "$SC_MISSING_466" ]; then
+  FAILED=$((FAILED + 1)); printf '   FAIL ... and every path handed to shellcheck is a file that exists\n'
+  printf '%s' "$SC_MISSING_466" | sed 's/^/        | missing: /'
+else
+  [ -n "$VERBOSE" ] && printf '   ok   ... and every path handed to shellcheck is a file that exists\n'
+fi
+
+# 3. The framework's own repository: its Adapters, the extensionless git hooks
+#    included, exactly as before.
+cd "$FW_466" || exit 1
+rm -f "$SC_ARGS_466"
+expect 0 "Shellcheck Adapters still checks the framework's Adapters in the framework's repository" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+LAST_OUTPUT="$(sc_files_466)"
+expect_line "Adapters/git-hooks/commit-msg"
+expect_line "Adapters/scripts/install.sh"
+
+# 4. The framework with no Adapters/ at all: the zero-match guard still holds.
+new_repo fw-466-empty
+mkdir -p Core
+printf '# AI Manifest\n' > Core/AI_MANIFEST.md
+printf '# Agent Conduct\n' > Core/AGENT_CONDUCT.md
+git add -A && git commit -q -m "a framework whose Adapters/ went missing"
+expect 1 "Shellcheck Adapters still refuses a framework repository with no shell file under Adapters/" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+expect_output "No shell files found under Adapters/"
+
+# 5. Build & Test: its stack step finds the framework once the submodule is
+#    fetched, and fails as every adopter Pull Request did when it is not.
+cd "$ADOPTER_466" || exit 1
+RS_RUN_466="$WORK/resolve-step-466.sh"
+wf_step_run .github/workflows/ci-build-test.yml "Resolve project stack" > "$RS_RUN_466"
+TOTAL=$((TOTAL + 1))
+if grep -q 'resolve-stack.sh' "$RS_RUN_466"; then
+  [ -n "$VERBOSE" ] && printf '   ok   the Resolve project stack step is lifted out of the installed ci-build-test.yml\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL the Resolve project stack step could not be lifted out of the installed ci-build-test.yml\n'
+fi
+: > "$WORK/gh-output-466"
+expect 0 "Build & Test resolves the stack in an adopter whose submodule is fetched" -- env GITHUB_OUTPUT="$WORK/gh-output-466" bash "$RS_RUN_466"
+LAST_OUTPUT="$(cat "$WORK/gh-output-466")"
+expect_line "stack=generic"
+git submodule deinit -q -f ia-engineering >/dev/null 2>&1
+expect 1 "... and cannot, as on every adopter Pull Request before, when the submodule is not fetched" -- env GITHUB_OUTPUT="$WORK/gh-output-466" bash "$RS_RUN_466"
+expect_output "Could not locate Adapters/scripts/resolve-stack.sh"
+
+# 6. So every job that looks for the framework under ia-engineering/ must
+#    fetch it: the Adapter workflows and this repository's installed copies.
+for WFS in "$SCRIPTS"/../github-actions/*.yml "$SCRIPTS"/../../.github/workflows/*.yml; do
+  wf_sub_expect 0 "${WFS#"$SCRIPTS"/../}: every job that looks under ia-engineering/ fetches the submodule" "$WFS"
+done
+mkdir -p "$WORK/wfs-mut"
+sed -E '/^[[:space:]]+submodules:/d' "$SCRIPTS/../github-actions/ci-build-test.yml" > "$WORK/wfs-mut/no-submodules.yml"
+wf_sub_expect 1 "guard rejects the mutant: ci-build-test.yml without the submodule" "$WORK/wfs-mut/no-submodules.yml"
+expect_line "job build-test: looks for the framework under ia-engineering/ but its checkout does not fetch the submodule"
+cd "$CWD_466" || exit 1
+
 # ------------------------------------- check-control-paths.sh (WU-IAENG-309) --
 
 CHECK_CP="$SCRIPTS/check-control-paths.sh"

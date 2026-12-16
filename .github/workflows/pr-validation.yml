@@ -27,7 +27,8 @@ name: IA Engineering - PR Validation
 #     (Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline)
 #   - shellcheck-adapters: the git hooks and scripts we ship must actually be
 #     valid, warning-free shell (Standards/CODE_QUALITY_STANDARD.md applies to
-#     Adapters code exactly as it does to any other code)
+#     Adapters code exactly as it does to any other code); in an adopting
+#     project, the project's own tracked *.sh
 #   - yaml-lint: every YAML file we ship — workflows and the issue-template
 #     config alike — must at minimum parse. The file list is derived from
 #     git ls-files, not from two hard-coded directories, which is what used to
@@ -212,22 +213,43 @@ jobs:
           # extended by whoever adds a directory is a check that silently
           # shrinks. `git ls-files` asks the repository instead.
           #
+          # WHOSE FILES depends on what this repository is (WU-IAENG-466,
+          # issue #558). In the framework's own repository, recognised by its
+          # Core/ at the root, they are its Adapters. In an adopting project
+          # the framework is the submodule ia-engineering/, Adapters/ is not
+          # at the root, and listing it there found nothing: the zero-match
+          # guard made this check red on every adopter Pull Request. There the
+          # files are the project's own tracked *.sh. The submodule is not
+          # checked out, and `git ls-files` does not list its files: the
+          # framework's shell is graded in the framework's own repository.
+          #
           # -x follows `source`, and -P SCRIPTDIR resolves each hook's
           # `# shellcheck source=lib.sh` directive relative to the hook's own
           # directory, so the shared lib.sh is checked in context rather than
           # reported as "not following" (SC1091).
           set -euo pipefail
-          mapfile -t SHELL_FILES < <(
-            {
-              git ls-files 'Adapters/**/*.sh' 'Adapters/*.sh'
-              # The git hooks are shell without a .sh extension: git requires
-              # the exact names commit-msg, pre-commit, pre-push.
-              git ls-files 'Adapters/git-hooks/*'
-            } | sort -u
-          )
-          if [ "${#SHELL_FILES[@]}" -eq 0 ]; then
-            echo "::error::No shell files found under Adapters/. The listing is derived from git ls-files; zero matches means the layout changed and this check would otherwise pass without examining anything."
-            exit 1
+          if git ls-files --error-unmatch Core/AI_MANIFEST.md Core/AGENT_CONDUCT.md > /dev/null 2>&1; then
+            mapfile -t SHELL_FILES < <(
+              {
+                git ls-files 'Adapters/**/*.sh' 'Adapters/*.sh'
+                # The git hooks are shell without a .sh extension: git
+                # requires the exact names commit-msg, pre-commit, pre-push.
+                git ls-files 'Adapters/git-hooks/*'
+              } | sort -u
+            )
+            if [ "${#SHELL_FILES[@]}" -eq 0 ]; then
+              echo "::error::No shell files found under Adapters/. The listing is derived from git ls-files; zero matches means the layout changed and this check would otherwise pass without examining anything."
+              exit 1
+            fi
+          else
+            # NUL-delimited: a project's script may have any name, and
+            # without -z git quotes one with a non-ASCII byte in it
+            # ("d\303\251ployer.sh"), a path shellcheck cannot open.
+            mapfile -d '' -t SHELL_FILES < <(git ls-files -z '*.sh' | sort -z -u)
+            if [ "${#SHELL_FILES[@]}" -eq 0 ]; then
+              echo "::notice::This project tracks no *.sh file of its own: nothing to check. The framework's shell is checked in the framework's repository."
+              exit 0
+            fi
           fi
           echo "Checking ${#SHELL_FILES[@]} shell files:"
           printf '  %s\n' "${SHELL_FILES[@]}"
