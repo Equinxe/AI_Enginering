@@ -9326,7 +9326,7 @@ new_repo boot-436-dotclaude
 mkdir -p .claude
 printf '# Our contract\n' > .claude/CLAUDE.md
 report_436 "a project whose contract is .claude/CLAUDE.md"
-expect_output "  CLAUDE.md              already present: merge the Template block"
+expect_output "  CLAUDE.md              not written, .claude/CLAUDE.md is the contract: merge the Template block"
 
 # Only <remote>/main itself is main on a remote. A remote branch named
 # feature/main is not.
@@ -16066,6 +16066,11 @@ git config core.autocrlf false
 cp -R "$SCRIPTS/.." ./Adapters
 cp -R "$SCRIPTS/../../Registry" ./Registry
 cp -R "$SCRIPTS/../../Templates" ./Templates
+# The documents the generated contract cites, so each path in it can be
+# resolved from the project root as a session would.
+cp -R "$SCRIPTS/../../Core" ./Core
+cp -R "$SCRIPTS/../../Standards" ./Standards
+cp -R "$SCRIPTS/../../Workflows" ./Workflows
 cp "$SCRIPTS/../../.gitattributes" ./.gitattributes
 for s468 in Adapters/ai-runtimes/generate-agents.sh \
             Adapters/ai-runtimes/claude-code/install-hooks.sh \
@@ -16084,8 +16089,9 @@ TODAY_468="$(LC_ALL=C date '+%d %B %Y')"
 TODAY_468="${TODAY_468#0}"
 BT_468=$'\x60'   # a backtick, kept out of quoted literals (SC2016)
 
-# project_468 <name> — a project as /ia-init finds it: git init, the framework
-# added as a submodule and staged, no commit yet. Leaves the shell inside it.
+# project_468 <name> [<framework path>] — a project as /ia-init finds it: git
+# init, the framework added as a submodule (at ia-engineering unless named)
+# and staged, no commit yet. Leaves the shell inside it.
 project_468() {
   rm -rf "${WORK:?}/$1"
   mkdir -p "$WORK/$1"
@@ -16095,7 +16101,26 @@ project_468() {
   git config user.name "Test Runner"
   git config commit.gpgsign false
   git config core.autocrlf false
-  git -c protocol.file.allow=always submodule add -q "$FW_468" ia-engineering >/dev/null 2>&1
+  git -c protocol.file.allow=always submodule add -q "$FW_468" "${2:-ia-engineering}" >/dev/null 2>&1
+}
+
+# unresolved_468 <framework path> — each framework path CLAUDE.md cites that
+# does not resolve from the project root, as a session reads it: a path under
+# <framework path> that is not there, or one cited bare (`Standards/...`),
+# whose first directory is the framework's. A placeholder (<runtime>) ends
+# the path; a project path (.ia-engineering/, .claude/) is not the framework's.
+unresolved_468() {
+  local t p
+  grep -o -- "${BT_468}[^${BT_468}]*${BT_468}" CLAUDE.md | tr -d "$BT_468" | sort -u |
+    while IFS= read -r t; do
+      p="${t#./}"
+      p="${p%%<*}"
+      case "$p" in */*) ;; *) continue ;; esac
+      case "$p" in
+        "$1"/*) [ -e "$p" ] || printf '%s\n' "$t" ;;
+        *) if [ -d "$1/${p%%/*}" ]; then printf '%s\n' "$t"; fi ;;
+      esac
+    done
 }
 
 # sums_468 — what a second run must leave as it is: both files, .gitignore,
@@ -16112,9 +16137,18 @@ project_468 "proj-468 new"
 expect 0 "a new project, no commit yet: the installation exits 0" -- bash "$CHAIN_468" node
 expect_output "+ CLAUDE.md"
 expect_output "+ $SS_468"
-expect_output "  CLAUDE.md              minimal, from Templates/PROJECT_CLAUDE.md: commit it with the adoption."
+expect_output "  CLAUDE.md              minimal, from Templates/PROJECT_CLAUDE.md: commit it with the files this run installed."
 expect_output "  SESSION_STATE.md       $SS_468, gitignored, never committed: keep Blocked On"
 expect 0 "CLAUDE.md is written at the project root" -- test -f CLAUDE.md
+# DEF-583-01: the block cites some framework documents bare; written as they
+# are, they resolve from the framework's root, not the project's.
+UNRESOLVED_468="$(unresolved_468 ia-engineering | paste -sd ' ' -)"
+expect 0 "... every framework path it cites resolves from the project root (unresolved: ${UNRESOLVED_468:-none})" -- \
+  test -z "$UNRESOLVED_468"
+expect 0 "... a framework path the block cites bare is written under the framework's path" -- \
+  grep -qF -- "${BT_468}ia-engineering/Standards/COMMIT_STANDARD.md${BT_468}" CLAUDE.md
+expect 0 "... a placeholder kept as it is, under the framework's path" -- \
+  grep -qF -- "${BT_468}ia-engineering/Adapters/ai-runtimes/<runtime>/${BT_468}" CLAUDE.md
 expect 0 "... its title is the project's name" -- test "$(head -n 1 CLAUDE.md)" = "# proj-468 new"
 expect 0 "... it says the project is governed by IA Engineering, and where the framework is" -- \
   grep -qxF -- "This project is governed by IA Engineering, imported at ${BT_468}ia-engineering/${BT_468}." CLAUDE.md
@@ -16146,7 +16180,7 @@ SUMS_468="$(sums_468)"
 expect 0 "a second run of the installation exits 0" -- bash "$CHAIN_468" node
 expect_output "= CLAUDE.md already exists: left as it is, byte for byte."
 expect_output "= $SS_468 already exists: left as it is, byte for byte."
-expect_output "  CLAUDE.md              minimal, from Templates/PROJECT_CLAUDE.md: commit it with the adoption."
+expect_output "  CLAUDE.md              minimal, from Templates/PROJECT_CLAUDE.md: commit it with the files this run installed."
 expect 0 "... and changes nothing: both files, .gitignore and git status as they were" -- \
   test "$(sums_468)" = "$SUMS_468"
 
@@ -16173,6 +16207,10 @@ mkdir -p .claude
 printf '# Our contract\n' > .claude/CLAUDE.md
 expect 0 "a project whose contract is .claude/CLAUDE.md: the installation exits 0" -- bash "$CHAIN_468" node
 expect_output "= CLAUDE.md not written: .claude/CLAUDE.md is this project's contract, left as it is."
+# DEF-583-03: the closing report names the file that is there, not a root one.
+expect_output "  CLAUDE.md              not written, .claude/CLAUDE.md is the contract: merge the Template block"
+expect_output "of Templates/PROJECT_CLAUDE.md into .claude/CLAUDE.md, never copy the block"
+expect 1 "... it is not told a root CLAUDE.md is present" -- grep -qF 'already present: merge' <<< "$LAST_OUTPUT"
 expect 1 "... no root CLAUDE.md is written beside it" -- test -e CLAUDE.md
 project_468 proj-468-agents
 printf '# Agents\n' > AGENTS.md
@@ -16180,6 +16218,91 @@ expect 0 "a project with an AGENTS.md and no CLAUDE.md: the installation exits 0
 expect_output "= CLAUDE.md not written: this project has an AGENTS.md"
 expect 1 "... no CLAUDE.md is written: Claude Code would stop reading AGENTS.md" -- test -e CLAUDE.md
 expect 0 "... the state file is written all the same" -- test -f "$SS_468"
+
+# An AGENTS.md below the root counts too, tracked or not yet added: a new
+# project's files are untracked until its first add.
+project_468 proj-468-nested
+mkdir -p docs
+printf '# Agents\n' > docs/AGENTS.md
+git add docs/AGENTS.md
+expect 0 "a project with a tracked docs/AGENTS.md: the bootstrap exits 0" -- bash "$BOOT_468" node
+expect_output "= CLAUDE.md not written: this project has an AGENTS.md (docs/AGENTS.md)"
+expect 1 "... no CLAUDE.md is written" -- test -e CLAUDE.md
+git rm -q --cached docs/AGENTS.md
+expect 0 "a project with a docs/AGENTS.md not yet tracked: the bootstrap exits 0" -- bash "$BOOT_468" node
+expect_output "= CLAUDE.md not written: this project has an AGENTS.md (docs/AGENTS.md)"
+expect 1 "... no CLAUDE.md is written" -- test -e CLAUDE.md
+
+# DEF-583-04: a contract named in another case is still the contract. On a
+# case-sensitive file system a second CLAUDE.md would be written beside it;
+# the two collide on a Windows or macOS checkout. Counted by listing, so the
+# check means the same on either kind of file system.
+claude_md_count_468() {
+  local f n=0
+  for f in * .*; do
+    case "$f" in [Cc][Ll][Aa][Uu][Dd][Ee].[Mm][Dd]) n=$((n + 1)) ;; esac
+  done
+  echo "$n"
+}
+project_468 proj-468-case
+printf '# Our contract, named in another case\n' > Claude.md
+CASE_468="$(cksum < Claude.md)"
+expect 0 "a project with a Claude.md: the bootstrap exits 0" -- bash "$BOOT_468" node
+expect_output "= Claude.md already exists: left as it is, byte for byte."
+expect 0 "... no second contract: one file named CLAUDE.md in any case" -- test "$(claude_md_count_468)" = 1
+expect 0 "... and Claude.md is byte-identical" -- test "$(cksum < Claude.md)" = "$CASE_468"
+project_468 proj-468-case-agents
+printf '# Agents\n' > Agents.md
+expect 0 "a project with an Agents.md: the bootstrap exits 0" -- bash "$BOOT_468" node
+expect_output "= CLAUDE.md not written: this project has an AGENTS.md (Agents.md)"
+expect 0 "... no CLAUDE.md in any case" -- test "$(claude_md_count_468)" = 0
+
+# --- the framework at another path: only its paths are rewritten ------------------
+# The review of PR #583: rewriting every "ia-engineering/" also rewrote the
+# project's own .ia-engineering/, so the contract sent each session to a
+# state file that does not exist.
+project_468 proj-468-vendor vendor/iae
+expect 0 "the framework at vendor/iae: the bootstrap exits 0" -- \
+  bash ./vendor/iae/Adapters/scripts/setup-project-bootstrap.sh node
+expect_output "+ CLAUDE.md"
+expect 0 "... the contract names the framework at its path" -- \
+  grep -qxF -- "This project is governed by IA Engineering, imported at ${BT_468}vendor/iae/${BT_468}." CLAUDE.md
+expect 0 "... the project's state file keeps its path" -- \
+  grep -qxF -- "2. ${BT_468}.ia-engineering/SESSION_STATE.md${BT_468} — where things actually stand." CLAUDE.md
+expect 0 "... and so does its glossary" -- \
+  grep -qF -- "Domain terms mean what ${BT_468}.ia-engineering/DOMAIN_GLOSSARY.md${BT_468} says they mean" CLAUDE.md
+expect 1 "... no framework path is left at ia-engineering/" -- grep -qE '(^|[^.])ia-engineering/' CLAUDE.md
+UNRESOLVED_468="$(unresolved_468 vendor/iae | paste -sd ' ' -)"
+expect 0 "... every framework path it cites resolves from the project root (unresolved: ${UNRESOLVED_468:-none})" -- \
+  test -z "$UNRESOLVED_468"
+
+# --- a CLAUDE.md that appears after the existence test is not overwritten ----------
+# The write is noclobber. A mktemp stand-in on PATH creates CLAUDE.md once
+# the contract step has begun (its header is in the run's output), which is
+# after the existence test and before the write.
+project_468 proj-468-race
+MKTEMP_468="$(command -v mktemp)"
+mkdir -p "$WORK/bin-468"
+cat > "$WORK/bin-468/mktemp" <<EOF
+#!/usr/bin/env bash
+if grep -qF -- '--- Project contract and state ---' "\$RACE_OUT_468" 2>/dev/null && [ ! -e CLAUDE.md ]; then
+  printf '# Written in the race\n' > CLAUDE.md
+fi
+exec "$MKTEMP_468" "\$@"
+EOF
+cat > "$WORK/race-468.sh" <<'EOF'
+#!/usr/bin/env bash
+bash ./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh node > "$RACE_OUT_468" 2>&1
+s=$?
+cat "$RACE_OUT_468"
+exit "$s"
+EOF
+chmod +x "$WORK/bin-468/mktemp" "$WORK/race-468.sh"
+expect 1 "a CLAUDE.md created between the existence test and the write: the bootstrap exits 1" -- \
+  env PATH="$WORK/bin-468:$PATH" RACE_OUT_468="$WORK/race-468.out" bash "$WORK/race-468.sh"
+expect_output "! CLAUDE.md not written: it exists now"
+expect 0 "... the file created in between is kept, byte for byte" -- \
+  test "$(cat CLAUDE.md)" = "# Written in the race"
 
 # --- --dry-run writes neither --------------------------------------------------------
 project_468 proj-468-dry
@@ -16191,12 +16314,25 @@ expect 1 "... and no state file" -- test -e "$SS_468"
 
 # --- fails closed: a template that is not what it fills ----------------------------
 project_468 proj-468-shape
-sed 's/^\[Name or role\.\] The Director/The Director/' ia-engineering/Templates/PROJECT_CLAUDE.md > "$WORK/claude-468.md"
-cp "$WORK/claude-468.md" ia-engineering/Templates/PROJECT_CLAUDE.md
+cp ia-engineering/Templates/PROJECT_CLAUDE.md "$WORK/claude-468-orig.md"
+sed 's/^\[Name or role\.\] The Director/The Director/' "$WORK/claude-468-orig.md" > ia-engineering/Templates/PROJECT_CLAUDE.md
 expect 1 "a template whose block changed shape: the bootstrap exits 1" -- bash "$BOOT_468" node
 expect_output "! CLAUDE.md not written:"
 expect_output "changed shape"
 expect 1 "... and writes no CLAUDE.md" -- test -e CLAUDE.md
+# A kept section renamed: the contract would ship without it.
+sed 's/^# Domain Glossary$/# Glossary/' "$WORK/claude-468-orig.md" > ia-engineering/Templates/PROJECT_CLAUDE.md
+expect 1 "a template whose kept section is renamed: the bootstrap exits 1" -- bash "$BOOT_468" node
+expect_output "changed shape"
+expect_output "the section: # Domain Glossary"
+expect 1 "... and writes no CLAUDE.md" -- test -e CLAUDE.md
+# A kept section twice: the contract would hold it twice.
+awk '$0 == "# Open Questions" { print "# Director"; print "" } { print }' "$WORK/claude-468-orig.md" \
+  > ia-engineering/Templates/PROJECT_CLAUDE.md
+expect 1 "a template that holds a kept section twice: the bootstrap exits 1" -- bash "$BOOT_468" node
+expect_output "the section: # Director"
+expect 1 "... and writes no CLAUDE.md" -- test -e CLAUDE.md
+cp "$WORK/claude-468-orig.md" ia-engineering/Templates/PROJECT_CLAUDE.md
 rm ia-engineering/Templates/PROJECT_CLAUDE.md
 expect 1 "a template missing: the bootstrap exits 1" -- bash "$BOOT_468" node
 expect_output "template not found"

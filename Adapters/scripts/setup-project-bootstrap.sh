@@ -36,7 +36,12 @@
 # CLAUDE.md and SESSION_STATE.md are NEVER overwritten, --force included: an
 # existing one is left byte for byte, and one line says so. No CLAUDE.md is
 # written beside a .claude/CLAUDE.md, or where an AGENTS.md would stop being
-# read. Neither is in --check: session start reports a missing one.
+# read, whatever the case of either name. Neither is in --check: session start
+# reports a missing one.
+#
+# Run from a framework that is not inside the project, it exits 1, --dry-run
+# included: CLAUDE.md names the framework by its path from the project root,
+# so it is not written, and the run says why.
 #
 # Still not installed here, deliberately: branch protection. It mutates shared
 # repository settings through the GitHub API and needs an authenticated `gh`;
@@ -552,14 +557,17 @@ echo
 #
 #    CLAUDE.md is MINIMAL, not a page of placeholders: the sections of the
 #    template's block that need no answer about the project (Framework, Main
-#    Agent, Working Method, Director, Domain Glossary), word for word, with the
-#    framework's path from the project root, and a To Complete section that
-#    names every other section of the block. The contract Work Unit
-#    (Workflows/ONBOARDING.md Step 1 item 2) writes those and deletes To
-#    Complete. Five whole lines of the block are replaced, the title and four
-#    holding a bracketed field; if the block no longer holds one of them, or
-#    one of the kept sections, nothing is written and the run fails, as
-#    create-session-state.sh does for its two lines.
+#    Agent, Working Method, Director, Domain Glossary), word for word but for
+#    one thing: every framework path is written under the framework's path
+#    from the project root, a bare one (`Standards/...`) included, so each
+#    resolves from there; the project's own .ia-engineering/ is never
+#    rewritten. Then a To Complete section that names every other section of
+#    the block. The contract Work Unit (Workflows/ONBOARDING.md Step 1 item 2)
+#    writes those and deletes To Complete. Five whole lines of the block are
+#    replaced, the title and four holding a bracketed field; if the block no
+#    longer holds each of them, and each kept section, exactly once, nothing
+#    is written and the run fails, as create-session-state.sh does for its
+#    two lines.
 #
 #    NEVER OVERWRITTEN, --force included: a project mid-work holds its own
 #    contract and its own state. An existing file is left byte for byte and
@@ -623,10 +631,22 @@ claude_md_content() {
     O5='`Adapters/ai-runtimes/<runtime>/`]. In every fresh clone, and on every' \
     N5='`Adapters/ai-runtimes/<runtime>/`. In every fresh clone, and on every' \
     FW="$FW_REL" awk '
-      function lit(s, a, b,   r, i) {
+      # fwpath — each framework path in s, written under the framework path
+      # from the project root: "ia-engineering/" after neither "." nor a name
+      # character (".ia-engineering/" is the project'"'"'s own directory, never
+      # rewritten), and a framework directory cited bare just after a backtick
+      # (`Standards/...`), which does not resolve from the project root. The
+      # leading space lets a path at the start of the line match too.
+      function fwpath(s,   r, m) {
         r = ""
-        while ((i = index(s, a)) > 0) { r = r substr(s, 1, i - 1) b; s = substr(s, i + length(a)) }
-        return r s
+        s = " " s
+        while (match(s, /[^.A-Za-z0-9_-]ia-engineering\/|`(Adapters|Core|Standards|Templates|Workflows)\//)) {
+          m = substr(s, RSTART, RLENGTH)
+          r = r substr(s, 1, RSTART) fw "/"
+          if (m !~ /ia-engineering\/$/) r = r substr(m, 2)
+          s = substr(s, RSTART + RLENGTH)
+        }
+        return substr(r s, 2)
       }
       BEGIN {
         nk = split("Framework|Main Agent|Working Method|Director|Domain Glossary", kn, "|")
@@ -640,18 +660,15 @@ claude_md_content() {
           h++
           name = substr(line, 3)
           if (h == 1) sec = ""
-          else { sec = name; if (name in keep) seen[name] = 1; else todo[++nt] = name }
+          else { sec = name; if (name in keep) seen[name]++; else todo[++nt] = name }
         }
         for (i = 1; i <= 5; i++) if (line == ENVIRON["O" i]) { line = ENVIRON["N" i]; hit[i]++ }
-        if (h == 1 || (sec in keep)) {
-          if (fw != "ia-engineering") line = lit(line, "ia-engineering/", fw "/")
-          out[++no] = line
-        }
+        if (h == 1 || (sec in keep)) out[++no] = fwpath(line)
       }
       END {
         bad = ""
         for (i = 1; i <= 5; i++) if (hit[i] != 1) bad = bad "\n  the line: " ENVIRON["O" i]
-        for (i = 1; i <= nk; i++) if (!(kn[i] in seen)) bad = bad "\n  the section: # " kn[i]
+        for (i = 1; i <= nk; i++) if (seen[kn[i]] != 1) bad = bad "\n  the section: # " kn[i]
         if (bad != "") { print "the block of the template changed shape; it no longer holds, once:" bad > "/dev/stderr"; exit 3 }
         for (i = 1; i <= no; i++) print out[i]
         print "# To Complete"
@@ -675,23 +692,48 @@ claude_md_content() {
   CLAUDE_FAIL=""
 }
 
+# found_ci <path> — the entry at <path>, whatever the case of its file name,
+# printed as it is named; nothing when there is none. On a case-sensitive file
+# system Claude.md is not CLAUDE.md to `[ -e ]`, yet a project with one must
+# not get a second contract beside it: the two collide on a Windows or macOS
+# checkout. The exact name is still tested last, link or dangling link
+# included, so this only widens what counts as present.
+found_ci() {
+  local d b hit
+  d="$(dirname -- "$1")"
+  b="$(basename -- "$1")"
+  hit="$(
+    shopt -s nocaseglob nullglob
+    set -- "$d"/["${b:0:1}"]"${b:1}"
+    if [ "$#" -gt 0 ]; then printf '%s' "${1#./}"; fi
+  )"
+  if [ -z "$hit" ] && { [ -e "$1" ] || [ -L "$1" ]; }; then hit="$1"; fi
+  [ -n "$hit" ] && printf '%s\n' "$hit"
+}
+
 CLAUDE_NOTE=""
 AGENTS_FOUND=""
 for a in AGENTS.md .claude/AGENTS.md; do
-  if [ -e "$a" ] && [ -z "$AGENTS_FOUND" ]; then AGENTS_FOUND="$a"; fi
+  if [ -z "$AGENTS_FOUND" ]; then AGENTS_FOUND="$(found_ci "$a" || true)"; fi
 done
+# An AGENTS.md below the root, tracked or not yet (a new project before its
+# first add), in any case; the framework's own files are not the project's.
 if [ -z "$AGENTS_FOUND" ]; then
-  AGENTS_FOUND="$(git ls-files -- 'AGENTS.md' '*/AGENTS.md' 2>/dev/null | head -n 1 || true)"
+  AGENTS_SPEC=(':(icase)AGENTS.md' ':(icase)*/AGENTS.md')
+  case "$FW_REL" in .|..|../*) ;; *) AGENTS_SPEC+=(":(exclude)$FW_REL") ;; esac
+  AGENTS_FOUND="$(git ls-files --cached --others --exclude-standard -- "${AGENTS_SPEC[@]}" 2>/dev/null | head -n 1 || true)"
 fi
-if [ -e "$CLAUDE_FILE" ] || [ -L "$CLAUDE_FILE" ]; then
+CLAUDE_FOUND="$(found_ci "$CLAUDE_FILE" || true)"
+DOT_CLAUDE_FOUND="$(found_ci .claude/CLAUDE.md || true)"
+if [ -n "$CLAUDE_FOUND" ]; then
   CLAUDE_NOTE=own
-  if awk -v m="$CONTRACT_MARK" '{ sub(/\r$/, "") } $0 == m { f = 1; exit } END { exit !f }' "$CLAUDE_FILE" 2>/dev/null; then
+  if awk -v m="$CONTRACT_MARK" '{ sub(/\r$/, "") } $0 == m { f = 1; exit } END { exit !f }' "$CLAUDE_FOUND" 2>/dev/null; then
     CLAUDE_NOTE=minimal
   fi
-  echo "  = $CLAUDE_FILE already exists: left as it is, byte for byte."
-elif [ -e .claude/CLAUDE.md ] || [ -L .claude/CLAUDE.md ]; then
-  CLAUDE_NOTE=own
-  echo "  = $CLAUDE_FILE not written: .claude/CLAUDE.md is this project's contract, left as it is."
+  echo "  = $CLAUDE_FOUND already exists: left as it is, byte for byte."
+elif [ -n "$DOT_CLAUDE_FOUND" ]; then
+  CLAUDE_NOTE=dotclaude
+  echo "  = $CLAUDE_FILE not written: $DOT_CLAUDE_FOUND is this project's contract, left as it is."
 elif [ -n "$AGENTS_FOUND" ]; then
   CLAUDE_NOTE=agents
   echo "  = $CLAUDE_FILE not written: this project has an AGENTS.md ($AGENTS_FOUND), which Claude Code stops reading once a CLAUDE.md exists."
@@ -816,6 +858,11 @@ case "$CLAUDE_NOTE" in
     echo "  CLAUDE.md              already present: merge the Template block of Templates/PROJECT_CLAUDE.md"
     echo "                         into it, never copy the block over it (that file's section \"A project"
     echo "                         that already has a CLAUDE.md\"; Workflows/ONBOARDING.md Step 1 item 2)" ;;
+  dotclaude)
+    echo "  CLAUDE.md              not written, $DOT_CLAUDE_FOUND is the contract: merge the Template block"
+    echo "                         of Templates/PROJECT_CLAUDE.md into $DOT_CLAUDE_FOUND, never copy the block"
+    echo "                         over it (that file's section \"A project that already has a CLAUDE.md\";"
+    echo "                         Workflows/ONBOARDING.md Step 1 item 2)" ;;
   agents)
     echo "  CLAUDE.md              not written, the project has an AGENTS.md: the contract Work Unit writes"
     echo "                         it and imports each AGENTS.md (Templates/PROJECT_CLAUDE.md, A project with"
@@ -824,7 +871,7 @@ case "$CLAUDE_NOTE" in
     echo "  CLAUDE.md              NOT written (the ! line above says why): fix the cause, then run this"
     echo "                         script again; it writes what is missing and overwrites nothing" ;;
   *)
-    echo "  CLAUDE.md              minimal, from Templates/PROJECT_CLAUDE.md: commit it with the adoption."
+    echo "  CLAUDE.md              minimal, from Templates/PROJECT_CLAUDE.md: commit it with the files this run installed."
     echo "                         The contract Work Unit completes it as its To Complete section says,"
     echo "                         before Onboarding Step 4 (Workflows/ONBOARDING.md Step 1 item 2)" ;;
 esac
