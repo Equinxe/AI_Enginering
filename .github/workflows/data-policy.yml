@@ -35,6 +35,12 @@ on:
   push:
     branches: [main, develop]
 
+# A newer event on the same Pull Request cancels the run it replaces (WU-IAENG-467).
+# A push to main or develop is never cancelled: each run is a group of its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   data-policy:
     name: Data Policy

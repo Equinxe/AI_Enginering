@@ -63,6 +63,11 @@ on:
     branches: [main, develop]
     types: [opened, edited, synchronize, reopened]
 
+# A newer event on the same Pull Request cancels the run it replaces (WU-IAENG-467).
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
     name: Build & Test

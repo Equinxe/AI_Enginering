@@ -125,7 +125,7 @@ Project-specific incidents belong in the project's own catalog (a `TROUBLESHOOTI
 
 **Remedy.** Validate **every** line beginning `Employee: `; refuse more than one `Work Unit:` line at column 0 (One Work Unit = One Commit makes a second claim malformed, not ambiguous).
 
-**Prevention.** Rule 3 in `commit-msg`, mirrored in the `Work Unit Exists` job and in `release.sh` (a multi-claim commit gets no verdict). Quoted examples are indented — the hook's rejection text says so.
+**Prevention.** Rule 3 in `commit-msg`, mirrored in the `Work Unit Exists` check and in `release.sh` (a multi-claim commit gets no verdict). Quoted examples are indented — the hook's rejection text says so.
 
 ---
 
@@ -257,7 +257,7 @@ The same applies to `--body` on `gh pr create` and `gh pr comment`; `--body-file
 
 ## S. A CI-only tool was never run locally
 
-**Symptom.** Every local check is green; the `Shellcheck Adapters` job fails on the first CI run — or, on a stacked Pull Request whose base is not a protected branch, does not run at all, so the failure waits for the retarget.
+**Symptom.** Every local check is green; the `Shellcheck Adapters` check fails on the first CI run — or, on a stacked Pull Request whose base is not a protected branch, does not run at all, so the failure waits for the retarget.
 
 **Cause.** The tool was not installed on the developer machine, and "no output" from a tool that is absent reads like a pass. On a stacked branch there is additionally no CI signal until the base changes.
 
@@ -418,7 +418,7 @@ Do **not** use `git reset --hard origin/develop` or `git push --force`: both are
 
 ## AD. On a private repository on GitHub Free, GitHub refuses branch protection and nothing requires the checks
 
-**Symptom.** `setup-branch-protection.sh` stops with `GitHub refuses branch protection and rulesets on <owner>/<repo>`, after GitHub answered HTTP 403 `Upgrade to GitHub Pro or make this repository public to enable this feature.` Or, where the script never ran, a Pull Request whose `Employee Trailer` or `Work Unit Exists` check is red can still be merged.
+**Symptom.** `setup-branch-protection.sh` stops with `GitHub refuses branch protection and rulesets on <owner>/<repo>`, after GitHub answered HTTP 403 `Upgrade to GitHub Pro or make this repository public to enable this feature.` Or, where the script never ran, a Pull Request whose `PR Checks` check is red (its `Employee Trailer` or `Work Unit Exists` step failed, for example) can still be merged.
 
 **Cause.** GitHub offers branch protection and rulesets on a private repository only with a paid plan. The REST docs (*Branch protection*) say: "Protected branches are available in public repositories with GitHub Free and GitHub Free for organizations, and in public and private repositories with GitHub Pro, GitHub Team, GitHub Enterprise Cloud, and GitHub Enterprise Server." On a private repository on GitHub Free, nothing on the server can make a check required. Before WU-IAENG-433 the script stopped on gh's raw 403 line and said nothing about what it meant (#448).
 
@@ -434,7 +434,7 @@ Do **not** use `git reset --hard origin/develop` or `git push --force`: both are
 
   Also turn off Settings > General > *Automatically delete head branches* by hand. On such a repository nothing else stops a merge from deleting a release branch (`Workflows/RELEASE.md` Step 10).
 
-**What the checks cost on a private repository.** On a public repository, standard GitHub-hosted runners are free. On a private one, every job draws from the plan's included Actions usage. GitHub Free includes $12 USD a month (GitHub Docs, *GitHub Actions billing*), which is 2,000 minutes on the standard Linux runner at $0.006 USD a minute. "GitHub rounds the minutes and partial minutes each job uses up to the nearest whole minute" (GitHub Docs, *Actions runner pricing*). A push to a Pull Request's branch runs the framework's 14 jobs: the 11 of PR Validation, plus Framework Validation, Data Policy and Control Path Guard. The project's own build comes on top. An edit of the title or description, or a label change, re-runs most of them. Measured on this repository on 4 Nov 2026 (the heads of #436 and #437), one such run took 6.4 to 6.8 minutes of runner time and bills 18 minutes: 3 each for Script Tests and Hook Tests (2 to 3 minutes each), 1 each for the other 12. So the 2,000 minutes cover about 110 runs a month. A merge into `main` or `develop` adds 2 more minutes (Framework Validation and Data Policy on push). "If your account does not have a valid payment method on file, usage is blocked once you consume the included compute usage". From then on, the checks do not run at all.
+**What the checks cost on a private repository.** On a public repository, standard GitHub-hosted runners are free. On a private one, every job draws from the plan's included Actions usage. GitHub Free includes $12 USD a month (GitHub Docs, *GitHub Actions billing*), which is 2,000 minutes on the standard Linux runner at $0.006 USD a minute. "GitHub rounds the minutes and partial minutes each job uses up to the nearest whole minute" (GitHub Docs, *Actions runner pricing*). Since WU-IAENG-467 (#559), a push to a Pull Request's branch in an adopting project starts four of the framework's jobs: PR Checks (the nine short checks of PR Validation, as steps of one job), Framework Validation, Data Policy and Control Path Guard. PR Checks ran 80 seconds in the framework's own repository, where its shellcheck reads every script of the framework, so it bills 2 minutes there; on an adopting project it is expected to bill 1 or 2 (an estimate, not a measurement), and each of the other three bills 1. A push bills about 4 to 5 minutes. Hook Tests and Script Tests are skipped there and bill nothing, unless the Pull Request moves the framework pin; such a push adds about 7 minutes. The project's own build comes on top. An edit of the title or description re-runs PR Checks and Framework Validation; a label change re-runs PR Checks and Control Path Guard; and a newer push cancels the runs it replaces. So the 2,000 minutes cover about 400 to 500 pushes a month. Before WU-IAENG-467 a push started 14 jobs: measured on this repository on 4 Nov 2026 (the heads of #436 and #437), one such run took 6.4 to 6.8 minutes of runner time and billed 18 minutes, 3 each for Script Tests and Hook Tests and 1 each for the other 12, about 110 runs a month. A merge into `main` or `develop` adds 2 more minutes (Framework Validation and Data Policy on push). "If your account does not have a valid payment method on file, usage is blocked once you consume the included compute usage". From then on, the checks do not run at all.
 
 **Prevention.** `setup-branch-protection.sh` reads every protection before it writes anything. A 403 carrying GitHub's upgrade message stops it with this explanation, nothing changed, exit 1. A private repository with neither `main` nor `develop` on GitHub is refused too, because no read could show whether its plan enforces a ruleset (WU-IAENG-433, #448). `Adapters/scripts/tests/run.sh` pins both against a fake `gh` that answers as GitHub does.
 
@@ -455,6 +455,24 @@ git config --global core.longpaths true
 `--global` sets it for every repository of that user on the machine. That scope is the one that works. The framework is a submodule, a repository with its own configuration, and the project's configuration does not reach it. Set in the project's configuration, as issue #402 wrote it (`git config core.longpaths true`), the option leaves `git submodule update --init` in the nested worktree failing as above. Set with `--global`, the submodule checks out. Measured on 24 November 2026 in two reviews of PR #493: the Code Review ran both cases, and the DevOps review found the project's setting absent from the submodule's configuration. Issue #402 asks that the Director set it himself, never an agent.
 
 **Prevention.** The usual dispatch no longer meets it. Since WU-IAENG-430, an Employee in a worktree reads the framework from the main checkout ("Where the Framework Is" in its definition), and its git hooks come from the main checkout (entry AB), so nothing checks the framework out inside its worktree. Two remedies still do, and both point here: entry AB's alternative, and `Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md` entry C, remedy 1.
+
+---
+
+## AF. A Pull Request's `PR Checks` stays "Expected — Waiting for status to be reported"
+
+**Symptom.** The merge box lists `PR Checks` as "Expected — Waiting for status to be reported", and it never turns green or red. Re-running the checks does not change it. The mirror case: the Pull Request reports `PR Checks`, and the merge box waits in the same way on one or more of `PR Compliance`, `Work Unit Exists`, `Employee Trailer`, `Shellcheck Adapters`, `Validate Workflow YAML` and `PR Size`.
+
+**Cause.** WU-IAENG-467 (#559) changed the required names: `PR Checks` replaced those six, in `pr-validation.yml` and in the protection `setup-branch-protection.sh` writes. The names a Pull Request reports come from the workflow its run used. The names it waits on come from the protection of its base branch. GitHub waits on a required name that nothing reports, for ever: it cannot tell "not yet" from "never".
+- Waiting on `PR Checks`: the branch still carries the old workflow. Its last run was made before its base took the new one, or the repository's protection was changed before the branch merged its base. A re-run repeats that run, with the same workflow, so it reports the old names again.
+- Waiting on the old names: the branch carries the new workflow, and the protection of its base still requires the old names. It was not re-applied yet: for `develop` before the upgrade merges into it, for `main` and the `release/*` ruleset before the upgrade reaches them.
+
+**Remedy.** What the Pull Request's author does:
+- Waiting on `PR Checks`: merge the base branch into the Pull Request's branch and push (`git fetch origin`, `git merge origin/<base>`, `git push`). The new run uses the new workflow and reports `PR Checks`.
+- Waiting on the old names: change nothing on the branch. Ask whoever administers the repository to re-apply the protection of the base, in the order the release's changelog Notes give: `setup-branch-protection.sh --only develop` for `develop`; with no option for `main` and the `release/*` ruleset. The merge box then reads the `PR Checks` result already reported.
+
+To see what a branch requires (read-only): `gh api repos/<owner>/<repo>/branches/<branch>/protection/required_status_checks`, or `gh api repos/<owner>/<repo>/rules/branches/<branch>` for a branch a ruleset protects.
+
+**Prevention.** The changelog Notes of WU-IAENG-467 give the order: the protection of each branch changes just before the workflow change merges into it. `setup-branch-protection.sh` removes the six old names only in the write that requires `PR Checks`, and prints each one it removed (`retired on <branch>`). `Adapters/scripts/tests/run.sh` fails when a `REQUIRED_CHECKS` name is not the name of a job in an installed workflow, so the framework cannot ship a required name that nothing reports.
 
 ---
 

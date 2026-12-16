@@ -253,7 +253,7 @@ file's rules and the provider details.
 
 ### Branch protection
 
-On GitHub, one command configures the ten required status checks, branch
+On GitHub, one command configures the five required status checks, branch
 protection, and the release-branch ruleset:
 
 ```bash
@@ -266,7 +266,9 @@ to apply by hand.
 On a repository that already has protection, a run keeps it. Its required
 checks become the union of the project's and the framework's, each keeps the
 app it is tied to, and no setting is lowered, required signed commits
-included. The default branch must be `main` or `develop`; for any other, the
+included. The one exception is the six names the `PR Checks` job replaced in
+WU-IAENG-467: they are removed in the write that requires `PR Checks`. The
+default branch must be `main` or `develop`; for any other, the
 script refuses and names it. On a private repository on GitHub Free, GitHub
 refuses branch protection. The script says so, changes nothing and exits 1.
 Only the local hooks and the CI checks then enforce the rules, and the checks
@@ -346,13 +348,13 @@ WU-IAENG-436), before the merged `CLAUDE.md`. So `PR Size` fails until the
 Director applies the `size/approved` label to the Pull Request
 (`Standards/PULL_REQUEST_STANDARD.md`, Reviewability), creating the label
 first if the repository has none. The
-advisory `Risk Map` check stays red until the map is complete, as said below,
-and does not hold the merge. Merge the Pull Request only when the Code
-Reviewer has approved it, the Director has applied `size/approved`, and the
-ten checks `setup-branch-protection.sh` makes required all pass: PR
-Compliance, Work Unit Exists, Employee Trailer, Shellcheck Adapters, Validate
-Workflow YAML, Hook Tests, Script Tests, PR Size, Framework Validation and Data
-Policy. Who merges is `Workflows/FEATURE_DEVELOPMENT.md` Step 8. Merge with a
+advisory `Risk Map` check is a warning in the `PR Checks` job until the map is
+complete, as said below, and does not hold the merge. Merge the Pull Request
+only when the Code Reviewer has approved it, the Director has applied
+`size/approved`, and the five checks `setup-branch-protection.sh` makes
+required all pass: PR Checks (whose steps are PR Compliance, Work Unit Exists,
+Employee Trailer, Shellcheck Adapters, Validate Workflow YAML and PR Size),
+Hook Tests, Script Tests, Framework Validation and Data Policy. Who merges is `Workflows/FEATURE_DEVELOPMENT.md` Step 8. Merge with a
 merge commit, never a squash, which would fold the two signed commits into one
 (`Standards/COMMIT_STANDARD.md`). On a private repository on
 GitHub Free, GitHub offers no branch protection, so nothing can make a check
@@ -446,9 +448,9 @@ paths or declared absent with a reason someone else can check
 `./ia-engineering/Adapters/scripts/check-risk-map.sh .` fails with one error
 per category it cannot find: "category '…' is neither mapped to a path nor
 declared absent". The **Risk Map (advisory)** CI check runs that command on
-every Pull Request. It does not block a merge, but it stays red on every Pull
-Request until the map is complete, and a check that is always red teaches
-everyone to ignore red.
+every Pull Request, as a step of the `PR Checks` job. It does not block a
+merge, but it is a warning on every Pull Request until the map is complete,
+and a warning that is always there teaches everyone to ignore warnings.
 
 ### Daily use
 
