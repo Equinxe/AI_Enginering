@@ -112,6 +112,20 @@ ss_unfilled() {
 echo "IA Engineering — read first, then say in one line what you read and what you are about to do (Core/AGENT_CONDUCT.md, Read First):"
 echo
 
+# Whether the project is a git work tree, asked once: the contract, the
+# freshness warning and the repository state below need it. git status, whose
+# output the repository state prints, is run here; git rev-parse only when it
+# fails, and decides as it decided when it ran first, as stop-gate.sh does: a
+# bare repository fails git status but rev-parse --is-inside-work-tree exits
+# 0 there, so it still gets the freshness check and an empty repository
+# state. A work tree is where git status printed its branch line: GS_OUT.
+GIT_WT=0
+GS_OUT="$(git -C "$BASE" status --short --branch 2>/dev/null)" && GIT_WT=1
+if [ "$GIT_WT" -eq 0 ]; then
+  GS_OUT=""
+  git -C "$BASE" rev-parse --is-inside-work-tree >/dev/null 2>&1 && GIT_WT=1
+fi
+
 # --- CLAUDE.md ---------------------------------------------------------
 # Mirrors the SESSION_STATE branch below: a project that has not yet
 # finished Workflows/ONBOARDING.md Step 1 has no CLAUDE.md yet, and
@@ -121,26 +135,132 @@ echo
 # Phase B: an existing project that adopts the framework has no Phase A or B,
 # so that line sent it to a workflow that does not apply (issue #367). Both
 # routes are named, since the hook cannot tell them apart.
+#
+# THE CONTRACT AS THE INSTALLER SEES IT (WU-IAENG-469, issue #560). The
+# first adopter of v0.0.16 merged more than thirty Pull Requests with no
+# CLAUDE.md, and this line said, neutrally, that the DevOps Engineer writes it
+# "after the adoption commit". The contract is read here as
+# setup-project-bootstrap.sh reads it (its step 3): CLAUDE.md or
+# .claude/CLAUDE.md, whatever the letter case of the file name, is the
+# contract; with neither, an AGENTS.md (at the root, in .claude/, or anywhere
+# git lists one, tracked or not yet, the framework's directory left out) means
+# the installer writes no CLAUDE.md, and a framework that is not in a
+# directory of its own inside the project means it refuses. With no contract,
+# commits that landed since the adoption commit turn the line into a
+# WARNING; the command it gives is the one that writes what is missing, and
+# only where it would. tests/run.sh holds the hook and the installer to the
+# same answer on the same fixtures.
+#
+# THE ADOPTION COMMIT is the oldest commit of HEAD's history that added
+# .ia-engineering/stack: only the bootstrap writes that file, and the
+# adoption commit carries it. The count is the commits since then that are
+# not merges (git rev-list --count --no-merges <adoption>..HEAD), so the
+# merge of the adoption's own Pull Request counts none. Not determined, and
+# the line stays neutral, when the project is not a work tree, the history is
+# shallow (its oldest commit would show every file as added), no commit added
+# the stack file (files installed and not committed, or an adoption without
+# it), or a git call fails.
+#
+# COST. Where the contract exists the shell decides alone: a file test, and
+# a glob for another letter case. Every git call below runs only where it
+# does not exist.
+SS_STACKS="node web python go jvm dotnet php generic"   # setup-project-bootstrap.sh's VALID_STACKS
+# ss_ci <dir> <name> — SS_CI: the entry <dir>/<name> whatever the letter
+# case of <name>, as the installer's found_ci finds it (any kind of entry, the
+# exact name tested last); false when there is none. A glob, no process.
+ss_ci() {
+  local ng=0 nc=0 m
+  SS_CI=""
+  shopt -q nullglob && ng=1
+  shopt -q nocaseglob && nc=1
+  shopt -s nullglob nocaseglob
+  m=( "$1"/["${2:0:1}"]"${2:1}" )
+  [ "$ng" -eq 1 ] || shopt -u nullglob
+  [ "$nc" -eq 1 ] || shopt -u nocaseglob
+  if [ "${#m[@]}" -gt 0 ]; then
+    SS_CI="${m[0]}"
+  elif [ -e "$1/$2" ] || [ -L "$1/$2" ]; then
+    SS_CI="$1/$2"
+  fi
+  [ -n "$SS_CI" ]
+}
+# ss_landed — SS_LANDED: the commits, merges not counted, since the adoption
+# commit; empty when that cannot be determined (above).
+ss_landed() {
+  local sh first n
+  SS_LANDED=""
+  [ -n "$GS_OUT" ] || return 1
+  sh="$(git -C "$BASE" rev-parse --is-shallow-repository 2>/dev/null)" && [ "$sh" = false ] || return 1
+  first="$(git -C "$BASE" log --diff-filter=A --format=%H -- .ia-engineering/stack 2>/dev/null)" || return 1
+  first="${first##*$'\n'}"
+  [[ $first =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 1
+  n="$(git -C "$BASE" rev-list --count --no-merges "$first..HEAD" 2>/dev/null)" && iaeng_is_int "$n" || return 1
+  SS_LANDED="$n"
+}
+# ss_contract_absent — item 1 when the project has no CLAUDE.md in either
+# place and the framework's template is found. Prints fixed text, a count,
+# the framework's path, and at most one stack word, the recorded one, and
+# only when it is, whole, one of SS_STACKS.
+ss_contract_absent() {
+  local fw_rel="" agents=0 found spec stack="" r cmd landed
+  case "$ROOT" in "$BASE"/*) fw_rel="${ROOT#"$BASE"/}" ;; esac
+  case "/$fw_rel/" in //|*/../*|*/./*) fw_rel="" ;; esac
+  if ss_ci "$BASE" AGENTS.md || ss_ci "$BASE/.claude" AGENTS.md; then
+    agents=1
+  elif [ -n "$GS_OUT" ]; then
+    spec=(':(icase)AGENTS.md' ':(icase)*/AGENTS.md')
+    [ -n "$fw_rel" ] && spec+=(":(exclude)$fw_rel")
+    found="$(git -C "$BASE" ls-files --cached --others --exclude-standard -- "${spec[@]}" 2>/dev/null)"
+    [ -n "$found" ] && agents=1
+  fi
+  ss_landed
+  landed="$SS_LANDED"
+  a_flat "$ROOT"; r="$A_FLAT"
+  local agents_says="The installer writes no CLAUDE.md here: the contract Work Unit writes it from $r/Templates/PROJECT_CLAUDE.md and imports each AGENTS.md in it (that file, A project with an AGENTS.md and no CLAUDE.md; $r/Workflows/ONBOARDING.md Step 1 item 2)."
+  if [ "$agents" -eq 1 ] && [ "${landed:-0}" -gt 0 ]; then
+    echo "  1. WARNING: this project has an AGENTS.md and no CLAUDE.md, and $landed commit(s), merges not counted, have landed since the adoption commit (the first that added .ia-engineering/stack). $agents_says Do it first, then the state file."
+    return
+  elif [ "$agents" -eq 1 ]; then
+    echo "  1. CLAUDE.md does not exist yet, and this project has an AGENTS.md. $agents_says"
+    return
+  elif [ "${landed:-0}" -eq 0 ]; then
+    echo "  1. CLAUDE.md does not exist yet. The DevOps Engineer writes it from $ROOT/Templates/PROJECT_CLAUDE.md after the adoption commit ($ROOT/Workflows/ONBOARDING.md Step 1 item 2): from the Project Charter and the Stack Decision ADR in a new project, from the project's code, its existing documents and the Director in an existing one."
+    return
+  fi
+  local warn="  1. WARNING: no project contract. This project has no CLAUDE.md, no .claude/CLAUDE.md and no AGENTS.md, so no contract of this project is loaded in this session or in its subagents, and $landed commit(s), merges not counted, have landed since the adoption commit (the first that added .ia-engineering/stack). Write the contract first, then the state file."
+  if [ -z "$fw_rel" ]; then
+    echo "$warn The framework is not in a directory of its own inside this project, so setup-project-bootstrap.sh writes no contract here (it exits 1): the DevOps Engineer writes CLAUDE.md from $r/Templates/PROJECT_CLAUDE.md ($r/Workflows/ONBOARDING.md Step 1 item 2)."
+    return
+  fi
+  SS_CONTRACT_CMD=1
+  if [ -f "$BASE/.ia-engineering/stack" ]; then
+    IFS= read -r stack < "$BASE/.ia-engineering/stack"
+    stack="${stack%$'\r'}"
+  fi
+  case "$stack" in ''|*[!a-z]*) stack="" ;; esac
+  case " $SS_STACKS " in *" $stack "*) ;; *) stack="" ;; esac
+  a_cmd "$ROOT/Adapters/scripts/setup-project-bootstrap.sh"
+  if [ -n "$stack" ]; then
+    cmd="run $A_CMD_WORD $stack, which"
+  else
+    cmd="run $A_CMD_WORD followed by this project's stack, one of $SS_STACKS (.ia-engineering/stack does not hold one of them as its whole first line); it"
+  fi
+  echo "$warn From the project root, $cmd writes a minimal CLAUDE.md, then .ia-engineering/SESSION_STATE.md, and overwrites nothing. On a project whose installation is complete it writes only those two; any other installed file that is missing (a Dockerfile or a workflow removed on purpose, say) it writes again, so read git status after it. Commit CLAUDE.md, never the state file; the contract Work Unit completes it as its To Complete section says ($r/Workflows/ONBOARDING.md Step 1 item 2)."
+}
+SS_CONTRACT=1
+SS_CONTRACT_CMD=0
 if [ -f "$BASE/CLAUDE.md" ]; then
   echo "  1. CLAUDE.md — the project's stable contract."
+elif ss_ci "$BASE" CLAUDE.md; then
+  echo "  1. CLAUDE.md, its name in another letter case here — the project's stable contract."
+elif ss_ci "$BASE/.claude" CLAUDE.md; then
+  echo "  1. .claude/CLAUDE.md — the project's stable contract."
+elif [ -n "$ROOT" ] && [ -f "$ROOT/Templates/PROJECT_CLAUDE.md" ]; then
+  SS_CONTRACT=0
+  ss_contract_absent
 else
-  if [ -n "$ROOT" ] && [ -f "$ROOT/Templates/PROJECT_CLAUDE.md" ]; then
-    echo "  1. CLAUDE.md does not exist yet. The DevOps Engineer writes it from $ROOT/Templates/PROJECT_CLAUDE.md after the adoption commit ($ROOT/Workflows/ONBOARDING.md Step 1 item 2): from the Project Charter and the Stack Decision ADR in a new project, from the project's code, its existing documents and the Director in an existing one."
-  else
-    echo "  1. CLAUDE.md does not exist yet and the framework's template was not found (looked for Core/AGENT_CONDUCT.md at ., ia-engineering/, \$IAENG_FRAMEWORK)."
-  fi
-fi
-# Whether the project is a git work tree, asked once: the freshness warning
-# and the repository state below both need it. git status, whose output the
-# repository state prints, is run here; git rev-parse only when it fails,
-# and decides as it decided when it ran first, as stop-gate.sh does: a bare
-# repository fails git status but rev-parse --is-inside-work-tree exits 0
-# there, so it still gets the freshness check and an empty repository state.
-GIT_WT=0
-GS_OUT="$(git -C "$BASE" status --short --branch 2>/dev/null)" && GIT_WT=1
-if [ "$GIT_WT" -eq 0 ]; then
-  GS_OUT=""
-  git -C "$BASE" rev-parse --is-inside-work-tree >/dev/null 2>&1 && GIT_WT=1
+  SS_CONTRACT=0
+  echo "  1. CLAUDE.md does not exist yet and the framework's template was not found (looked for Core/AGENT_CONDUCT.md at ., ia-engineering/, \$IAENG_FRAMEWORK)."
 fi
 
 if [ -f "$STATE" ]; then
@@ -284,7 +404,16 @@ if [ -f "$STATE" ]; then
 else
   if [ -n "$ROOT" ] && [ -f "$ROOT/Templates/SESSION_STATE.md" ]; then
     a_cmd "$ROOT/Adapters/scripts/create-session-state.sh"
-    echo "  2. .ia-engineering/SESSION_STATE.md does not exist. Create it before any other action: from the project root, run $A_CMD_WORD, which writes the Template block of $ROOT/Templates/SESSION_STATE.md with today's date (after the project's first commit); it is gitignored and refused by the pre-commit hook."
+    # One order, contract first (WU-IAENG-469, #560): with no contract, this
+    # line came back after every compaction asking for the state file
+    # "before any other action", against the Director's order.
+    SS_WHEN="Create it before any other action"
+    if [ "$SS_CONTRACT" -eq 0 ] && [ "$SS_CONTRACT_CMD" -eq 1 ]; then
+      SS_WHEN="Create it after the contract, item 1, not before; the command item 1 gives writes it too. On its own"
+    elif [ "$SS_CONTRACT" -eq 0 ]; then
+      SS_WHEN="Create it after the contract, item 1, not before"
+    fi
+    echo "  2. .ia-engineering/SESSION_STATE.md does not exist. $SS_WHEN: from the project root, run $A_CMD_WORD, which writes the Template block of $ROOT/Templates/SESSION_STATE.md with today's date (after the project's first commit); it is gitignored and refused by the pre-commit hook."
   else
     echo "  2. .ia-engineering/SESSION_STATE.md does not exist and the framework's template was not found (looked for Core/AGENT_CONDUCT.md at ., ia-engineering/, \$IAENG_FRAMEWORK)."
   fi

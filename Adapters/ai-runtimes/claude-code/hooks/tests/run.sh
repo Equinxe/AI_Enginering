@@ -1337,7 +1337,8 @@ ss_check_has  "session-start: CLAUDE.md missing, template not found — says so"
 ss_check_has  "session-start: CLAUDE.md missing — does not print the stable-contract line" no "1. CLAUDE.md — the project's stable contract."
 
 ss_run "$STATETEMPLATE" "$SESSTART" ''
-ss_check_has  "session-start: SESSION_STATE missing, template found — names the helper as a command from the project root (#218, #417)" yes "Create it before any other action: from the project root, run ./Adapters/scripts/create-session-state.sh, which writes the Template block of $STATETEMPLATE/Templates/SESSION_STATE.md"
+# No CLAUDE.md either: the state file comes after the contract (#560).
+ss_check_has  "session-start: SESSION_STATE missing, template found — names the helper as a command from the project root (#218, #417)" yes "Create it after the contract, item 1, not before: from the project root, run ./Adapters/scripts/create-session-state.sh, which writes the Template block of $STATETEMPLATE/Templates/SESSION_STATE.md"
 
 ss_run "$CLAUDETEMPLATE" "$SESSTART" ''
 ss_check_has  "session-start: CLAUDE.md missing, template found — names Templates/PROJECT_CLAUDE.md and ONBOARDING Step 1 item 2, both from the framework root" yes "1. CLAUDE.md does not exist yet. The DevOps Engineer writes it from $CLAUDETEMPLATE/Templates/PROJECT_CLAUDE.md after the adoption commit ($CLAUDETEMPLATE/Workflows/ONBOARDING.md Step 1 item 2)"
@@ -1462,6 +1463,229 @@ ss_run_printed "stop-gate: a framework outside the project, with a space — the
 IAENG_FRAMEWORK="$OUT417/fw dir" ss_run "$PROJ417" "$SESSTART" ''
 ss_check_has  "session-start: a framework outside the project, with a space — its path is quoted (#417)" yes "run '$OUT417/fw dir/Adapters/scripts/create-session-state.sh', which"
 ss_run_printed "session-start: a framework outside the project, with a space — the printed command runs as printed (#417)" "$PROJ417"
+
+# --- The contract, as the installer reads it (WU-IAENG-469, #560) -----------
+# An adopter merged more than thirty Pull Requests with no CLAUDE.md, told
+# neutrally at each start and after each compaction that the DevOps Engineer
+# writes it, and asked for the state file "before any other action". Each
+# fixture has an adoption commit (the first that adds .ia-engineering/stack)
+# and, unless said, commits after it. PAR469 holds a framework copy the
+# bootstrap really runs from: the hook and setup-project-bootstrap.sh
+# --dry-run must give the same answer on each of its fixtures, and the
+# command the warning prints must run as printed.
+echo "== session-start: the contract, as the installer reads it (WU-IAENG-469)"
+c469_repo() {  # <name> — an adoption commit, no CLAUDE.md, a minimal framework inside
+  local dir
+  dir="$(ss_repo "$1")"
+  printf 'node\n' > "$dir/.ia-engineering/stack"
+  printf '.ia-engineering/SESSION_STATE.md\n' > "$dir/.gitignore"
+  git -C "$dir" add .gitignore .ia-engineering/stack 2>/dev/null
+  git -C "$dir" commit -qm adoption
+  ss_minimal_fw "$dir/ia-engineering"
+  cp "$REAL_FW/Templates/PROJECT_CLAUDE.md" "$dir/ia-engineering/Templates/"
+  printf '%s' "$dir"
+}
+c469_land() {  # <dir> <n> — n commits after the adoption
+  local i
+  for i in $(seq 1 "$2"); do
+    echo "$i" >> "$1/f.txt"
+    git -C "$1" commit -qam "product $i" 2>/dev/null
+  done
+}
+W469_ID="1. WARNING: no project contract."
+
+C469_NONE0="$(c469_repo none0)"
+ss_run "$C469_NONE0" "$SESSTART" ''
+ss_check_has  "contract (469): none, nothing landed since adoption — no warning" no "WARNING"
+ss_check_has  "contract (469): none, nothing landed — the neutral line" yes "1. CLAUDE.md does not exist yet. The DevOps Engineer writes it from"
+ss_check_has  "contract (469): none, both missing — the state file after the contract (#560)" yes "Create it after the contract, item 1, not before:"
+ss_check_has  "contract (469): none, both missing — never before any other action (#560)" no "before any other action"
+
+C469_DOT="$(c469_repo dotclaude)"; c469_land "$C469_DOT" 2
+mkdir -p "$C469_DOT/.claude"; echo '# C' > "$C469_DOT/.claude/CLAUDE.md"
+ss_run "$C469_DOT" "$SESSTART" ''
+ss_check_has  "contract (469): .claude/CLAUDE.md — named as the contract" yes "1. .claude/CLAUDE.md — the project's stable contract."
+ss_check_has  "contract (469): .claude/CLAUDE.md — no warning" no "WARNING"
+ss_check_has  "contract (469): .claude/CLAUDE.md, state missing — before any other action, as before" yes "Create it before any other action:"
+
+C469_CASE="$(c469_repo casevariant)"; c469_land "$C469_CASE" 2
+echo '# C' > "$C469_CASE/Claude.md"
+ss_run "$C469_CASE" "$SESSTART" ''
+ss_check_has  "contract (469): Claude.md, another letter case — the contract, no warning" no "WARNING"
+ss_check_has  "contract (469): Claude.md — the project's stable contract" yes "the project's stable contract."
+
+C469_AG="$(c469_repo agents)"; c469_land "$C469_AG" 2
+echo '# A' > "$C469_AG/AGENTS.md"
+ss_run "$C469_AG" "$SESSTART" ''
+ss_check_has  "contract (469): AGENTS.md only, commits landed — a warning with the count" yes "1. WARNING: this project has an AGENTS.md and no CLAUDE.md, and 2 commit(s), merges not counted, have landed"
+ss_check_has  "contract (469): AGENTS.md only — what Templates/PROJECT_CLAUDE.md says for it" yes "the contract Work Unit writes it from $C469_AG/ia-engineering/Templates/PROJECT_CLAUDE.md and imports each AGENTS.md in it"
+ss_check_has  "contract (469): AGENTS.md only — no command (the installer writes no CLAUDE.md there)" no "setup-project-bootstrap.sh"
+ss_check_has  "contract (469): AGENTS.md only — never says no contract is loaded" no "is loaded in this session"
+rm -f "$C469_AG/AGENTS.md"; c469_land "$C469_AG" 1
+ss_run "$C469_AG" "$SESSTART" ''
+ss_check_has  "contract (469): no AGENTS.md left, 3 commits — the plain warning" yes "$W469_ID"
+mkdir -p "$C469_AG/docs"; echo '# A' > "$C469_AG/docs/agents.md"
+ss_run "$C469_AG" "$SESSTART" ''
+ss_check_has  "contract (469): an untracked docs/agents.md, in any case — the AGENTS.md answer" yes "has an AGENTS.md and no CLAUDE.md, and 3 commit(s)"
+
+C469_OUT="$(c469_repo outside)"; c469_land "$C469_OUT" 2
+rm -rf "$C469_OUT/ia-engineering"
+cp "$REAL_FW/Templates/PROJECT_CLAUDE.md" "$OUT417/fw dir/Templates/"
+IAENG_FRAMEWORK="$OUT417/fw dir" ss_run "$C469_OUT" "$SESSTART" ''
+ss_check_has  "contract (469): framework outside the project — the warning" yes "$W469_ID"
+ss_check_has  "contract (469): framework outside — says the bootstrap refuses there" yes "so setup-project-bootstrap.sh writes no contract here (it exits 1)"
+ss_check_has  "contract (469): framework outside — prints no command that would refuse" no "From the project root, run"
+
+C469_NOGIT="$SSBASE/nogit469"
+mkdir -p "$C469_NOGIT/.ia-engineering"
+printf 'node\n' > "$C469_NOGIT/.ia-engineering/stack"
+ss_minimal_fw "$C469_NOGIT/ia-engineering"
+cp "$REAL_FW/Templates/PROJECT_CLAUDE.md" "$C469_NOGIT/ia-engineering/Templates/"
+ss_run "$C469_NOGIT" "$SESSTART" ''
+ss_check_has  "contract (469): not a git work tree — neutral, no warning" no "WARNING"
+ss_check_has  "contract (469): not a git work tree — still contract first, then state" yes "Create it after the contract, item 1, not before:"
+
+C469_UNC="$(ss_repo uncommitted469)"; c469_land "$C469_UNC" 2
+printf 'node\n' > "$C469_UNC/.ia-engineering/stack"
+ss_minimal_fw "$C469_UNC/ia-engineering"
+cp "$REAL_FW/Templates/PROJECT_CLAUDE.md" "$C469_UNC/ia-engineering/Templates/"
+ss_run "$C469_UNC" "$SESSTART" ''
+ss_check_has  "contract (469): files installed, never committed (no adoption commit) — no warning" no "WARNING"
+
+# Both present: the same two lines as before, and no git call of this Work
+# Unit's (the git stand-in records each call's arguments).
+C469_BOTH="$(c469_repo both)"; c469_land "$C469_BOTH" 2
+echo '# C' > "$C469_BOTH/CLAUDE.md"
+printf '_Last updated: 24 September 2026, afternoon by Tester_\n' > "$C469_BOTH/.ia-engineering/SESSION_STATE.md"
+G469="$SSBASE/git469"; G469_LOG="$SSBASE/git469.log"; mkdir -p "$G469"; : > "$G469_LOG"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexec "%s" "$@"\n' "$G469_LOG" "$(command -v git)" > "$G469/git"
+chmod +x "$G469/git"
+G469_ON_PATH="$G469"
+command -v cygpath >/dev/null 2>&1 && G469_ON_PATH="$(cygpath -u "$G469")"
+PATH="$G469_ON_PATH:$PATH" ss_run "$C469_BOTH" "$SESSTART" ''
+ss_check_has  "contract (469): both present — item 1 as before" yes $'\n'"  1. CLAUDE.md — the project's stable contract."$'\n'"  2. .ia-engineering/SESSION_STATE.md — where things actually stand. Never committed."$'\n'
+TOTAL=$((TOTAL + 1))
+if grep -q 'status' "$G469_LOG" && ! grep -qE 'ls-files|is-shallow|diff-filter|no-merges' "$G469_LOG"; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "contract (469): both present — no git call of the contract check"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s: git ran: %s\n' "contract (469): both present — no git call of the contract check (git status counted)" "$(tr '\n' ';' < "$G469_LOG")"
+fi
+
+C469_STATE="$(c469_repo stateonly)"; c469_land "$C469_STATE" 2
+echo '# C' > "$C469_STATE/CLAUDE.md"
+ss_run "$C469_STATE" "$SESSTART" ''
+ss_check_has  "contract (469): contract present, state missing — before any other action, unchanged" yes "Create it before any other action: from the project root, run ./ia-engineering/Adapters/scripts/create-session-state.sh"
+
+# PAR469: a framework the bootstrap runs from, inside; adoption, then a
+# merge of a side branch (one commit) and one commit: 2 commits, merges not
+# counted.
+PAR469="$(ss_repo par469)"
+mkdir -p "$PAR469/ia-engineering/Core"
+cp -R "$REAL_FW/Adapters" "$REAL_FW/Templates" "$REAL_FW/Registry" "$PAR469/ia-engineering/"
+cp "$REAL_FW/Core/AGENT_CONDUCT.md" "$PAR469/ia-engineering/Core/"
+printf 'node\n' > "$PAR469/.ia-engineering/stack"
+git -C "$PAR469" add .ia-engineering/stack 2>/dev/null && git -C "$PAR469" commit -qm adoption
+git -C "$PAR469" checkout -q -b side469 && c469_land "$PAR469" 1
+git -C "$PAR469" checkout -q - && git -C "$PAR469" merge -q --no-ff -m merge side469 && c469_land "$PAR469" 1
+FWOUT469="$SSBASE/fwout469"
+mkdir -p "$FWOUT469/Core"
+cp -R "$REAL_FW/Adapters" "$REAL_FW/Templates" "$REAL_FW/Registry" "$FWOUT469/"
+cp "$REAL_FW/Core/AGENT_CONDUCT.md" "$FWOUT469/Core/"
+
+ss_run "$PAR469" "$SESSTART" '{"source":"startup"}'
+P469_START="$(sed -n '3,4p' <<< "$SS_OUT")"
+ss_check_has  "contract (469): none, commits landed — the warning, merges not counted" yes "$W469_ID This project has no CLAUDE.md, no .claude/CLAUDE.md and no AGENTS.md, so no contract of this project is loaded in this session or in its subagents, and 2 commit(s), merges not counted, have landed since the adoption commit"
+ss_check_has  "contract (469): none, commits landed — the command, with the recorded stack" yes "From the project root, run ./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh node, which writes a minimal CLAUDE.md, then .ia-engineering/SESSION_STATE.md, and overwrites nothing."
+ss_check_has  "contract (469): both missing — the state line after item 1's command (#560)" yes "Create it after the contract, item 1, not before; the command item 1 gives writes it too."
+ss_check_has  "contract (469): both missing — never before any other action (#560)" no "before any other action"
+ss_run "$PAR469" "$SESSTART" '{"source":"compact"}'
+TOTAL=$((TOTAL + 1))
+if [ -n "$P469_START" ] && [ "$(sed -n '3,4p' <<< "$SS_OUT")" = "$P469_START" ] && [[ $P469_START == *"WARNING"* ]]; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "contract (469): source compact — the warning and the state line, as at startup"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s\n' "contract (469): source compact — the warning and the state line, as at startup"
+fi
+printf 'node web\n' > "$PAR469/.ia-engineering/stack"
+ss_run "$PAR469" "$SESSTART" ''
+ss_check_has  "contract (469): a stack that is not one word of the list — said in words" yes "setup-project-bootstrap.sh followed by this project's stack, one of node web python go jvm dotnet php generic"
+ss_check_has  "contract (469): a stack that is not one word of the list — not printed" no "bootstrap.sh node web"
+printf 'node\n' > "$PAR469/.ia-engineering/stack"
+git clone -q --no-local --depth 1 "$PAR469" "$SSBASE/shallow469" 2>/dev/null
+ss_minimal_fw "$SSBASE/shallow469/ia-engineering"
+cp "$REAL_FW/Templates/PROJECT_CLAUDE.md" "$SSBASE/shallow469/ia-engineering/Templates/"
+ss_run "$SSBASE/shallow469" "$SESSTART" ''
+ss_check_has  "contract (469): a shallow clone — the count cannot be known, no warning" no "WARNING"
+
+# The hook and the installer, the same answer on the same fixtures.
+c469_hook_class() {
+  case "$SS_OUT" in
+    *"the project's stable contract"*) C469=contract ;;
+    *"has an AGENTS.md"*) C469=agents ;;
+    *"writes no contract here (it exits 1)"*) C469=refuses ;;
+    *"setup-project-bootstrap.sh node, which writes a minimal CLAUDE.md"*) C469=writes ;;
+    *) C469=unknown ;;
+  esac
+}
+c469_installer_class() {  # <installer output>
+  case "$1" in
+    *"is not inside this project"*) C469=refuses ;;
+    *"has an AGENTS.md"*) C469=agents ;;
+    *"[dry-run] write CLAUDE.md"*) C469=writes ;;
+    *"is this project's contract"*) C469=contract ;;
+    *) if grep -qiE '^  = ([^ ]*/)?claude\.md already exists' <<< "$1"; then C469=contract; else C469=unknown; fi ;;
+  esac
+}
+c469_same() {  # <label> <framework root> — the two answers, compared
+  local label="$1" fw="$2" out hook inst
+  out="$(cd "$PAR469" && bash "$fw/Adapters/scripts/setup-project-bootstrap.sh" node --dry-run 2>&1)"
+  c469_installer_class "$out"; inst="$C469"
+  IAENG_FRAMEWORK="$fw" ss_run "$PAR469" "$SESSTART" ''
+  c469_hook_class; hook="$C469"
+  TOTAL=$((TOTAL + 1))
+  if [ "$hook" = "$inst" ] && [ "$hook" != unknown ]; then
+    [ "$VERBOSE" -eq 1 ] && printf '   ok    %s (%s)\n' "$label" "$hook"
+  else
+    FAILED=$((FAILED + 1))
+    printf '   FAIL  %s: hook %s, installer %s\n' "$label" "$hook" "$inst"
+  fi
+}
+P469_FW="$PAR469/ia-engineering"
+c469_same "contract (469): hook = installer — no contract" "$P469_FW"
+c469_same "contract (469): hook = installer — framework outside the project" "$FWOUT469"
+echo '# C' > "$PAR469/CLAUDE.md"
+c469_same "contract (469): hook = installer — CLAUDE.md" "$P469_FW"
+rm -f "$PAR469/CLAUDE.md"; echo '# C' > "$PAR469/claude.md"
+c469_same "contract (469): hook = installer — claude.md" "$P469_FW"
+rm -f "$PAR469/claude.md"; mkdir -p "$PAR469/.claude"; echo '# C' > "$PAR469/.claude/Claude.md"
+c469_same "contract (469): hook = installer — .claude/Claude.md" "$P469_FW"
+rm -rf "$PAR469/.claude"; echo '# A' > "$PAR469/Agents.md"
+c469_same "contract (469): hook = installer — Agents.md" "$P469_FW"
+rm -f "$PAR469/Agents.md"; mkdir -p "$PAR469/src"; echo '# A' > "$PAR469/src/AGENTS.md"
+c469_same "contract (469): hook = installer — src/AGENTS.md, untracked" "$P469_FW"
+rm -rf "$PAR469/src"
+TOTAL=$((TOTAL + 1))
+P469_INST="$(sed -n 's/^VALID_STACKS="\([^"]*\)"$/\1/p' "$REAL_FW/Adapters/scripts/setup-project-bootstrap.sh")"
+P469_HOOK="$(sed -n 's/^SS_STACKS="\([^"]*\)".*/\1/p' "$SESSTART")"
+if [ -n "$P469_INST" ] && [ "$P469_INST" = "$P469_HOOK" ]; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "contract (469): hook = installer — the list of stacks"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s: installer [%s], hook [%s]\n' "contract (469): hook = installer — the list of stacks" "$P469_INST" "$P469_HOOK"
+fi
+
+# Last, as it changes the fixture: the printed command, run as printed.
+ss_run "$PAR469" "$SESSTART" ''
+P469_CMD="$(sed -n 's/.*From the project root, run \(.*\), which writes a minimal CLAUDE.md.*/\1/p' <<< "$SS_OUT" | head -n 1)"
+P469_RUN="$(cd "$PAR469" && eval "$P469_CMD" 2>&1)"; P469_RC=$?
+TOTAL=$((TOTAL + 1))
+if [ -n "$P469_CMD" ] && [ "$P469_RC" -eq 0 ] && [ -f "$PAR469/CLAUDE.md" ] && [ -f "$PAR469/.ia-engineering/SESSION_STATE.md" ]; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "contract (469): the printed command runs as printed, and writes both files"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s: command [%s], exit %s: %s\n' "contract (469): the printed command runs as printed, and writes both files" "$P469_CMD" "$P469_RC" "$(printf '%s' "$P469_RUN" | tail -c 300)"
+fi
 
 # --- Every SessionStart source, the same read-first context (WU-IAENG-373) ---
 # /clear starts a new session (payload "source": "clear"); it must get what a
