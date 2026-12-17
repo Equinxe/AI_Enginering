@@ -52,7 +52,7 @@ Before a session ends, or before its context is about to be compacted or replace
 
 1. **The header date is today's absolute date** — not the date of the last Journal entry, the date of this update.
 2. **"Where the Project Stands" and "Next Step" are current** — rewritten as of now (Snapshot Discipline, above), not left from an earlier point in the session.
-3. **"Blocked On" lists every open Director decision**, and what is being asked for each — not only that something is blocked, but the specific question the Director needs to answer.
+3. **"Blocked On" lists every open Director decision**, and what is being asked for each — not only that something is blocked, but the specific question the Director needs to answer. An entry the Director has answered leaves Blocked On and becomes the next line of the Director decision log, and that day's Journal line names the line's identifier (`Templates/DIRECTOR_DECISIONS.md`, The log and the state file).
 4. **Open Pull Requests and in-flight Employee dispatches are named**, and whether their work is committed. A dispatch a new session cannot see is a dispatch it will re-run or lose track of.
 5. **The runtime's own persistent memory, if it has one, points to this file rather than duplicating it.** A fact copied into runtime memory and also written here has two places to go stale; the anti-duplication rule (`Usage`, above) applies to the runtime's memory exactly as it applies to `CLAUDE.md`.
 6. **The working directory is the right project.** Framework work happens in the framework repository; a product project's work happens in that project's own repository, with its own `.ia-engineering/SESSION_STATE.md` — never one project's work carried out from another's folder. Measured: 24 September 2026, the Director caught a new product project about to be started from the framework repository. This check exists because that mistake is silent until a commit lands in the wrong place.
@@ -159,7 +159,7 @@ restart service X without clearing cache Y".]
 
 Owner: IA Engineering
 
-Version: 0.0.15
+Version: 0.0.16
 
 Status: Draft
 
