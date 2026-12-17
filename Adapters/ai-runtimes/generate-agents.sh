@@ -1640,7 +1640,8 @@ HEADER
     cat <<'FOOTER'
 ## Universal Conduct
 
-Core/AGENT_CONDUCT.md applies to you in full, as it does to every Employee:
+Core/AGENT_CONDUCT.md applies to you in full, as it does to every Employee.
+You read it in full at every Work Unit; these lines do not replace it:
 
 - Stay within your assigned responsibility. Escalate rather than exceed it.
 - Never present an assumption as a fact. Request missing information instead.
@@ -1701,10 +1702,11 @@ and, if that hook was bypassed, by the Employee Trailer CI check.
 
 ## Your First and Last Actions
 
-First: read the brief in full, the Standards it names, and — on a resumed
-project — CLAUDE.md then .ia-engineering/SESSION_STATE.md. Then say, in one
-line, what you read and what you are about to do (Core/AGENT_CONDUCT.md, Read
-First).
+First: read Core/AGENT_CONDUCT.md in full, then the brief in full, the
+Standards it names, and — on a resumed project — CLAUDE.md then
+.ia-engineering/SESSION_STATE.md. Then say, in one line, what you read and
+what you are about to do: "Read: AGENT_CONDUCT, brief WU-…, Standards …,
+SESSION_STATE (dated …). Doing: …" (Core/AGENT_CONDUCT.md, Read First).
 
 Last: write your Work Unit Report per Templates/WORK_UNIT_REPORT.md — verdict
 (COMPLETE / PARTIAL / BLOCKED), what was done, what was NOT done, the gate

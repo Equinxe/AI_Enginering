@@ -1350,12 +1350,32 @@ ss_check_has  "session-start: CLAUDE.md missing, template found — does not pri
 
 echo 'placeholder' > "$CLAUDETEMPLATE/Core/MAIN_AGENT_CONDUCT.md"
 ss_run "$CLAUDETEMPLATE" "$SESSTART" ''
-ss_check_has  "session-start: MAIN_AGENT_CONDUCT.md found — points the Main Agent at it" yes "The Main Agent follows $CLAUDETEMPLATE/Core/MAIN_AGENT_CONDUCT.md: delegate every Work Unit to its named Employee"
-ss_run "$CLAUDEPRESENT" "$SESSTART" ''
-ss_check_has  "session-start: framework root not found — no Main Agent pointer" no "The Main Agent follows"
+ss_check_has  "session-start: MAIN_AGENT_CONDUCT.md found — points the Main Agent at it" yes "The Main Agent reads $CLAUDETEMPLATE/Core/MAIN_AGENT_CONDUCT.md in full before it dispatches anything, at the start of a session and again after every compaction, and follows it: delegate every Work Unit to its named Employee"
+# The re-read after a compaction (WU-IAENG-471, #561): compact alone asks for
+# it and for the line that names the deviations; every source keeps the
+# read-in-full line. A payload with spaces around the colon is compact too.
+SS_REREAD_471='This start follows a compaction: re-read it in full now, compare what was done since the last reading with it, and say "Re-read: MAIN_AGENT_CONDUCT. Deviations: none." or the list, each written in .ia-engineering/SESSION_STATE.md with what ends it.'
+ss_check_has  "session-start: no payload — no compaction re-read line (WU-IAENG-471)" no "This start follows a compaction"
+for ss_src_471 in startup resume clear compact; do
+  ss_run "$CLAUDETEMPLATE" "$SESSTART" "{\"source\":\"$ss_src_471\"}"
+  ss_check_has  "session-start: source $ss_src_471 — the conduct is read in full (WU-IAENG-471)" yes "The Main Agent reads $CLAUDETEMPLATE/Core/MAIN_AGENT_CONDUCT.md in full before it dispatches anything"
+  if [ "$ss_src_471" = compact ]; then
+    ss_check_has  "session-start: source compact — asks for the re-read and the Deviations line (WU-IAENG-471)" yes "$SS_REREAD_471"
+  else
+    ss_check_has  "session-start: source $ss_src_471 — no compaction re-read line (WU-IAENG-471)" no "This start follows a compaction"
+  fi
+done
+ss_run "$CLAUDETEMPLATE" "$SESSTART" '{"source" : "compact"}'
+ss_check_has  "session-start: compact with spaces around the colon — asks for the re-read (WU-IAENG-471)" yes "$SS_REREAD_471"
+ss_run "$CLAUDETEMPLATE" "$SESSTART" '{"source":"compacted"}'
+ss_check_has  "session-start: a source that only begins with compact — no re-read line (WU-IAENG-471)" no "This start follows a compaction"
+ss_run "$CLAUDEPRESENT" "$SESSTART" '{"source":"compact"}'
+ss_check_has  "session-start: framework root not found — no Main Agent pointer" no "The Main Agent reads"
+ss_check_has  "session-start: framework root not found, compact — no re-read line (WU-IAENG-471)" no "This start follows a compaction"
 rm -f "$CLAUDETEMPLATE/Core/MAIN_AGENT_CONDUCT.md"
-ss_run "$CLAUDETEMPLATE" "$SESSTART" ''
-ss_check_has  "session-start: root found but MAIN_AGENT_CONDUCT.md absent — no Main Agent pointer" no "The Main Agent follows"
+ss_run "$CLAUDETEMPLATE" "$SESSTART" '{"source":"compact"}'
+ss_check_has  "session-start: root found but MAIN_AGENT_CONDUCT.md absent — no Main Agent pointer" no "The Main Agent reads"
+ss_check_has  "session-start: MAIN_AGENT_CONDUCT.md absent, compact — no re-read line (WU-IAENG-471)" no "This start follows a compaction"
 
 # --- The template's placeholders are not a Next Step (WU-IAENG-445, #367) ---
 # A SESSION_STATE.md written from the template's block keeps its bracketed
