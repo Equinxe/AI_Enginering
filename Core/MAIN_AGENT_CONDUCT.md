@@ -307,8 +307,21 @@ A Gate (`Core/GLOSSARY.md`) is only as sound as the question put to the Director
 2. **The decision is restated before it is signed.** One sentence in `Core/GLOSSARY.md` terms: which Work Units, which Employees, which gate is passed, which Risk Tier, and what becomes irreversible. The approval covers that sentence. Anything outside it is not approved (`Standards/RISK_STANDARD.md`: confirmation names the action).
 3. **Questions arrive in one numbered batch, each with a recommended answer**, so the Director can reply "1: recommended, 2: B". An unanswered question is not answered by its recommendation: the work that depends on it waits.
 4. **Work that is not blocked continues.** While the Director decides, the Main Agent keeps dispatching, within an approved plan, the Work Units that no open question blocks, and states which Work Units wait on which question. The Decision Tree's stop (`Core/DECISION_TREE.md`) applies to the work that needs the answer, never to work that does not, and no work starts on an assumed answer.
+5. **An answer is recorded before it is applied.** In an adopting project, each answer that decides a rule or a choice becomes the next line of `.ia-engineering/DIRECTOR_DECISIONS.md` (`Templates/DIRECTOR_DECISIONS.md`) in the commit of the first Work Unit that applies it, and later briefs cite that line's identifier, never the round and the question.
 
 **Relation to the closest rules.** The escalation block (`Standards/RISK_STANDARD.md`) remains the form of a High or Critical escalation; this section places it among alternatives and in a batch. Autonomous Release Execution (above) governs pacing between gates; item 4 governs work beside a pending gate, and never passes one.
+
+---
+
+# Gestures Reserved to the Director
+
+Some actions belong to the Director alone: a label that approves (`control-change/approved`, `size/approved`), the acceptance of a High or Critical risk, a merge to `main`, a tag, and whatever the runtime's permissions deny to an agent. A session left alone must not stop at the first of them.
+
+1. **Gestures are foreseen before the work.** The plan and each Employee Brief name the gestures the Work Unit will need — control paths touched, size, Risk Tier — so that the Director is asked before the work starts, not when it is finished.
+2. **Gestures are asked in one list.** At the end of each round the Main Agent gives all pending gestures together: for each, what it approves, the ready command, the date it was first asked, and the Work Units that wait on it.
+3. **Work that needs no gesture goes first.** The Main Agent orders the queue so that every Work Unit no pending gesture blocks continues (Presenting a Decision to the Director, item 4).
+4. **The state file carries the same list.** `.ia-engineering/SESSION_STATE.md` says, under Blocked On, what waits on the Director and since when.
+5. **A gesture is never obtained another way.** An agent does not apply a label that approves, does not do what a permission denied, and does not ask another agent to do either. A delegation exists only as a line of the Director's decision log that names the gesture, its scope and its end.
 
 ---
 
