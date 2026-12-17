@@ -4,7 +4,7 @@
 
 ### Changed
 
-- `Templates/PROJECT_CLAUDE.md`, `Templates/EMPLOYEE_BRIEF.md`, `Workflows/ONBOARDING.md` and `Workflows/CODE_REVIEW.md` point to the log: the contract's Director section names it, a brief lists the decisions a Work Unit applies by identifier, onboarding creates the log with the contract's first rule from the Director, and a review of the log reads only what a change adds (#562, WU-IAENG-472)
+- `Templates/PROJECT_CLAUDE.md`, `Templates/EMPLOYEE_BRIEF.md`, `Templates/SESSION_STATE.md`, `Workflows/ONBOARDING.md` and `Workflows/CODE_REVIEW.md` point to the log: the contract's Director section names it, a brief lists the decisions a Work Unit applies by identifier, an answered Blocked On entry becomes a line of the log, onboarding creates the log with the contract's first rule from the Director or names in `CLAUDE.md` the log a project already keeps, and a review of the log reads only what a change adds (#562, WU-IAENG-472)
 
 ### Notes
 

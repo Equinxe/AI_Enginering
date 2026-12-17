@@ -24,6 +24,7 @@ The first project that adopted v0.0.16 had no such form and built its own log, w
 - **Committed, because it is a source.** A rule in `CLAUDE.md` needs a source that a review can read and that history dates. `.ia-engineering/SESSION_STATE.md` is never committed (`Templates/SESSION_STATE.md`), so a decision recorded only there is no source for a committed file.
 - **Beside what is true of the project.** `.ia-engineering/` already holds the declared stack, the Risk Map, the roster and the domain glossary, all committed (`Templates/PROJECT_GLOSSARY.md`, Where it lives). One fixed path lets a brief or a review name the file without asking where this project put it.
 - **Created with the first decision it records**, never empty.
+- **A project that already keeps a log of the Director's decisions** names it in `CLAUDE.md` instead, as a project with its own domain glossary does (`Workflows/ONBOARDING.md`, Step 2). Briefs and reviews then cite that log's identifiers.
 
 ## The log and the state file
 
@@ -87,7 +88,8 @@ Template and reasons: `ia-engineering/Templates/DIRECTOR_DECISIONS.md`.
 6. Never here: a secret, real data, a current weakness or a deviation in
    force, a machine's names or paths, an open question, another person's
    words. A part of the Director's words left out for one of these reasons
-   reads `[withheld: <reason>]`.
+   reads `[withheld: <reason>]`. A `|` in the words is written `\|`, or it
+   splits the row.
 
 | ID | Date | The Director's words | Status | Replaced by | Where said |
 |---|---|---|---|---|---|
