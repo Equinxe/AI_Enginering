@@ -1640,18 +1640,19 @@ printf 'node\r\n' > "$PAR469/.ia-engineering/stack"
 ss_run "$PAR469" "$SESSTART" ''
 ss_check_has  "contract (469): a CRLF stack file — its word printed (CR-469-10)" yes "setup-project-bootstrap.sh node, which writes"
 # The first line is read to 16 bytes, not whole (CR-469-06): a 2 MB line with
-# no newline took over 30 s to read whole, and the SessionStart timeout loses
-# the whole message.
-{ printf 'node'; head -c 2000000 /dev/zero | tr '\0' x; } > "$PAR469/.ia-engineering/stack"
+# no newline took 113 s to read whole on Windows and 24 s on Linux, and the
+# SessionStart timeout loses the whole message. 8 MB (CR-469-14): read whole,
+# four times that, far above the 20 s a bounded run stays under.
+{ printf 'node'; head -c 8000000 /dev/zero | tr '\0' x; } > "$PAR469/.ia-engineering/stack"
 P469_T0=$SECONDS
 ss_run "$PAR469" "$SESSTART" ''
 P469_DT=$((SECONDS - P469_T0))
 TOTAL=$((TOTAL + 1))
 if [ "$P469_DT" -lt 20 ] && [[ $SS_OUT == *"followed by this project's stack, one of"* ]]; then
-  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s (%s s)\n' "contract (469): a 2 MB stack line — read to 16 bytes, no stack word (CR-469-06)" "$P469_DT"
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s (%s s)\n' "contract (469): an 8 MB stack line — read to 16 bytes, no stack word (CR-469-06, CR-469-14)" "$P469_DT"
 else
   FAILED=$((FAILED + 1))
-  printf '   FAIL  %s: %s s\n' "contract (469): a 2 MB stack line — read to 16 bytes, no stack word, under 20 s (CR-469-06)" "$P469_DT"
+  printf '   FAIL  %s: %s s\n' "contract (469): an 8 MB stack line — read to 16 bytes, no stack word, under 20 s (CR-469-06, CR-469-14)" "$P469_DT"
 fi
 # The state file present, the contract absent: no state file to write next.
 printf 'node\n' > "$PAR469/.ia-engineering/stack"
@@ -1746,6 +1747,25 @@ fi
 # A framework reached through .., outside: no command (CR-469-02).
 c469_same "contract (469): hook = installer — a framework reached through .. (CR-469-02)" "$PAR469/../fwout469" "$PAR469/../fwout469"
 ss_check_has  "contract (469): a framework reached through .. — no command (CR-469-02)" no "From the project root, run"
+# A sibling whose name extends the project's (par469fw beside par469) is
+# outside: only the / after the project's directory says so (CR-469-11).
+cp -R "$FWOUT469" "${PAR469}fw"
+c469_same "contract (469): hook = installer — a sibling named as the project plus fw (CR-469-11)" "${PAR469}fw"
+ss_check_has  "contract (469): a sibling named as the project plus fw — no command (CR-469-11)" no "From the project root, run"
+rm -rf "${PAR469}fw"
+# The framework's place cannot be resolved where the hook's own working
+# directory is gone: the line stays neutral, no command (CR-469-11).
+P469_GONE="$SSBASE/gone469"
+mkdir -p "$P469_GONE"
+SS_OUT="$(cd "$P469_GONE" && rmdir "$P469_GONE" 2>/dev/null; [ -d "$P469_GONE" ] && exit 3
+  printf '' | CLAUDE_PROJECT_DIR="$PAR469" IAENG_FRAMEWORK="$P469_FW" XDG_CACHE_HOME="$SSBASE/cache" bash "$SESSTART" 2>&1)"
+if [ -d "$P469_GONE" ]; then
+  c469_na "contract (469): run from a removed working directory — neutral, no command (CR-469-11)" "a working directory cannot be removed on this platform"
+  rmdir "$P469_GONE"
+else
+  ss_check_has  "contract (469): run from a removed working directory — the neutral line (CR-469-11)" yes "1. CLAUDE.md does not exist yet. The DevOps Engineer writes it from"
+  ss_check_has  "contract (469): run from a removed working directory — no command (CR-469-11)" no "From the project root, run"
+fi
 # The three branches that keep the two answers equal (CR-469-05).
 echo '# A' > "$P469_FW/AGENTS.md"
 c469_same "contract (469): hook = installer — an AGENTS.md inside the framework, left out (CR-469-05)" "$P469_FW"
@@ -1756,10 +1776,16 @@ rm -rf "$PAR469/.claude" "$PAR469/.gitignore"
 ln -s nowhere "$PAR469/CLAUDE.md" 2>/dev/null
 if [ -L "$PAR469/CLAUDE.md" ]; then
   c469_same "contract (469): hook = installer — CLAUDE.md, a dangling link (CR-469-05)" "$P469_FW"
+  ss_check_has  "contract (469): CLAUDE.md, a dangling link — named CLAUDE.md, not another letter case (CR-469-12)" yes "  1. CLAUDE.md — the project's stable contract."
 else
   c469_na "contract (469): hook = installer — CLAUDE.md, a dangling link (CR-469-05)" "ln -s made no symbolic link on this platform"
 fi
 rm -f "$PAR469/CLAUDE.md"
+# A CLAUDE.md that is a directory: not a regular file, on every platform.
+mkdir "$PAR469/CLAUDE.md"
+c469_same "contract (469): hook = installer — CLAUDE.md, a directory (CR-469-12)" "$P469_FW"
+ss_check_has  "contract (469): CLAUDE.md, a directory — named CLAUDE.md, not another letter case (CR-469-12)" yes "  1. CLAUDE.md — the project's stable contract."
+rmdir "$PAR469/CLAUDE.md"
 # A glob lists a dangling link, so the exact-name test decides only where the
 # directory cannot be listed: .claude/ without read permission.
 mkdir -p "$PAR469/.claude"; echo '# C' > "$PAR469/.claude/CLAUDE.md"; chmod 311 "$PAR469/.claude"
