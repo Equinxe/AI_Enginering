@@ -197,14 +197,33 @@ ss_landed() {
   n="$(git -C "$BASE" rev-list --count --no-merges "$first..HEAD" 2>/dev/null)" && iaeng_is_int "$n" || return 1
   SS_LANDED="$n"
 }
+# ss_dir <dir> — SS_DIR: <dir> spelled as the installer spells its framework
+# and the project, `cd` then `pwd`, logical (PR #588, CR-469-01): a relative
+# path, C:\..., C:/... and /c/... become one spelling. False when it cannot
+# be entered. The shell's own cd, there and back: no process.
+ss_dir() {
+  local here="$PWD"
+  SS_DIR=""
+  CDPATH='' builtin cd -- "$1" 2>/dev/null || return 1
+  SS_DIR="$PWD"
+  builtin cd -- "$here" 2>/dev/null || return 1
+}
 # ss_contract_absent — item 1 when the project has no CLAUDE.md in either
 # place and the framework's template is found. Prints fixed text, a count,
 # the framework's path, and at most one stack word, the recorded one, and
-# only when it is, whole, one of SS_STACKS.
+# only when it is, whole, one of SS_STACKS. The framework is inside the
+# project, as the installer's FW_REL says, when its directory lies below the
+# project's, both resolved; outside when both resolve and it does not; and
+# not known when either cannot be entered, where the line stays neutral.
 ss_contract_absent() {
-  local fw_rel="" agents=0 found spec stack="" r cmd landed
-  case "$ROOT" in "$BASE"/*) fw_rel="${ROOT#"$BASE"/}" ;; esac
-  case "/$fw_rel/" in //|*/../*|*/./*) fw_rel="" ;; esac
+  local fw_rel="" fw=unknown base_dir agents=0 found spec stack="" r cmd landed after made only made_too
+  if ss_dir "$BASE"; then
+    base_dir="$SS_DIR"
+    if ss_dir "$ROOT"; then
+      fw=outside
+      case "$SS_DIR" in "${base_dir%/}"/?*) fw_rel="${SS_DIR#"${base_dir%/}"/}"; fw=inside ;; esac
+    fi
+  fi
   if ss_ci "$BASE" AGENTS.md || ss_ci "$BASE/.claude" AGENTS.md; then
     agents=1
   elif [ -n "$GS_OUT" ]; then
@@ -216,42 +235,58 @@ ss_contract_absent() {
   ss_landed
   landed="$SS_LANDED"
   a_flat "$ROOT"; r="$A_FLAT"
+  # The state file, found as the installer finds it: when it exists, the
+  # command writes only CLAUDE.md, and there is no state file to write next.
+  after=", then the state file"
+  made="a minimal CLAUDE.md, then .ia-engineering/SESSION_STATE.md"
+  only="those two"
+  made_too="CLAUDE.md and the state file"
+  if [ -e "$STATE" ] || [ -L "$STATE" ]; then
+    after=""
+    made="a minimal CLAUDE.md (the state file exists and is left as it is)"
+    only="that file"
+    made_too="CLAUDE.md"
+  fi
   local agents_says="The installer writes no CLAUDE.md here: the contract Work Unit writes it from $r/Templates/PROJECT_CLAUDE.md and imports each AGENTS.md in it (that file, A project with an AGENTS.md and no CLAUDE.md; $r/Workflows/ONBOARDING.md Step 1 item 2)."
   if [ "$agents" -eq 1 ] && [ "${landed:-0}" -gt 0 ]; then
-    echo "  1. WARNING: this project has an AGENTS.md and no CLAUDE.md, and $landed commit(s), merges not counted, have landed since the adoption commit (the first that added .ia-engineering/stack). $agents_says Do it first, then the state file."
+    echo "  1. WARNING: this project has an AGENTS.md and no CLAUDE.md, and $landed commit(s), merges not counted, have landed since the adoption commit (the first that added .ia-engineering/stack). $agents_says Do it first$after."
     return
   elif [ "$agents" -eq 1 ]; then
     echo "  1. CLAUDE.md does not exist yet, and this project has an AGENTS.md. $agents_says"
     return
-  elif [ "${landed:-0}" -eq 0 ]; then
+  elif [ "${landed:-0}" -eq 0 ] || [ "$fw" = unknown ]; then
     echo "  1. CLAUDE.md does not exist yet. The DevOps Engineer writes it from $ROOT/Templates/PROJECT_CLAUDE.md after the adoption commit ($ROOT/Workflows/ONBOARDING.md Step 1 item 2): from the Project Charter and the Stack Decision ADR in a new project, from the project's code, its existing documents and the Director in an existing one."
     return
   fi
-  local warn="  1. WARNING: no project contract. This project has no CLAUDE.md, no .claude/CLAUDE.md and no AGENTS.md, so no contract of this project is loaded in this session or in its subagents, and $landed commit(s), merges not counted, have landed since the adoption commit (the first that added .ia-engineering/stack). Write the contract first, then the state file."
-  if [ -z "$fw_rel" ]; then
+  local warn="  1. WARNING: no project contract. This project has no CLAUDE.md, no .claude/CLAUDE.md and no AGENTS.md, so no contract of this project is loaded in this session or in its subagents, and $landed commit(s), merges not counted, have landed since the adoption commit (the first that added .ia-engineering/stack). Write the contract first$after."
+  if [ "$fw" = outside ]; then
     echo "$warn The framework is not in a directory of its own inside this project, so setup-project-bootstrap.sh writes no contract here (it exits 1): the DevOps Engineer writes CLAUDE.md from $r/Templates/PROJECT_CLAUDE.md ($r/Workflows/ONBOARDING.md Step 1 item 2)."
     return
   fi
   SS_CONTRACT_CMD=1
+  # At most 16 bytes of the first line (CR-469-06), as the sibling hooks bound
+  # their reads: the longest stack is 7, so a longer line is no stack.
   if [ -f "$BASE/.ia-engineering/stack" ]; then
-    IFS= read -r stack < "$BASE/.ia-engineering/stack"
+    IFS= read -r -n 16 stack < "$BASE/.ia-engineering/stack"
     stack="${stack%$'\r'}"
   fi
   case "$stack" in ''|*[!a-z]*) stack="" ;; esac
   case " $SS_STACKS " in *" $stack "*) ;; *) stack="" ;; esac
-  a_cmd "$ROOT/Adapters/scripts/setup-project-bootstrap.sh"
+  a_word "./$fw_rel/Adapters/scripts/setup-project-bootstrap.sh"
   if [ -n "$stack" ]; then
-    cmd="run $A_CMD_WORD $stack, which"
+    cmd="run $A_WORD $stack, which"
   else
-    cmd="run $A_CMD_WORD followed by this project's stack, one of $SS_STACKS (.ia-engineering/stack does not hold one of them as its whole first line); it"
+    cmd="run $A_WORD followed by this project's stack, one of $SS_STACKS (.ia-engineering/stack does not hold one of them as its whole first line); it"
   fi
-  echo "$warn From the project root, $cmd writes a minimal CLAUDE.md, then .ia-engineering/SESSION_STATE.md, and overwrites nothing. On a project whose installation is complete it writes only those two; any other installed file that is missing (a Dockerfile or a workflow removed on purpose, say) it writes again, so read git status after it. Commit CLAUDE.md, never the state file; the contract Work Unit completes it as its To Complete section says ($r/Workflows/ONBOARDING.md Step 1 item 2)."
+  echo "$warn From the project root, $cmd writes $made, and overwrites nothing. On a project whose installation is complete it writes only $only; any other installed file that is missing (a Dockerfile or a workflow removed on purpose, say) it writes again, so read git status after it. Where installed files differ from the framework's, as after an upgrade, it still writes $made_too, then lists those files under \"Problems reported\" and exits non-zero: that exit does not undo the contract, so commit CLAUDE.md all the same, and handle each listed file as that report says. Commit CLAUDE.md, never the state file; the contract Work Unit completes it as its To Complete section says ($r/Workflows/ONBOARDING.md Step 1 item 2)."
 }
 SS_CONTRACT=1
 SS_CONTRACT_CMD=0
 if [ -f "$BASE/CLAUDE.md" ]; then
   echo "  1. CLAUDE.md — the project's stable contract."
-elif ss_ci "$BASE" CLAUDE.md; then
+elif ss_ci "$BASE" CLAUDE.md && [ "${SS_CI##*/}" = CLAUDE.md ]; then
+  echo "  1. CLAUDE.md — the project's stable contract."   # not a regular file, as the installer counts it
+elif [ -n "$SS_CI" ]; then
   echo "  1. CLAUDE.md, its name in another letter case here — the project's stable contract."
 elif ss_ci "$BASE/.claude" CLAUDE.md; then
   echo "  1. .claude/CLAUDE.md — the project's stable contract."

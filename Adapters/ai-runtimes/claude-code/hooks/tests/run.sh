@@ -1501,6 +1501,24 @@ ss_check_has  "contract (469): none, nothing landed — the neutral line" yes "1
 ss_check_has  "contract (469): none, both missing — the state file after the contract (#560)" yes "Create it after the contract, item 1, not before:"
 ss_check_has  "contract (469): none, both missing — never before any other action (#560)" no "before any other action"
 
+# An AGENTS.md and nothing landed: the AGENTS.md line, no warning (CR-469-04).
+C469_AG0="$(c469_repo agents0)"
+echo '# A' > "$C469_AG0/AGENTS.md"
+ss_run "$C469_AG0" "$SESSTART" ''
+ss_check_has  "contract (469): AGENTS.md, nothing landed — no warning (CR-469-04)" no "WARNING"
+ss_check_has  "contract (469): AGENTS.md, nothing landed — the AGENTS.md line" yes "1. CLAUDE.md does not exist yet, and this project has an AGENTS.md. The installer writes no CLAUDE.md here"
+
+# The adoption commit is the OLDEST that added the stack file (CR-469-10):
+# added, removed, added again, with a commit after each, then one more.
+C469_TWICE="$(c469_repo twice)"; c469_land "$C469_TWICE" 1
+git -C "$C469_TWICE" rm -q .ia-engineering/stack && git -C "$C469_TWICE" commit -qm "stack removed"
+mkdir -p "$C469_TWICE/.ia-engineering"
+printf 'node\n' > "$C469_TWICE/.ia-engineering/stack"
+git -C "$C469_TWICE" add .ia-engineering/stack 2>/dev/null && git -C "$C469_TWICE" commit -qm "stack again"
+c469_land "$C469_TWICE" 1
+ss_run "$C469_TWICE" "$SESSTART" ''
+ss_check_has  "contract (469): the stack file added twice — counted from the first addition (CR-469-10)" yes "and 4 commit(s), merges not counted, have landed"
+
 C469_DOT="$(c469_repo dotclaude)"; c469_land "$C469_DOT" 2
 mkdir -p "$C469_DOT/.claude"; echo '# C' > "$C469_DOT/.claude/CLAUDE.md"
 ss_run "$C469_DOT" "$SESSTART" ''
@@ -1611,12 +1629,53 @@ printf 'node web\n' > "$PAR469/.ia-engineering/stack"
 ss_run "$PAR469" "$SESSTART" ''
 ss_check_has  "contract (469): a stack that is not one word of the list — said in words" yes "setup-project-bootstrap.sh followed by this project's stack, one of node web python go jvm dotnet php generic"
 ss_check_has  "contract (469): a stack that is not one word of the list — not printed" no "bootstrap.sh node web"
+# One lowercase word outside the list passes the character class: only the
+# closed list keeps it out of the command (CR-469-02).
+printf 'rust\n' > "$PAR469/.ia-engineering/stack"
+ss_run "$PAR469" "$SESSTART" ''
+ss_check_has  "contract (469): a lowercase word outside the list — said in words (CR-469-02)" yes "setup-project-bootstrap.sh followed by this project's stack, one of"
+ss_check_has  "contract (469): a lowercase word outside the list — never printed as the stack (CR-469-02)" no "bootstrap.sh rust"
+# A CRLF stack file is the stack (CR-469-10).
+printf 'node\r\n' > "$PAR469/.ia-engineering/stack"
+ss_run "$PAR469" "$SESSTART" ''
+ss_check_has  "contract (469): a CRLF stack file — its word printed (CR-469-10)" yes "setup-project-bootstrap.sh node, which writes"
+# The first line is read to 16 bytes, not whole (CR-469-06): a 2 MB line with
+# no newline took over 30 s to read whole, and the SessionStart timeout loses
+# the whole message.
+{ printf 'node'; head -c 2000000 /dev/zero | tr '\0' x; } > "$PAR469/.ia-engineering/stack"
+P469_T0=$SECONDS
+ss_run "$PAR469" "$SESSTART" ''
+P469_DT=$((SECONDS - P469_T0))
+TOTAL=$((TOTAL + 1))
+if [ "$P469_DT" -lt 20 ] && [[ $SS_OUT == *"followed by this project's stack, one of"* ]]; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s (%s s)\n' "contract (469): a 2 MB stack line — read to 16 bytes, no stack word (CR-469-06)" "$P469_DT"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s: %s s\n' "contract (469): a 2 MB stack line — read to 16 bytes, no stack word, under 20 s (CR-469-06)" "$P469_DT"
+fi
+# The state file present, the contract absent: no state file to write next.
 printf 'node\n' > "$PAR469/.ia-engineering/stack"
-git clone -q --no-local --depth 1 "$PAR469" "$SSBASE/shallow469" 2>/dev/null
+printf '_Last updated: 24 September 2026_\n' > "$PAR469/.ia-engineering/SESSION_STATE.md"
+ss_run "$PAR469" "$SESSTART" ''
+ss_check_has  "contract (469): state file present — the contract first, nothing after it" yes "have landed since the adoption commit (the first that added .ia-engineering/stack). Write the contract first. From the project root"
+ss_check_has  "contract (469): state file present — the command writes only CLAUDE.md" yes "which writes a minimal CLAUDE.md (the state file exists and is left as it is), and overwrites nothing."
+ss_check_has  "contract (469): state file present — a non-zero exit still writes CLAUDE.md alone (DEF-588-01)" yes "as after an upgrade, it still writes CLAUDE.md, then lists those files"
+rm -f "$PAR469/.ia-engineering/SESSION_STATE.md"
+# A shallow clone cut below the adoption commit: its boundary commit shows the
+# stack file as added, with a commit after it (CR-469-03).
+git clone -q --no-local --depth 2 "$PAR469" "$SSBASE/shallow469" 2>/dev/null
 ss_minimal_fw "$SSBASE/shallow469/ia-engineering"
 cp "$REAL_FW/Templates/PROJECT_CLAUDE.md" "$SSBASE/shallow469/ia-engineering/Templates/"
 ss_run "$SSBASE/shallow469" "$SESSTART" ''
-ss_check_has  "contract (469): a shallow clone — the count cannot be known, no warning" no "WARNING"
+ss_check_has  "contract (469): a shallow clone cut below the adoption — no warning (CR-469-03)" no "WARNING"
+# A bare repository: no work tree, no count (CR-469-10).
+git clone -q --bare "$PAR469" "$SSBASE/bare469.git" 2>/dev/null
+IAENG_FRAMEWORK="$FWOUT469" ss_run "$SSBASE/bare469.git" "$SESSTART" ''
+ss_check_has  "contract (469): a bare repository — no warning (CR-469-10)" no "WARNING"
+# The clause for a non-zero exit (DEF-588-01, CR-469-09); it is held true
+# below, where the command runs over a differing installed file.
+ss_run "$PAR469" "$SESSTART" ''
+ss_check_has  "contract (469): the warning says a non-zero exit still writes CLAUDE.md (DEF-588-01)" yes "Where installed files differ from the framework's, as after an upgrade, it still writes CLAUDE.md and the state file, then lists those files under \"Problems reported\" and exits non-zero: that exit does not undo the contract, so commit CLAUDE.md all the same, and handle each listed file as that report says."
 
 # The hook and the installer, the same answer on the same fixtures.
 c469_hook_class() {
@@ -1637,11 +1696,15 @@ c469_installer_class() {  # <installer output>
     *) if grep -qiE '^  = ([^ ]*/)?claude\.md already exists' <<< "$1"; then C469=contract; else C469=unknown; fi ;;
   esac
 }
-c469_same() {  # <label> <framework root> — the two answers, compared
-  local label="$1" fw="$2" out hook inst
+# c469_same <label> <framework root> [<its spelling> [<the project's spelling>]]
+# — the two answers, compared. The installer runs from the framework at
+# <framework root>; the hook runs from the project root, as Claude Code runs
+# it, with IAENG_FRAMEWORK and CLAUDE_PROJECT_DIR spelled as given.
+c469_same() {
+  local label="$1" fw="$2" spell="${3:-$2}" proj="${4:-$PAR469}" out hook inst
   out="$(cd "$PAR469" && bash "$fw/Adapters/scripts/setup-project-bootstrap.sh" node --dry-run 2>&1)"
   c469_installer_class "$out"; inst="$C469"
-  IAENG_FRAMEWORK="$fw" ss_run "$PAR469" "$SESSTART" ''
+  SS_OUT="$(cd "$PAR469" && printf '' | CLAUDE_PROJECT_DIR="$proj" IAENG_FRAMEWORK="$spell" XDG_CACHE_HOME="$SSBASE/cache" bash "$SESSTART" 2>&1)"
   c469_hook_class; hook="$C469"
   TOTAL=$((TOTAL + 1))
   if [ "$hook" = "$inst" ] && [ "$hook" != unknown ]; then
@@ -1665,6 +1728,47 @@ c469_same "contract (469): hook = installer — Agents.md" "$P469_FW"
 rm -f "$PAR469/Agents.md"; mkdir -p "$PAR469/src"; echo '# A' > "$PAR469/src/AGENTS.md"
 c469_same "contract (469): hook = installer — src/AGENTS.md, untracked" "$P469_FW"
 rm -rf "$PAR469/src"
+# c469_na <label> <reason> — a check this platform cannot build, said on its
+# own line and not counted as passed; CI on Linux builds it.
+c469_na() { printf '   n/a   %s: %s\n' "$1" "$2"; }
+# One framework inside the project, spelled otherwise (CR-469-01): the
+# installer resolves both directories, and so must the hook.
+c469_same "contract (469): hook = installer — IAENG_FRAMEWORK relative (CR-469-01)" "$P469_FW" ia-engineering
+c469_same "contract (469): hook = installer — IAENG_FRAMEWORK with a trailing slash (CR-469-01)" "$P469_FW" "$P469_FW/"
+ss_check_has  "contract (469): a trailing slash — the command printed clean (CR-469-01)" yes "From the project root, run ./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh node, which"
+c469_same "contract (469): hook = installer — the project spelled <project>/. (CR-469-01)" "$P469_FW" "$P469_FW" "$PAR469/."
+if command -v cygpath >/dev/null 2>&1; then
+  c469_same "contract (469): hook = installer — project C:\\..., framework C:/... (CR-469-01)" "$P469_FW" "$(cygpath -m "$P469_FW")" "$(cygpath -w "$PAR469")"
+  c469_same "contract (469): hook = installer — project C:/..., framework /c/... (CR-469-01)" "$P469_FW" "$(cygpath -u "$P469_FW")" "$(cygpath -m "$PAR469")"
+else
+  c469_na "contract (469): hook = installer — Windows spellings of one directory (CR-469-01)" "no cygpath, so no C:\\ or C:/ spelling to give on this platform"
+fi
+# A framework reached through .., outside: no command (CR-469-02).
+c469_same "contract (469): hook = installer — a framework reached through .. (CR-469-02)" "$PAR469/../fwout469" "$PAR469/../fwout469"
+ss_check_has  "contract (469): a framework reached through .. — no command (CR-469-02)" no "From the project root, run"
+# The three branches that keep the two answers equal (CR-469-05).
+echo '# A' > "$P469_FW/AGENTS.md"
+c469_same "contract (469): hook = installer — an AGENTS.md inside the framework, left out (CR-469-05)" "$P469_FW"
+rm -f "$P469_FW/AGENTS.md"
+mkdir -p "$PAR469/.claude"; echo '# A' > "$PAR469/.claude/AGENTS.md"; printf '.claude/\n' > "$PAR469/.gitignore"
+c469_same "contract (469): hook = installer — .claude/AGENTS.md, .claude/ ignored by git (CR-469-05)" "$P469_FW"
+rm -rf "$PAR469/.claude" "$PAR469/.gitignore"
+ln -s nowhere "$PAR469/CLAUDE.md" 2>/dev/null
+if [ -L "$PAR469/CLAUDE.md" ]; then
+  c469_same "contract (469): hook = installer — CLAUDE.md, a dangling link (CR-469-05)" "$P469_FW"
+else
+  c469_na "contract (469): hook = installer — CLAUDE.md, a dangling link (CR-469-05)" "ln -s made no symbolic link on this platform"
+fi
+rm -f "$PAR469/CLAUDE.md"
+# A glob lists a dangling link, so the exact-name test decides only where the
+# directory cannot be listed: .claude/ without read permission.
+mkdir -p "$PAR469/.claude"; echo '# C' > "$PAR469/.claude/CLAUDE.md"; chmod 311 "$PAR469/.claude"
+if ! ls "$PAR469/.claude" >/dev/null 2>&1 && [ -e "$PAR469/.claude/CLAUDE.md" ]; then
+  c469_same "contract (469): hook = installer — .claude/CLAUDE.md where .claude/ cannot be listed, the exact name (CR-469-05)" "$P469_FW"
+else
+  c469_na "contract (469): hook = installer — .claude/CLAUDE.md where .claude/ cannot be listed, the exact name (CR-469-05)" "a directory without read permission is still listed here (Windows, or root)"
+fi
+chmod 755 "$PAR469/.claude"; rm -rf "$PAR469/.claude"
 TOTAL=$((TOTAL + 1))
 P469_INST="$(sed -n 's/^VALID_STACKS="\([^"]*\)"$/\1/p' "$REAL_FW/Adapters/scripts/setup-project-bootstrap.sh")"
 P469_HOOK="$(sed -n 's/^SS_STACKS="\([^"]*\)".*/\1/p' "$SESSTART")"
@@ -1685,6 +1789,22 @@ if [ -n "$P469_CMD" ] && [ "$P469_RC" -eq 0 ] && [ -f "$PAR469/CLAUDE.md" ] && [
 else
   FAILED=$((FAILED + 1))
   printf '   FAIL  %s: command [%s], exit %s: %s\n' "contract (469): the printed command runs as printed, and writes both files" "$P469_CMD" "$P469_RC" "$(printf '%s' "$P469_RUN" | tail -c 300)"
+fi
+# The clause held true (DEF-588-01): an installed file that differs from the
+# framework's, as after an upgrade, and the same command again.
+rm -f "$PAR469/CLAUDE.md" "$PAR469/.ia-engineering/SESSION_STATE.md"
+echo '# changed here' >> "$PAR469/.github/workflows/pr-validation.yml"
+P469_RUN="$(cd "$PAR469" && eval "$P469_CMD" 2>&1)"; P469_RC=$?
+TOTAL=$((TOTAL + 1))
+# Each part of the clause: both files written, the differing file listed
+# under "Problems reported", a non-zero exit.
+if [ "$P469_RC" -ne 0 ] && [ -f "$PAR469/CLAUDE.md" ] && [ -f "$PAR469/.ia-engineering/SESSION_STATE.md" ] \
+   && [[ $P469_RUN == *"--- Problems reported ---"* ]] && [[ $P469_RUN == *"differ from the framework's Adapter"* ]] \
+   && [[ $P469_RUN == *".github/workflows/pr-validation.yml"* ]]; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s (exit %s)\n' "contract (469): a differing installed file — both files written, the file listed under Problems reported, non-zero exit (DEF-588-01)" "$P469_RC"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s: exit %s: %s\n' "contract (469): a differing installed file — both files written, the file listed under Problems reported, non-zero exit (DEF-588-01)" "$P469_RC" "$(printf '%s' "$P469_RUN" | tail -c 300)"
 fi
 
 # --- Every SessionStart source, the same read-first context (WU-IAENG-373) ---
