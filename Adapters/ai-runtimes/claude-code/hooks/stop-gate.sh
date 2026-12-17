@@ -50,22 +50,25 @@
 # staged and uncommitted on purpose, until the adoption commit. The first
 # adopter of v0.0.16 had this gate block seven stops in seven turns of its
 # first hour, the same justification rewritten each time. So tracked changes
-# do not block while all of these hold, and one line says why, and what ends
-# it: the framework is in a directory of its own inside the project; git
-# status lists that directory, or a path below it, as added to the index (the
-# import in flight); no commit reachable from any ref (git log --all
-# --full-history) ever added .ia-engineering/stack, which is WU-IAENG-469's
-# adoption commit, looked for in every ref rather than HEAD's history alone;
-# and the repository is not shallow. It cannot be re-entered once adopted:
-# the commit that added the stack file stays in the history whatever later
-# commits or the working tree do with the file, checking out an older commit
-# or an orphan branch leaves it in the other refs, and a merge does not hide
-# it (--full-history). A shallow clone, where it could lie past the cut, and
-# any git error keep the block. A repository that never adopts, the
-# framework's own among them, blocks as before: its framework, if found, is
-# the project itself or already committed, never an addition in the index.
-# The shell decides before any process: a project with a committed framework
-# starts nothing new on a dirty stop.
+# do not block, and one line gives their count, only while both of these
+# hold:
+#   (a) every tracked change is the import itself: each line of git status is
+#       the framework's directory (inside the project) or a path below it,
+#       staged as an addition with nothing unstaged, or .gitmodules staged
+#       (added, or modified), and at least one line is the framework's;
+#   (b) HEAD's tree does not hold the framework. When the framework's own
+#       path is staged as an addition (a submodule), the status proves it.
+#       Otherwise git ls-files runs once: the index entries under the
+#       framework's directory must be exactly the staged additions, so HEAD
+#       has none of them (a HEAD entry would be listed unchanged, or show as
+#       a change that (a) refuses). A repository with no commit has none.
+# Any other line, a project file, an unstaged change, a framework that HEAD
+# already holds (a vendored copy upgraded with new files), keeps the block
+# and its message. So the lift lets through the import and nothing else,
+# whatever the repository's history or configuration; the framework's own
+# repository, where the framework is the project, never lifts. The shell
+# decides (a) before any process: a dirty stop with a project change starts
+# nothing new.
 #
 # ADVISORY BY DESIGN for everything else: this hook does not know whether a
 # Work Unit Report was written (it lives in a PR body or a named file). It
@@ -115,31 +118,36 @@ CHANGES="$(git -C "$BASE" status --porcelain --untracked-files=no 2>/dev/null)" 
   || git -C "$BASE" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
   || exit 0
 
-# pre_adoption — true in the installation before the adoption commit: see
-# BEFORE THE ADOPTION COMMIT above. The shell decides first, with no process:
-# git status lists the framework's directory, from the project root, or a path
-# below it, as added to the index. A framework outside the project, the
-# project itself, or none found gives a path git status never lists. Only
-# then does git run: no commit of any ref may have added
-# .ia-engineering/stack, and the repository must say it is not shallow. A
-# git error is false, and the gate blocks as it always did.
+# pre_adoption — true only while every tracked change is the framework's
+# import and HEAD does not hold the framework: (a) and (b) of BEFORE THE
+# ADOPTION COMMIT above. (a) is the shell's, on the status already read. A
+# framework outside the project, the project itself, or none found gives a
+# path git status never lists, so no line is the framework's and it is false.
+# (b) needs git only when no line is the framework's own path. The listing
+# ends with a newline, as each wanted path does, so it never equals an empty
+# want (only .gitmodules staged), and a git error, which lists nothing, is
+# false too.
 pre_adoption() {
-  local root="" rel out
+  local root="" rel line self=0 want="" out
   iaeng_framework_root_to root
   rel="${root#"$BASE"/}"
-  case $'\n'"$CHANGES"$'\n' in
-    *$'\n'A?" $rel"$'\n'*|*$'\n'A?" $rel/"*) ;;
-    *) return 1 ;;
-  esac
-  out="$(git -C "$BASE" log --all --full-history --diff-filter=A -n 1 --format=%H -- .ia-engineering/stack 2>/dev/null)" || return 1
-  [ -z "$out" ] || return 1
-  [ "$(git -C "$BASE" rev-parse --is-shallow-repository 2>/dev/null)" = false ]
+  while IFS= read -r line; do
+    case $line in
+      "A  $rel") self=1 ;;
+      "A  $rel/"*) want+="${line#A  }"$'\n' ;;
+      "A  .gitmodules"|"M  .gitmodules") ;;
+      *) return 1 ;;
+    esac
+  done <<< "$CHANGES"
+  [ "$self" -eq 1 ] && return 0
+  out="$(git -C "$BASE" ls-files -- "$rel" 2>/dev/null)"
+  [ "$out"$'\n' = "$want" ]
 }
 
 if [ -n "$CHANGES" ] && pre_adoption; then
   yield_to_loop_guard
   N="${CHANGES//[!$'\n']/}"
-  echo "iaeng: stop gate — not blocking: $(( ${#N} + 1 )) tracked change(s) uncommitted before the adoption commit. The framework's import is staged and no commit has added .ia-engineering/stack: this is the installation, left uncommitted on purpose until the adoption commit. That commit ends this state; from it on, uncommitted tracked changes block the stop." >&2
+  echo "iaeng: stop gate — not blocking: $(( ${#N} + 1 )) tracked change(s) uncommitted, all of them the framework's import (its directory, .gitmodules) staged, and the framework is not yet committed: this is the installation, left uncommitted on purpose until the adoption commit. Any other uncommitted tracked change blocks the stop." >&2
   exit 0
 fi
 
