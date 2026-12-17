@@ -1,0 +1,9 @@
+### Changed
+
+- The stop gate no longer blocks every stop while a project is being installed. The installation leaves the framework's import staged and uncommitted on purpose until the adoption commit, and the first adopter of v0.0.16 had the gate block seven stops in seven turns of its first hour, the same justification rewritten each time. While the framework's directory, or a path below it, is staged as an addition, no commit reachable from any ref has ever added `.ia-engineering/stack` (the adoption commit of WU-IAENG-469, looked for with `git log --all --full-history`), and the repository is not shallow, tracked changes do not block the stop: one fixed line gives their count, says this is the installation before the adoption commit, and says that commit ends it. From the adoption commit on, the gate is unchanged (#570, WU-IAENG-470)
+- That state cannot be entered again once a project has adopted: removing the stack file in a later commit or from the working tree, checking out a commit from before the adoption, or merging away and deleting the branch that adopted keeps the block, and so do a shallow clone and any git error. A repository that never adopts, the framework's own included, blocks as before: its framework is the project itself or already committed, never an addition in the index (#570, WU-IAENG-470)
+- The session start no longer asks for the state file in a project with no commit, where the command it gave refuses. There, the state file's line says the installation writes the file, or that it comes after the adoption commit, and after the contract when there is none yet, then gives the command to run at that point. With a commit, the line is unchanged (#570 F1 and C22, WU-IAENG-470)
+
+### Notes
+
+- Nothing to do at the upgrade. A project already adopted sees no change. A project being installed with the new version sees one non-blocking line at each stop before its adoption commit, instead of a block (#570, WU-IAENG-470)

@@ -1833,6 +1833,208 @@ else
   printf '   FAIL  %s: exit %s: %s\n' "contract (469): a differing installed file — both files written, the file listed under Problems reported, non-zero exit (DEF-588-01)" "$P469_RC" "$(printf '%s' "$P469_RUN" | tail -c 300)"
 fi
 
+# --- Before the adoption commit (WU-IAENG-470, #570) -------------------------
+# The installation leaves the framework's import staged, uncommitted on
+# purpose, until the adoption commit, and the first adopter of v0.0.16 had
+# the stop gate block seven stops in seven turns of its first hour (B4, B11).
+# There, tracked changes do not block and one fixed line says so. Each
+# fixture below that must still block holds one condition of the lift: the
+# block comes back when that condition is removed from stop-gate.sh.
+echo "== stop-gate and session-start: before the adoption commit (WU-IAENG-470)"
+w470_line() {  # <count> — the one line the gate prints there, whole
+  printf '%s' "iaeng: stop gate — not blocking: $1 tracked change(s) uncommitted before the adoption commit. The framework's import is staged and no commit has added .ia-engineering/stack: this is the installation, left uncommitted on purpose until the adoption commit. That commit ends this state; from it on, uncommitted tracked changes block the stop."
+}
+w470_init() {  # <name> — a repository with no commit, under $SSBASE/<name>
+  local dir="$SSBASE/$1"
+  mkdir -p "$dir/.ia-engineering"
+  git -C "$dir" init -q
+  git -C "$dir" config user.email t@t.com
+  git -C "$dir" config user.name t
+  git -C "$dir" config commit.gpgsign false
+  printf '%s' "$dir"
+}
+w470_gitlink() {  # <project> — the framework imported as a submodule is: a gitlink and .gitmodules, staged
+  local fw="$1/ia-engineering"
+  ss_minimal_fw "$fw"
+  git -C "$fw" init -q
+  git -C "$fw" config user.email t@t.com
+  git -C "$fw" config user.name t
+  git -C "$fw" config commit.gpgsign false
+  git -C "$fw" add -A && git -C "$fw" commit -qm fw >/dev/null
+  printf '[submodule "ia-engineering"]\n\tpath = ia-engineering\n\turl = ../fw\n' > "$1/.gitmodules"
+  git -C "$1" add .gitmodules ia-engineering 2>/dev/null
+}
+w470_vendored() {  # <project> — the framework copied into the project, staged
+  ss_minimal_fw "$1/ia-engineering"
+  git -C "$1" add ia-engineering 2>/dev/null
+}
+w470_adopted() {  # <name> — one commit, then the adoption commit: the stack file and a copied framework
+  local dir
+  dir="$(ss_repo "$1")"
+  printf 'node\n' > "$dir/.ia-engineering/stack"
+  w470_vendored "$dir"
+  git -C "$dir" add .ia-engineering/stack 2>/dev/null
+  git -C "$dir" commit -qm adoption
+  printf '%s' "$dir"
+}
+w470_exact() {  # <label> <count> — the last ss_run exited 0 and printed exactly the line
+  local want
+  want="$(w470_line "$2")"
+  TOTAL=$((TOTAL + 1))
+  if [ "$SS_RC" -eq 0 ] && [ "$SS_OUT" = "$want" ]; then
+    [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "$1"
+  else
+    FAILED=$((FAILED + 1))
+    printf '   FAIL  %s: want exit 0 and [%s], got exit %s and [%s]\n' "$1" "$want" "$SS_RC" "$(printf '%s' "$SS_OUT" | head -c 300)"
+  fi
+}
+
+# The state the installation leaves, in a project with no commit and in one
+# with a history: .gitmodules and the submodule staged. Fails if the lift is
+# gone (exit 2), if the line prints anything read from the repository or
+# miscounts, or if it is followed by anything (the state checks are not run).
+W470_NEW="$(w470_init new)"; w470_gitlink "$W470_NEW"
+ss_run "$W470_NEW" "$STOPGATE"
+w470_exact "stop-gate (470): no commit, the submodule staged — not blocking, the one line, 2 changes (B4)" 2
+W470_OLD="$(ss_repo existing470)"; w470_gitlink "$W470_OLD"
+echo b >> "$W470_OLD/f.txt"
+ss_run "$W470_OLD" "$STOPGATE"
+w470_exact "stop-gate (470): a history, the submodule staged, a tracked edit — not blocking, the one line, 3 changes (B4)" 3
+W470_COPY="$(ss_repo copy470)"; w470_vendored "$W470_COPY"
+ss_run "$W470_COPY" "$STOPGATE"
+w470_exact "stop-gate (470): a copied framework staged — not blocking, the one line, 3 changes" 3
+# The loop guard holds on this line as on every other. Fails if the new path
+# does not yield to it.
+ss_run "$W470_NEW" "$STOPGATE" '{"stop_hook_active":true}'
+ss_check_silent "stop-gate (470): loop guard — before the adoption commit: exit 0, nothing printed"
+
+# From the adoption commit on, the gate is the gate it was.
+W470_ADOPTED="$(w470_adopted adopted470)"
+echo b >> "$W470_ADOPTED/f.txt"
+ss_run "$W470_ADOPTED" "$STOPGATE"
+ss_check_rc   "stop-gate (470): adopted, a tracked change — blocks" 2
+ss_check_has  "stop-gate (470): adopted — the message it always gave" yes "tracked files have uncommitted changes"
+
+# NOT RE-ENTERABLE. Each fixture stages the framework's import again, so the
+# shell's check passes, and only one condition holds the block.
+# The stack file and the framework removed by a later commit: the adoption
+# commit stays in the history. Fails without the history check.
+W470_RM="$(w470_adopted removed470)"
+git -C "$W470_RM" rm -rq --cached ia-engineering .ia-engineering/stack && git -C "$W470_RM" commit -qm "framework and stack removed"
+git -C "$W470_RM" add ia-engineering 2>/dev/null
+ss_run "$W470_RM" "$STOPGATE"
+ss_check_rc   "stop-gate (470): the stack file removed by a later commit, the import staged again — still blocks" 2
+# The stack file removed from the working tree only.
+W470_WT="$(w470_adopted worktree470)"
+git -C "$W470_WT" rm -rq --cached ia-engineering && git -C "$W470_WT" commit -qm "framework removed"
+rm -f "$W470_WT/.ia-engineering/stack"
+git -C "$W470_WT" add ia-engineering 2>/dev/null
+ss_run "$W470_WT" "$STOPGATE"
+ss_check_rc   "stop-gate (470): the stack file deleted from the working tree, the import staged again — still blocks" 2
+# HEAD on a commit from before the adoption: the adoption commit is not in
+# HEAD's history, only in a branch's. Fails if only HEAD is searched (--all).
+W470_OLDHEAD="$(w470_adopted oldhead470)"
+git -C "$W470_OLDHEAD" checkout -q --detach HEAD~1 2>/dev/null
+w470_vendored "$W470_OLDHEAD"
+ss_run "$W470_OLDHEAD" "$STOPGATE"
+ss_check_rc   "stop-gate (470): HEAD checked out before the adoption, the import staged — still blocks (--all)" 2
+# Adopted on a branch that then removed both, merged and deleted: git log
+# simplifies the merge away from the commit that added the stack file. Fails
+# without --full-history.
+W470_MERGE="$(ss_repo merged470)"
+git -C "$W470_MERGE" checkout -qb adopt
+printf 'node\n' > "$W470_MERGE/.ia-engineering/stack"
+w470_vendored "$W470_MERGE"
+git -C "$W470_MERGE" add .ia-engineering/stack 2>/dev/null && git -C "$W470_MERGE" commit -qm adoption
+git -C "$W470_MERGE" rm -rq ia-engineering .ia-engineering/stack && git -C "$W470_MERGE" commit -qm "both removed"
+git -C "$W470_MERGE" checkout -q - && git -C "$W470_MERGE" merge -q --no-ff -m merge adopt && git -C "$W470_MERGE" branch -qD adopt
+mkdir -p "$W470_MERGE/.ia-engineering"
+w470_vendored "$W470_MERGE"
+ss_run "$W470_MERGE" "$STOPGATE"
+ss_check_rc   "stop-gate (470): adopted on a merged and deleted branch, the import staged — still blocks (--full-history)" 2
+# A shallow repository whose cut lies after the adoption commit. Fails
+# without the shallow check.
+W470_SHALLOW="$(w470_adopted shallow470)"
+git -C "$W470_SHALLOW" rm -rq ia-engineering .ia-engineering/stack && git -C "$W470_SHALLOW" commit -qm "both removed"
+git -C "$W470_SHALLOW" rev-parse HEAD > "$W470_SHALLOW/.git/shallow"
+mkdir -p "$W470_SHALLOW/.ia-engineering"
+w470_vendored "$W470_SHALLOW"
+ss_run "$W470_SHALLOW" "$STOPGATE"
+ss_check_rc   "stop-gate (470): shallow, the adoption past the cut, the import staged — still blocks" 2
+# git log fails (a ref names an object that does not exist): the block, never
+# the lift. Fails if the log's exit status is not read.
+W470_BROKEN="$(w470_init broken470)"; w470_gitlink "$W470_BROKEN"
+mkdir -p "$W470_BROKEN/.git/refs/heads"
+echo 1111111111111111111111111111111111111111 > "$W470_BROKEN/.git/refs/heads/broken"
+ss_run "$W470_BROKEN" "$STOPGATE"
+ss_check_rc   "stop-gate (470): git log fails — blocks" 2
+# A project that never adopted, its framework already committed, a change
+# staged inside it: the import is not in flight. Fails without the check of
+# git status, or if any status letter counts as an addition.
+W470_HOOKSONLY="$(ss_repo hooksonly470)"
+w470_vendored "$W470_HOOKSONLY"; git -C "$W470_HOOKSONLY" commit -qm framework
+echo x >> "$W470_HOOKSONLY/ia-engineering/Core/AGENT_CONDUCT.md"
+git -C "$W470_HOOKSONLY" add ia-engineering
+ss_run "$W470_HOOKSONLY" "$STOPGATE"
+ss_check_rc   "stop-gate (470): never adopted, the framework committed and changed — blocks" 2
+# A new file staged beside the framework's directory, whose name only begins
+# like it. Fails if the path is matched as a prefix.
+W470_PREFIX="$(ss_repo prefix470)"
+w470_vendored "$W470_PREFIX"; git -C "$W470_PREFIX" commit -qm framework
+echo x > "$W470_PREFIX/ia-engineering-notes"
+git -C "$W470_PREFIX" add ia-engineering-notes
+ss_run "$W470_PREFIX" "$STOPGATE"
+ss_check_rc   "stop-gate (470): never adopted, a staged ia-engineering-notes beside the framework — blocks" 2
+
+# THE PROCESS BUDGET (WU-IAENG-410): the stand-ins of the budget above. A
+# project whose framework is committed starts nothing new on a dirty stop:
+# git once (the status), as before. Before the adoption commit, git three
+# times (the status, the log, the shallow check), jq once (the loop guard),
+# cat once, and nothing else of the list. Fails if git runs before the
+# shell's check, or if the line costs a text tool.
+w470_budget() {  # <label> <project> <git wanted> <starts at most> <exit wanted>
+  local g all
+  : > "$SHIMLOG"
+  PATH="$SHIMS_ON_PATH:$PATH" ss_run "$2" "$STOPGATE"
+  g="$(grep -c '^git$' "$SHIMLOG")"
+  all="$(wc -l < "$SHIMLOG" | tr -d ' ')"
+  TOTAL=$((TOTAL + 1))
+  if [ "$SS_RC" -eq "$5" ] && [ "$g" -eq "$3" ] && [ "$all" -le "$4" ]; then
+    [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "$1"
+  else
+    FAILED=$((FAILED + 1))
+    printf '   FAIL  %s: exit %s, git %s, %s starts: %s\n' "$1" "$SS_RC" "$g" "$all" "$(sort "$SHIMLOG" | uniq -c | tr '\n' ' ')"
+  fi
+}
+w470_budget "stop-gate (470): budget — adopted, a tracked change: git once, as before" "$W470_ADOPTED" 1 5 2
+w470_budget "stop-gate (470): budget — before the adoption commit: git three times, at most 5 starts" "$W470_NEW" 3 5 0
+
+# F1 and C22: the state file's line in a project with no commit. The command
+# it gives refuses there, and the line asked for it "before any other
+# action" (with a contract) or "after the contract" (without one, a contract
+# that may itself be written before the first commit).
+W470_SS="$(w470_init nocommit470)"; w470_gitlink "$W470_SS"
+cp "$REAL_FW/Templates/PROJECT_CLAUDE.md" "$W470_SS/ia-engineering/Templates/"
+printf '.ia-engineering/SESSION_STATE.md\n' > "$W470_SS/.gitignore"
+echo '# C' > "$W470_SS/CLAUDE.md"
+ss_run "$W470_SS" "$SESSTART" ''
+ss_check_has  "session-start (470): no commit, a contract — never before any other action (F1)" no "before any other action"
+ss_check_has  "session-start (470): no commit, a contract — says when the file comes (F1)" yes "2. .ia-engineering/SESSION_STATE.md does not exist. This project has no commit yet, and the command this line gives refuses before the first commit, so do not create it now. The installation writes it (setup-project-bootstrap.sh); otherwise it comes after the adoption commit: then, from the project root, run ./ia-engineering/Adapters/scripts/create-session-state.sh, which writes"
+# What the line says of the command stays true: run as printed, it refuses.
+W470_CMD="$(sed -n 's/.*from the project root, run \(.*\), which writes the Template block.*/\1/p' <<< "$SS_OUT" | head -n 1)"
+W470_RUN="$(cd "$W470_SS" && eval "$W470_CMD" 2>&1)"; W470_RC=$?
+TOTAL=$((TOTAL + 1))
+if [ -n "$W470_CMD" ] && [ "$W470_RC" -eq 1 ] && [ ! -e "$W470_SS/.ia-engineering/SESSION_STATE.md" ] && [[ $W470_RUN == *"no commit yet"* ]]; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "session-start (470): no commit — the command the line gives refuses there, as it says"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s: command [%s], exit %s: %s\n' "session-start (470): no commit — the command the line gives refuses there, as it says" "$W470_CMD" "$W470_RC" "$(printf '%s' "$W470_RUN" | head -c 300)"
+fi
+rm -f "$W470_SS/CLAUDE.md"
+ss_run "$W470_SS" "$SESSTART" ''
+ss_check_has  "session-start (470): no commit, no contract — the contract first, after the adoption commit (C22)" yes "otherwise it comes after the adoption commit, once the contract, item 1, exists: then, from the project root, run"
+ss_check_has  "session-start (470): no commit, no contract — no longer \"after the contract, item 1, not before\" with a command that refuses (C22)" no "Create it after the contract, item 1, not before"
+
 # --- Every SessionStart source, the same read-first context (WU-IAENG-373) ---
 # /clear starts a new session (payload "source": "clear"); it must get what a
 # startup gets — SESSION_STATE read, its Next Step printed — not a shorter or

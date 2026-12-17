@@ -45,6 +45,28 @@
 # future HEAD_TS as unusable is the same fail-safe posture this gate
 # already takes when it cannot read a value at all — it just cannot verify.
 #
+# BEFORE THE ADOPTION COMMIT (WU-IAENG-470, issue #570). The installation
+# leaves the framework's import (.gitmodules and the submodule, or a copy)
+# staged and uncommitted on purpose, until the adoption commit. The first
+# adopter of v0.0.16 had this gate block seven stops in seven turns of its
+# first hour, the same justification rewritten each time. So tracked changes
+# do not block while all of these hold, and one line says why, and what ends
+# it: the framework is in a directory of its own inside the project; git
+# status lists that directory, or a path below it, as added to the index (the
+# import in flight); no commit reachable from any ref (git log --all
+# --full-history) ever added .ia-engineering/stack, which is WU-IAENG-469's
+# adoption commit, looked for in every ref rather than HEAD's history alone;
+# and the repository is not shallow. It cannot be re-entered once adopted:
+# the commit that added the stack file stays in the history whatever later
+# commits or the working tree do with the file, checking out an older commit
+# or an orphan branch leaves it in the other refs, and a merge does not hide
+# it (--full-history). A shallow clone, where it could lie past the cut, and
+# any git error keep the block. A repository that never adopts, the
+# framework's own among them, blocks as before: its framework, if found, is
+# the project itself or already committed, never an addition in the index.
+# The shell decides before any process: a project with a committed framework
+# starts nothing new on a dirty stop.
+#
 # ADVISORY BY DESIGN for everything else: this hook does not know whether a
 # Work Unit Report was written (it lives in a PR body or a named file). It
 # reminds; it blocks only on the two conditions it can verify.
@@ -92,6 +114,34 @@ BASE="${CLAUDE_PROJECT_DIR:-.}"
 CHANGES="$(git -C "$BASE" status --porcelain --untracked-files=no 2>/dev/null)" \
   || git -C "$BASE" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
   || exit 0
+
+# pre_adoption — true in the installation before the adoption commit: see
+# BEFORE THE ADOPTION COMMIT above. The shell decides first, with no process:
+# git status lists the framework's directory, from the project root, or a path
+# below it, as added to the index. A framework outside the project, the
+# project itself, or none found gives a path git status never lists. Only
+# then does git run: no commit of any ref may have added
+# .ia-engineering/stack, and the repository must say it is not shallow. A
+# git error is false, and the gate blocks as it always did.
+pre_adoption() {
+  local root="" rel out
+  iaeng_framework_root_to root
+  rel="${root#"$BASE"/}"
+  case $'\n'"$CHANGES"$'\n' in
+    *$'\n'A?" $rel"$'\n'*|*$'\n'A?" $rel/"*) ;;
+    *) return 1 ;;
+  esac
+  out="$(git -C "$BASE" log --all --full-history --diff-filter=A -n 1 --format=%H -- .ia-engineering/stack 2>/dev/null)" || return 1
+  [ -z "$out" ] || return 1
+  [ "$(git -C "$BASE" rev-parse --is-shallow-repository 2>/dev/null)" = false ]
+}
+
+if [ -n "$CHANGES" ] && pre_adoption; then
+  yield_to_loop_guard
+  N="${CHANGES//[!$'\n']/}"
+  echo "iaeng: stop gate — not blocking: $(( ${#N} + 1 )) tracked change(s) uncommitted before the adoption commit. The framework's import is staged and no commit has added .ia-engineering/stack: this is the installation, left uncommitted on purpose until the adoption commit. That commit ends this state; from it on, uncommitted tracked changes block the stop." >&2
+  exit 0
+fi
 
 if [ -n "$CHANGES" ]; then
   yield_to_loop_guard
