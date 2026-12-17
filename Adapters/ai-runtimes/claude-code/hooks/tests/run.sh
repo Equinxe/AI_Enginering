@@ -1833,6 +1833,222 @@ else
   printf '   FAIL  %s: exit %s: %s\n' "contract (469): a differing installed file — both files written, the file listed under Problems reported, non-zero exit (DEF-588-01)" "$P469_RC" "$(printf '%s' "$P469_RUN" | tail -c 300)"
 fi
 
+# --- Before the adoption commit (WU-IAENG-470, #570) -------------------------
+# The installation leaves the framework's import staged, uncommitted on
+# purpose, until the adoption commit, and the first adopter of v0.0.16 had
+# the stop gate block seven stops in seven turns of its first hour (B4, B11).
+# There, tracked changes do not block and one fixed line says so, only while
+# every tracked change is the import itself and HEAD does not hold the
+# framework (review round 1 of PR #591). Each fixture below that must still
+# block holds one condition of the lift: the lift comes back when that
+# condition is removed from stop-gate.sh.
+echo "== stop-gate and session-start: before the adoption commit (WU-IAENG-470)"
+w470_line() {  # <count> — the one line the gate prints there, whole
+  printf '%s' "iaeng: stop gate — not blocking: $1 tracked change(s) uncommitted, all of them the framework's import (its directory, .gitmodules) staged, and the framework is not yet committed: this is the installation, left uncommitted on purpose until the adoption commit. Any other uncommitted tracked change blocks the stop."
+}
+W470_SRC="$SSBASE/fw470src"  # the framework's repository a submodule is added from
+ss_minimal_fw "$W470_SRC"
+git -C "$W470_SRC" init -q
+git -C "$W470_SRC" config user.email t@t.com
+git -C "$W470_SRC" config user.name t
+git -C "$W470_SRC" config commit.gpgsign false
+git -C "$W470_SRC" add -A && git -C "$W470_SRC" commit -qm fw >/dev/null
+w470_init() {  # <name> — a repository with no commit, under $SSBASE/<name>
+  local dir="$SSBASE/$1"
+  mkdir -p "$dir/.ia-engineering"
+  git -C "$dir" init -q
+  git -C "$dir" config user.email t@t.com
+  git -C "$dir" config user.name t
+  git -C "$dir" config commit.gpgsign false
+  printf '%s' "$dir"
+}
+w470_gitlink() {  # <project> — the framework imported by the real git submodule add: a gitlink and .gitmodules, staged
+  git -C "$1" -c protocol.file.allow=always submodule add -q "$W470_SRC" ia-engineering >/dev/null 2>&1
+}
+w470_vendored() {  # <project> — the framework copied into the project, staged
+  ss_minimal_fw "$1/ia-engineering"
+  git -C "$1" add ia-engineering 2>/dev/null
+}
+w470_adopted() {  # <name> — one commit, then the adoption commit: the stack file and a copied framework
+  local dir
+  dir="$(ss_repo "$1")"
+  printf 'node\n' > "$dir/.ia-engineering/stack"
+  w470_vendored "$dir"
+  git -C "$dir" add .ia-engineering/stack 2>/dev/null
+  git -C "$dir" commit -qm adoption
+  printf '%s' "$dir"
+}
+w470_exact() {  # <label> <count> — the last ss_run exited 0 and printed exactly the line
+  local want
+  want="$(w470_line "$2")"
+  TOTAL=$((TOTAL + 1))
+  if [ "$SS_RC" -eq 0 ] && [ "$SS_OUT" = "$want" ]; then
+    [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "$1"
+  else
+    FAILED=$((FAILED + 1))
+    printf '   FAIL  %s: want exit 0 and [%s], got exit %s and [%s]\n' "$1" "$want" "$SS_RC" "$(printf '%s' "$SS_OUT" | head -c 300)"
+  fi
+}
+
+# The state the installation leaves: the real git submodule add, and a copied
+# framework staged with git add, in a project with no commit and in one with
+# a history. Fails if the lift is gone (exit 2), if the line prints anything
+# read from the repository or miscounts, or if it is followed by anything
+# (the state checks are not run). The submodule's gitlink is an index entry
+# of the framework's own path: without the status's proof of (b) for it, the
+# submodule's lift is gone.
+W470_NEW="$(w470_init new)"; w470_gitlink "$W470_NEW"
+ss_run "$W470_NEW" "$STOPGATE"
+w470_exact "stop-gate (470): no commit, git submodule add — not blocking, the one line, 2 changes (B4)" 2
+W470_OLD="$(ss_repo existing470)"; w470_gitlink "$W470_OLD"
+ss_run "$W470_OLD" "$STOPGATE"
+w470_exact "stop-gate (470): a history, git submodule add — not blocking, the one line, 2 changes (B4)" 2
+W470_COPYNEW="$(w470_init copynew470)"; w470_vendored "$W470_COPYNEW"
+ss_run "$W470_COPYNEW" "$STOPGATE"
+w470_exact "stop-gate (470): no commit, a copied framework staged — not blocking, the one line, 3 changes" 3
+# A framework planted in a repository that has none is an import like any
+# other: it lifts the block for itself, and for nothing else (below).
+W470_COPY="$(ss_repo copy470)"; w470_vendored "$W470_COPY"
+ss_run "$W470_COPY" "$STOPGATE"
+w470_exact "stop-gate (470): a history, a copied framework staged — not blocking, the one line, 3 changes" 3
+# The loop guard holds on this line as on every other. Fails if the new path
+# does not yield to it.
+ss_run "$W470_NEW" "$STOPGATE" '{"stop_hook_active":true}'
+ss_check_silent "stop-gate (470): loop guard — before the adoption commit: exit 0, nothing printed"
+
+# From the adoption commit on, the gate is the gate it was.
+W470_ADOPTED="$(w470_adopted adopted470)"
+echo b >> "$W470_ADOPTED/f.txt"
+ss_run "$W470_ADOPTED" "$STOPGATE"
+ss_check_rc   "stop-gate (470): adopted, a tracked change — blocks" 2
+ss_check_has  "stop-gate (470): adopted — the message it always gave" yes "tracked files have uncommitted changes"
+
+# (a) EVERY TRACKED CHANGE IS THE IMPORT. Each fixture holds an import that
+# lifts on its own, and one change more that is not the import. Fails if
+# a line that is neither the framework's nor .gitmodules is let through.
+W470_BESIDE="$(ss_repo beside470)"; w470_gitlink "$W470_BESIDE"
+echo b >> "$W470_BESIDE/f.txt"
+ss_run "$W470_BESIDE" "$STOPGATE"
+ss_check_rc   "stop-gate (470): a project file modified beside the staged submodule — blocks" 2
+ss_check_has  "stop-gate (470): beside the import — the message it always gave" yes "tracked files have uncommitted changes"
+W470_PLANT="$(ss_repo plant470)"; w470_vendored "$W470_PLANT"
+echo x > "$W470_PLANT/app.txt"; git -C "$W470_PLANT" add app.txt
+ss_run "$W470_PLANT" "$STOPGATE"
+ss_check_rc   "stop-gate (470): a planted framework and a new project file, both staged — blocks" 2
+# Staged as an addition, with nothing unstaged: the submodule's content
+# changed after it was staged (AM). Fails if the second column is not read.
+W470_AM="$(w470_init am470)"; w470_gitlink "$W470_AM"
+echo x >> "$W470_AM/ia-engineering/Core/AGENT_CONDUCT.md"
+ss_run "$W470_AM" "$STOPGATE"
+ss_check_rc   "stop-gate (470): the staged submodule changed again, unstaged — blocks" 2
+# .gitmodules staged, and not changed since (AM). Fails if any status of
+# .gitmodules passes.
+W470_GM="$(w470_init gm470)"; w470_gitlink "$W470_GM"
+printf '# x\n' >> "$W470_GM/.gitmodules"
+ss_run "$W470_GM" "$STOPGATE"
+ss_check_rc   "stop-gate (470): .gitmodules changed again, unstaged, beside the submodule — blocks" 2
+# A file beside the framework's directory whose name only begins like it.
+# Fails if the framework's own path is matched as a prefix.
+W470_PREFIX="$(w470_init prefix470)"; w470_gitlink "$W470_PREFIX"
+echo x > "$W470_PREFIX/ia-engineering-notes"
+git -C "$W470_PREFIX" add ia-engineering-notes
+ss_run "$W470_PREFIX" "$STOPGATE"
+ss_check_rc   "stop-gate (470): a staged ia-engineering-notes beside the submodule — blocks" 2
+# .gitmodules alone, the framework on disk and not in the index: no line is
+# the framework's. Fails if no addition at all is taken for the import.
+W470_GMONLY="$(w470_init gmonly470)"
+ss_minimal_fw "$W470_GMONLY/ia-engineering"
+printf '[submodule "x"]\n' > "$W470_GMONLY/.gitmodules"
+git -C "$W470_GMONLY" add .gitmodules
+ss_run "$W470_GMONLY" "$STOPGATE"
+ss_check_rc   "stop-gate (470): .gitmodules staged alone, the framework not in the index — blocks" 2
+# The framework's own repository, every file staged as an addition before
+# its first commit: the framework is the project, never an import.
+W470_SELF="$(w470_init self470)"; ss_minimal_fw "$W470_SELF"
+git -C "$W470_SELF" add Core Templates Adapters
+ss_run "$W470_SELF" "$STOPGATE"
+ss_check_rc   "stop-gate (470): the framework's own repository, no commit, all staged — blocks" 2
+# A project that never adopted, its framework committed and changed inside:
+# a modification is no addition. Fails if any status letter counts as one.
+W470_HOOKSONLY="$(ss_repo hooksonly470)"
+w470_vendored "$W470_HOOKSONLY"; git -C "$W470_HOOKSONLY" commit -qm framework
+echo x >> "$W470_HOOKSONLY/ia-engineering/Core/AGENT_CONDUCT.md"
+git -C "$W470_HOOKSONLY" add ia-engineering
+ss_run "$W470_HOOKSONLY" "$STOPGATE"
+ss_check_rc   "stop-gate (470): never adopted, the framework committed and changed — blocks" 2
+
+# (b) HEAD DOES NOT HOLD THE FRAMEWORK. A framework committed as a copy, and
+# no stack file ever committed (only setup-project-bootstrap.sh writes one):
+# a vendored copy upgraded with a new file. Every line is an addition below
+# the framework's directory, so only (b) holds the block. Fails if the index
+# is not compared with the additions.
+W470_UPG="$(ss_repo upgrade470)"
+w470_vendored "$W470_UPG"; git -C "$W470_UPG" commit -qm framework
+echo x > "$W470_UPG/ia-engineering/Core/NEW.md"; git -C "$W470_UPG" add ia-engineering/Core/NEW.md
+ss_run "$W470_UPG" "$STOPGATE"
+ss_check_rc   "stop-gate (470): a file staged under a framework HEAD holds, no stack file committed — blocks" 2
+# The same with a project change beside it, the review's reproduction.
+W470_REPRO="$(ss_repo repro470)"
+w470_vendored "$W470_REPRO"; git -C "$W470_REPRO" commit -qm framework
+echo x > "$W470_REPRO/ia-engineering/Core/NEW.md"; git -C "$W470_REPRO" add ia-engineering/Core/NEW.md
+echo b >> "$W470_REPRO/f.txt"
+ss_run "$W470_REPRO" "$STOPGATE"
+ss_check_rc   "stop-gate (470): no stack file committed, a framework file added and a project change — blocks" 2
+ss_check_has  "stop-gate (470): no stack file committed — the message it always gave" yes "tracked files have uncommitted changes"
+
+# THE PROCESS BUDGET (WU-IAENG-410): the stand-ins of the budget above. A
+# dirty stop with a project change starts nothing new: git once (the status),
+# as before, the shell refusing the line. The submodule's import: git once
+# too, the status proving (b). A copied framework: git twice (the status, the
+# index listing), whether it lifts or not. Fails if git runs before the
+# shell's check, if the submodule costs the listing, or if the line costs a
+# text tool.
+w470_budget() {  # <label> <project> <git wanted> <starts at most> <exit wanted>
+  local g all
+  : > "$SHIMLOG"
+  PATH="$SHIMS_ON_PATH:$PATH" ss_run "$2" "$STOPGATE"
+  g="$(grep -c '^git$' "$SHIMLOG")"
+  all="$(wc -l < "$SHIMLOG" | tr -d ' ')"
+  TOTAL=$((TOTAL + 1))
+  if [ "$SS_RC" -eq "$5" ] && [ "$g" -eq "$3" ] && [ "$all" -le "$4" ]; then
+    [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "$1"
+  else
+    FAILED=$((FAILED + 1))
+    printf '   FAIL  %s: exit %s, git %s, %s starts: %s\n' "$1" "$SS_RC" "$g" "$all" "$(sort "$SHIMLOG" | uniq -c | tr '\n' ' ')"
+  fi
+}
+w470_budget "stop-gate (470): budget — adopted, a tracked change: git once, as before" "$W470_ADOPTED" 1 5 2
+w470_budget "stop-gate (470): budget — a project change beside the submodule: git once" "$W470_BESIDE" 1 5 2
+w470_budget "stop-gate (470): budget — git submodule add: git once, at most 3 starts" "$W470_NEW" 1 3 0
+w470_budget "stop-gate (470): budget — a copied framework: git twice, at most 4 starts" "$W470_COPYNEW" 2 4 0
+w470_budget "stop-gate (470): budget — a file staged under a committed framework: git twice, then the block" "$W470_UPG" 2 6 2
+
+# F1 and C22: the state file's line in a project with no commit. The command
+# it gives refuses there, and the line asked for it "before any other
+# action" (with a contract) or "after the contract" (without one, a contract
+# that may itself be written before the first commit).
+W470_SS="$(w470_init nocommit470)"; w470_gitlink "$W470_SS"
+cp "$REAL_FW/Templates/PROJECT_CLAUDE.md" "$W470_SS/ia-engineering/Templates/"
+printf '.ia-engineering/SESSION_STATE.md\n' > "$W470_SS/.gitignore"
+echo '# C' > "$W470_SS/CLAUDE.md"
+ss_run "$W470_SS" "$SESSTART" ''
+ss_check_has  "session-start (470): no commit, a contract — never before any other action (F1)" no "before any other action"
+ss_check_has  "session-start (470): no commit, a contract — says when the file comes (F1)" yes "2. .ia-engineering/SESSION_STATE.md does not exist. This project has no commit yet, and the command this line gives refuses before the first commit, so do not create it now. The installation writes it (setup-project-bootstrap.sh); otherwise it comes after the adoption commit: then, from the project root, run ./ia-engineering/Adapters/scripts/create-session-state.sh, which writes"
+# What the line says of the command stays true: run as printed, it refuses.
+W470_CMD="$(sed -n 's/.*from the project root, run \(.*\), which writes the Template block.*/\1/p' <<< "$SS_OUT" | head -n 1)"
+W470_RUN="$(cd "$W470_SS" && eval "$W470_CMD" 2>&1)"; W470_RC=$?
+TOTAL=$((TOTAL + 1))
+if [ -n "$W470_CMD" ] && [ "$W470_RC" -eq 1 ] && [ ! -e "$W470_SS/.ia-engineering/SESSION_STATE.md" ] && [[ $W470_RUN == *"no commit yet"* ]]; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "session-start (470): no commit — the command the line gives refuses there, as it says"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s: command [%s], exit %s: %s\n' "session-start (470): no commit — the command the line gives refuses there, as it says" "$W470_CMD" "$W470_RC" "$(printf '%s' "$W470_RUN" | head -c 300)"
+fi
+rm -f "$W470_SS/CLAUDE.md"
+ss_run "$W470_SS" "$SESSTART" ''
+ss_check_has  "session-start (470): no commit, no contract — the contract first, after the adoption commit (C22)" yes "otherwise it comes after the adoption commit, once the contract, item 1, exists: then, from the project root, run"
+ss_check_has  "session-start (470): no commit, no contract — no longer \"after the contract, item 1, not before\" with a command that refuses (C22)" no "Create it after the contract, item 1, not before"
+
 # --- Every SessionStart source, the same read-first context (WU-IAENG-373) ---
 # /clear starts a new session (payload "source": "clear"); it must get what a
 # startup gets — SESSION_STATE read, its Next Step printed — not a shorter or

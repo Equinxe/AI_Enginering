@@ -45,6 +45,31 @@
 # future HEAD_TS as unusable is the same fail-safe posture this gate
 # already takes when it cannot read a value at all — it just cannot verify.
 #
+# BEFORE THE ADOPTION COMMIT (WU-IAENG-470, issue #570). The installation
+# leaves the framework's import (.gitmodules and the submodule, or a copy)
+# staged and uncommitted on purpose, until the adoption commit. The first
+# adopter of v0.0.16 had this gate block seven stops in seven turns of its
+# first hour, the same justification rewritten each time. So tracked changes
+# do not block, and one line gives their count, only while both of these
+# hold:
+#   (a) every tracked change is the import itself: each line of git status is
+#       the framework's directory (inside the project) or a path below it,
+#       staged as an addition with nothing unstaged, or .gitmodules staged
+#       (added, or modified), and at least one line is the framework's;
+#   (b) HEAD's tree does not hold the framework. When the framework's own
+#       path is staged as an addition (a submodule), the status proves it.
+#       Otherwise git ls-files runs once: the index entries under the
+#       framework's directory must be exactly the staged additions, so HEAD
+#       has none of them (a HEAD entry would be listed unchanged, or show as
+#       a change that (a) refuses). A repository with no commit has none.
+# Any other line, a project file, an unstaged change, a framework that HEAD
+# already holds (a vendored copy upgraded with new files), keeps the block
+# and its message. So the lift lets through the import and nothing else,
+# whatever the repository's history or configuration; the framework's own
+# repository, where the framework is the project, never lifts. The shell
+# decides (a) before any process: a dirty stop with a project change starts
+# nothing new.
+#
 # ADVISORY BY DESIGN for everything else: this hook does not know whether a
 # Work Unit Report was written (it lives in a PR body or a named file). It
 # reminds; it blocks only on the two conditions it can verify.
@@ -92,6 +117,39 @@ BASE="${CLAUDE_PROJECT_DIR:-.}"
 CHANGES="$(git -C "$BASE" status --porcelain --untracked-files=no 2>/dev/null)" \
   || git -C "$BASE" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
   || exit 0
+
+# pre_adoption — true only while every tracked change is the framework's
+# import and HEAD does not hold the framework: (a) and (b) of BEFORE THE
+# ADOPTION COMMIT above. (a) is the shell's, on the status already read. A
+# framework outside the project, the project itself, or none found gives a
+# path git status never lists, so no line is the framework's and it is false.
+# (b) needs git only when no line is the framework's own path. The listing
+# ends with a newline, as each wanted path does, so it never equals an empty
+# want (only .gitmodules staged), and a git error, which lists nothing, is
+# false too.
+pre_adoption() {
+  local root="" rel line self=0 want="" out
+  iaeng_framework_root_to root
+  rel="${root#"$BASE"/}"
+  while IFS= read -r line; do
+    case $line in
+      "A  $rel") self=1 ;;
+      "A  $rel/"*) want+="${line#A  }"$'\n' ;;
+      "A  .gitmodules"|"M  .gitmodules") ;;
+      *) return 1 ;;
+    esac
+  done <<< "$CHANGES"
+  [ "$self" -eq 1 ] && return 0
+  out="$(git -C "$BASE" ls-files -- "$rel" 2>/dev/null)"
+  [ "$out"$'\n' = "$want" ]
+}
+
+if [ -n "$CHANGES" ] && pre_adoption; then
+  yield_to_loop_guard
+  N="${CHANGES//[!$'\n']/}"
+  echo "iaeng: stop gate — not blocking: $(( ${#N} + 1 )) tracked change(s) uncommitted, all of them the framework's import (its directory, .gitmodules) staged, and the framework is not yet committed: this is the installation, left uncommitted on purpose until the adoption commit. Any other uncommitted tracked change blocks the stop." >&2
+  exit 0
+fi
 
 if [ -n "$CHANGES" ]; then
   yield_to_loop_guard

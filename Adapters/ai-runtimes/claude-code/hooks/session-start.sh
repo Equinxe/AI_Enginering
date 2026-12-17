@@ -448,7 +448,18 @@ else
     elif [ "$SS_CONTRACT" -eq 0 ]; then
       SS_WHEN="Create it after the contract, item 1, not before"
     fi
-    echo "  2. .ia-engineering/SESSION_STATE.md does not exist. $SS_WHEN: from the project root, run $A_CMD_WORD, which writes the Template block of $ROOT/Templates/SESSION_STATE.md with today's date (after the project's first commit); it is gitignored and refused by the pre-commit hook."
+    # No commit yet (WU-IAENG-470, #570 F1): that command refuses until the
+    # first commit, and this line asked for the file "before any other
+    # action" there. It now says when the file comes. git status's own
+    # branch line tells a project with no commit: no process.
+    case "$GS_OUT" in
+      '## No commits yet on '*)
+        SS_WHEN="This project has no commit yet, and the command this line gives refuses before the first commit, so do not create it now. The installation writes it (setup-project-bootstrap.sh); otherwise it comes after the adoption commit"
+        [ "$SS_CONTRACT" -eq 0 ] && SS_WHEN="$SS_WHEN, once the contract, item 1, exists"
+        echo "  2. .ia-engineering/SESSION_STATE.md does not exist. $SS_WHEN: then, from the project root, run $A_CMD_WORD, which writes the Template block of $ROOT/Templates/SESSION_STATE.md with today's date; it is gitignored and refused by the pre-commit hook." ;;
+      *)
+        echo "  2. .ia-engineering/SESSION_STATE.md does not exist. $SS_WHEN: from the project root, run $A_CMD_WORD, which writes the Template block of $ROOT/Templates/SESSION_STATE.md with today's date (after the project's first commit); it is gitignored and refused by the pre-commit hook." ;;
+    esac
   else
     echo "  2. .ia-engineering/SESSION_STATE.md does not exist and the framework's template was not found (looked for Core/AGENT_CONDUCT.md at ., ia-engineering/, \$IAENG_FRAMEWORK)."
   fi
