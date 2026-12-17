@@ -66,7 +66,7 @@ Status
 
 ---
 
-### Templates (15)
+### Templates (16)
 
 - [x] Work Unit
 - [x] Work Unit Report
@@ -83,6 +83,7 @@ Status
 - [x] Domain Employee
 - [x] Risk Map
 - [x] Root Cause Analysis
+- [x] Director Decisions
 
 ---
 

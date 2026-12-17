@@ -138,6 +138,7 @@ Every other place in this Workflow that requires the Prompt Engineer's approval 
    - **In a repository that keeps changelog fragments** (it has a `changelog.d/` directory, as the IA Engineering framework repository does): every Work Unit's PR adds exactly one fragment, `changelog.d/<Work Unit id>.md`, whether or not the change is user-visible. When nothing user-visible changed, the fragment is the single line `No changelog entry: <reason>`. The PR does not edit `CHANGELOG.md`; the fragment is assembled into it at the release. `changelog.d/README.md` gives the format.
    - **Otherwise**: the PR updates `CHANGELOG.md` if it introduces a user-visible change.
    - **In both cases**: the PR updates the relevant documentation if it introduces a user-visible change.
+4. A change to `.ia-engineering/DIRECTOR_DECISIONS.md` is reviewed on the lines it adds and the Status and Replaced by cells it changes, never on the whole file; any other change to an existing line is sent back (`Templates/DIRECTOR_DECISIONS.md`, How a change to it is reviewed).
 
 **Output:** Documentation assessment.
 
@@ -297,7 +298,7 @@ This workflow is complete when:
 
 Owner: IA Engineering
 
-Version: 0.0.13
+Version: 0.0.14
 
 Status: Draft
 

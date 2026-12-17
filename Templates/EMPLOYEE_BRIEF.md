@@ -52,6 +52,8 @@ This is the Context Engine in practice: the Main Agent filters, structures, and 
 
 **Domain terms:** [the entries of `.ia-engineering/DOMAIN_GLOSSARY.md` this Work Unit relies on, by term (`Templates/PROJECT_GLOSSARY.md`). Use each in that meaning and cite the entry; a domain word you need that has no entry is a question to escalate, never a guess. Delete this line when the project has no glossary yet.]
 
+**Director's decisions:** [the lines of `.ia-engineering/DIRECTOR_DECISIONS.md` this Work Unit applies, by identifier, e.g. D-004 (`Templates/DIRECTOR_DECISIONS.md`). Cite the identifier, never the conversation. A decision not yet in the log is quoted here once, word for word, as the line this Work Unit adds.]
+
 **Related Work Units:**
 - [WU-ID]: [what it did — relevant because it is a dependency or context]
 
@@ -204,7 +206,7 @@ A brief that is too long is as harmful as one that is too short. The Main Agent'
 
 Owner: IA Engineering
 
-Version: 0.0.14
+Version: 0.0.15
 
 Status: Draft
 
