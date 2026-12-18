@@ -54,6 +54,8 @@ This is the Context Engine in practice: the Main Agent filters, structures, and 
 
 **Director's decisions:** [the lines of `.ia-engineering/DIRECTOR_DECISIONS.md` this Work Unit applies, by identifier, e.g. D-004 (`Templates/DIRECTOR_DECISIONS.md`). Cite the identifier, never the conversation. A decision not yet in the log is quoted here once, word for word, as the line this Work Unit adds.]
 
+**Director's gestures needed:** [the actions only the Director can take that this Work Unit will need, so they are asked before the work starts (`Core/MAIN_AGENT_CONDUCT.md`, Gestures Reserved to the Director): a control path touched (run `Adapters/scripts/check-control-paths.sh` on the planned files), a size over the limit, a Risk Tier that needs the Director's acceptance. Write "none" when there are none.]
+
 **Related Work Units:**
 - [WU-ID]: [what it did — relevant because it is a dependency or context]
 
