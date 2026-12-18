@@ -1987,6 +1987,32 @@ bash "$GEN" --project "$D" >/dev/null 2>&1
 expect 0 "--check is idempotent against a tree generated with effort: fields" -- \
   bash "$GEN" --project "$D" --check
 
+section "generate-agents.sh — every agent reads Core/AGENT_CONDUCT.md first (WU-IAENG-471)"
+
+# Issue #561: of 31 subagents of the first adopter, none opened the conduct
+# its agent said "applies to you in full". Each agent now asks for it first
+# and names it first in its read line. Counted against every agent written
+# above, so an empty directory cannot pass.
+for l471 in \
+  'You read it in full at every Work Unit; these lines do not replace it:' \
+  'First: read Core/AGENT_CONDUCT.md in full, then the brief in full, the' \
+  'what you are about to do: "Read: AGENT_CONDUCT, brief WU-…, Standards …,'; do
+  A471=0; H471=0
+  for a471 in "$D"/.claude/agents/*.md; do
+    [ -f "$a471" ] || continue
+    A471=$((A471 + 1))
+    grep -qxF -- "$l471" "$a471" && H471=$((H471 + 1))
+  done
+  TOTAL=$((TOTAL + 1))
+  if [ "$A471" -gt 0 ] && [ "$H471" -eq "$A471" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   all %s agents carry: %s\n' "$A471" "$l471"
+  else
+    printf '   FAIL %s of %s agents carry: %s\n' "$H471" "$A471" "$l471"
+    FAILED=$((FAILED + 1))
+  fi
+done
+unset A471 H471 a471 l471
+
 section "generate-agents.sh — single-pass section extraction edge cases (WU-IAENG-301)"
 
 # A missing LAST wanted section (Failure Modes) used to shrink SECTION_BODIES

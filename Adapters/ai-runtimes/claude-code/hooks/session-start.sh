@@ -53,9 +53,11 @@ STATE="$BASE/.ia-engineering/SESSION_STATE.md"
 # own four bytes, written out: Git for Windows' bash reads [[:space:]] under
 # LC_ALL=C as Latin-1, where it also holds 0xA0.
 SS_LIGHT=0
+SS_COMPACT=0
 SS_RE_SOURCE=$'"source"[ \t\r\n]*:[ \t\r\n]*"(clear|compact)"'
 if [[ $IAENG_INPUT =~ $SS_RE_SOURCE ]]; then
   SS_LIGHT=1
+  [ "${BASH_REMATCH[1]}" = compact ] && SS_COMPACT=1
 fi
 
 # a_flat <text> — A_FLAT is the text with every control character a space,
@@ -465,8 +467,14 @@ else
   fi
 fi
 echo "  3. The Employee Brief for the Work Unit, and the Standards it names."
+# The conduct is read in full, and read again after a compaction, which keeps
+# a summary of the work and drops the rules (WU-IAENG-471, #561; its section
+# Re-reading This Conduct). Only compact adds the second line.
 if [ -n "$ROOT" ] && [ -f "$ROOT/Core/MAIN_AGENT_CONDUCT.md" ]; then
-  echo "  The Main Agent follows $ROOT/Core/MAIN_AGENT_CONDUCT.md: delegate every Work Unit to its named Employee, and present the plan to the Director before executing."
+  echo "  The Main Agent reads $ROOT/Core/MAIN_AGENT_CONDUCT.md in full before it dispatches anything, at the start of a session and again after every compaction, and follows it: delegate every Work Unit to its named Employee, and present the plan to the Director before executing."
+  if [ "$SS_COMPACT" -eq 1 ]; then
+    echo "  This start follows a compaction: re-read it in full now, compare what was done since the last reading with it, and say \"Re-read: MAIN_AGENT_CONDUCT. Deviations: none.\" or the list, each written in .ia-engineering/SESSION_STATE.md with what ends it."
+  fi
 fi
 
 # --- The parallel-agent cap, where every session starts (WU-IAENG-452, #486)

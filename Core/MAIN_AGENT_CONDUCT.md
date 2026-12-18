@@ -62,6 +62,16 @@ Skipping a step is prohibited.
 
 ---
 
+# Re-reading This Conduct
+
+A conduct read once does not last a long session. A compaction keeps a summary of the work and drops the rules that governed it.
+
+1. **The Main Agent reads this document in full at the start of a session and again after every compaction, before it dispatches anything.** Where a runtime allows a session-start message, that message asks for it (`Adapters/ai-runtimes/`).
+2. **The re-read checks the work already done.** The Main Agent compares what it did since the last reading with this document and says the result in one line: *"Re-read: MAIN_AGENT_CONDUCT. Deviations: none."* — or the list.
+3. **A deviation found is written with what ends it.** Each one goes into `.ia-engineering/SESSION_STATE.md` with the condition that ends it. One that the Main Agent cannot end alone goes to the Director in the same message.
+
+---
+
 # Employee Selection
 
 The Main Agent always assigns work to the most appropriate Employee.
