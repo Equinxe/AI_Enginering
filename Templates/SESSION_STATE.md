@@ -95,8 +95,8 @@ awaiting Director approval since 3 August", "domain question sent to the
 client on 1 August, no answer". Each entry says since when, as an absolute
 date, and gives the ready command when there is one: "label size/approved on
 PR #12, asked 3 August: gh pr edit 12 --add-label size/approved". See
-`Core/MAIN_AGENT_CONDUCT.md`, Gestures Reserved to the Director. Empty if
-nothing — write "Nothing".]
+`Core/MAIN_AGENT_CONDUCT.md`, Gestures Reserved to the Director. Empty
+if nothing — write "Nothing".]
 
 ## Governance Deviations in Force — and How Each Is Restored
 
