@@ -73,7 +73,7 @@ This project follows Semantic Versioning, extended with an informal 4th segment 
 
 **Known issues.** Open at this release, each tracked by its issue. The Director's acceptance is asked at Step 4 of the release:
 
-- On a public repository, GitHub blocks `pull_request_target` by default since 2 Dec 2026, so the Control Path Guard cannot start there: on this repository it reports nothing, and `Adapters/scripts/check-control-paths.sh` is run by hand before each push of a control path (#584)
+- On a public repository, GitHub blocks `pull_request_target` by default since 2 Dec 2026. On this repository an Actions event policy allows it, so the Control Path Guard runs on every Pull Request and fails on a control path until the Director's label. An adopting public repository without such a policy still gets `startup_failure` from the guard, and it never reports (#584)
 - The Control Path Guard and `PR Size` compare a stacked Pull Request with the base recorded on the event, which is stale once its parents merge (#564)
 - Several documents still describe `CLAUDE.md` and `.ia-engineering/SESSION_STATE.md` as created after the adoption commit, where the installation now writes them (#582)
 - Follow-ups from the reviews and QA of this milestone, none of which blocked a merge: `/ia-init` and `setup-project.sh` (#557), the installed CI (#585, #587), the session start, the stop gate, the conduct re-read and the gestures (#589)
