@@ -174,7 +174,7 @@ iaeng: BLOCKED — <reason>
   If the Director has decided this action, a human runs it by hand — the hook never learns exceptions.
 ```
 
-**Cause.** One of the framework's three guards refused the call. `block-escape-hatches.sh` reads every Bash command, `block-inline-suppression.sh` reads every Edit, Write and MultiEdit, and `block-generic-dispatch.sh` reads every subagent dispatch (`hooks/README.md`). The first line gives the reason, and the second gives the rule and what to do instead. The tables below list every reason the first two guards print. `block-generic-dispatch.sh`, read on 21 December 2026, refuses a dispatch with no `subagent_type`, or with `general-purpose`, `fork` or `claude`, in one line that ends with `Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline`: dispatch the named Employee instead (`hooks/README.md`, Generic Dispatch Guard).
+**Cause.** One of the framework's three guards refused the call. `block-escape-hatches.sh` reads every Bash command, `block-inline-suppression.sh` reads every Edit, Write and MultiEdit, and `block-generic-dispatch.sh` reads every subagent dispatch (`hooks/README.md`). The first line gives the reason, and the second gives the rule and what to do instead. The tables below list every reason the first two guards print. `block-generic-dispatch.sh`, read on 21 December 2026, refuses a dispatch with no `subagent_type`, or with `general-purpose`, `fork` or `claude`, in one line that names `Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline`: dispatch the named Employee instead (`hooks/README.md`, Generic Dispatch Guard).
 
 **Remedy.**
 

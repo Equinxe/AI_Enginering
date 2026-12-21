@@ -340,15 +340,26 @@ fatal: transport 'file' not allowed
 
 **Cause.** Since git 2.38.1 (CVE-2022-39253) the `file` transport is refused by default when git runs a clone on behalf of a submodule, because a hostile repository can use a local-path submodule to read files from the machine that clones it. The failure is git's security default doing its job, not a broken install.
 
-**Remedy.** If, and only if, the path is a local repository you trust, allow the transport for that one command and never in a configuration file:
+**Remedy.** Adopt from the network URL when you can (`README.md` Getting Started). It needs no exception, and it is the URL every other clone of the project will fetch from.
+
+When you must use a local clone, do so only if it is a repository you trust. Allow the transport for that one command, never in a configuration file. Then put the network URL in `.gitmodules` before you commit:
 
 ```
-git -c protocol.file.allow=always submodule add ../<clone> ia-engineering
+git -c protocol.file.allow=always submodule add <local clone> ia-engineering
+git config -f .gitmodules submodule.ia-engineering.url https://github.com/Equinxe/AI_Enginering
+git add .gitmodules
 ```
 
-Give the path relative to the project, as `../<clone>` above, and not as an absolute path. Git writes the URL into `.gitmodules` exactly as you typed it, and `.gitmodules` is committed with the adoption. A relative URL is resolved against the project's own remote, or against the project's directory when it has no remote, so it names no workstation. An absolute path such as a user-profile directory lands in `.gitmodules` as it is, and the data-policy scan (`Adapters/scripts/data-policy-scan.sh`, since WU-IAENG-474) refuses that commit. Only `.git/config`, which is never committed, holds the resolved absolute path.
+Git writes the URL into `.gitmodules` exactly as you typed it, and `.gitmodules` is committed with the adoption. If you leave a local path there, the data-policy scan refuses the commit when the path is an absolute user-profile path (`Adapters/scripts/data-policy-scan.sh`, since WU-IAENG-474). Every other clone of the project would also fail to fetch the submodule. After the second command, `.gitmodules` holds the network URL. Your own `.git/config` and the submodule's `origin` keep pointing at the local clone, which `.git` keeps out of every commit, so `git -C ia-engineering fetch` and `git submodule update --remote` still read the local clone. Do not run `git submodule sync` afterwards: it copies the `.gitmodules` URL over both and points them at the network.
 
-Prefer the network URL (`README.md` Getting Started), which needs no exception. Do not set `protocol.file.allow=always` globally (`git config --global`): that lifts the protection for every repository you will ever clone. The setting is a per-command `-c`, as above, and the pin (`git -C ia-engineering checkout <tag>`) is unaffected.
+A URL relative to the project, such as `../<clone>`, is resolved against the project's `origin` remote, and against the project's own directory only while the project has no remote. Use one in two cases only:
+
+- The project has no remote yet. `../<clone>` then reads the local clone, but it points somewhere else once a remote is added.
+- The framework is a sibling repository on the project's own forge. With `origin` at `<forge>/<org>/<project>`, `../AI_Enginering` resolves to `<forge>/<org>/AI_Enginering`.
+
+When the project has a remote on another host, `../<clone>` does not read the local clone. Git resolves it against that remote, and the add fails, or it clones a repository of the same name if one exists there.
+
+Do not set `protocol.file.allow=always` globally (`git config --global`): that lifts the protection for every repository you will ever clone. The setting is a per-command `-c`, as above, and the pin (`git -C ia-engineering checkout <tag>`) is unaffected.
 
 **Prevention.** `README.md` Getting Started gives the URL form and links here. The exception is deliberately per-command so it cannot outlive the one trusted path it was granted for.
 
