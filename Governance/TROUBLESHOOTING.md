@@ -343,8 +343,10 @@ fatal: transport 'file' not allowed
 **Remedy.** If, and only if, the path is a local repository you trust, allow the transport for that one command and never in a configuration file:
 
 ```
-git -c protocol.file.allow=always submodule add <local path> ia-engineering
+git -c protocol.file.allow=always submodule add ../<clone> ia-engineering
 ```
+
+Give the path relative to the project, as `../<clone>` above, and not as an absolute path. Git writes the URL into `.gitmodules` exactly as you typed it, and `.gitmodules` is committed with the adoption. A relative URL is resolved against the project's own remote, or against the project's directory when it has no remote, so it names no workstation. An absolute path such as a user-profile directory lands in `.gitmodules` as it is, and the data-policy scan (`Adapters/scripts/data-policy-scan.sh`, since WU-IAENG-474) refuses that commit. Only `.git/config`, which is never committed, holds the resolved absolute path.
 
 Prefer the network URL (`README.md` Getting Started), which needs no exception. Do not set `protocol.file.allow=always` globally (`git config --global`): that lifts the protection for every repository you will ever clone. The setting is a per-command `-c`, as above, and the pin (`git -C ia-engineering checkout <tag>`) is unaffected.
 
