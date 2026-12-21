@@ -116,7 +116,7 @@ git switch -c chore/adopt-ia-engineering   # every adoption commit goes here
 # from the root of your project (skip git init if it is already a repository)
 git init -b main
 git submodule add https://github.com/Equinxe/AI_Enginering ia-engineering
-git -C ia-engineering checkout v0.0.16   # pin a release tag: see "Which ref to pin" below
+git -C ia-engineering checkout v0.0.17   # pin a release tag: see "Which ref to pin" below
 git add ia-engineering                   # records the pinned commit
 
 # CI checks, git hooks, data-protection rules, PR and issue templates
@@ -152,7 +152,7 @@ nothing and names the same files.
 promises nothing across versions yet: `VERSION.md` Status is Active Development
 and no backward-compatibility guarantee applies
 (`Governance/VERSIONING_POLICY.md`). So pin a release tag, never a moving
-branch; the latest is `v0.0.16`. A fix that lands on `develop` after a tag
+branch; the latest is `v0.0.17`. A fix that lands on `develop` after a tag
 reaches you only with the next tag. An early adopter who needs one sooner pins
 a specific `develop` commit instead, and moves to the next tag when it is cut.
 Upgrading is a deliberate `git -C ia-engineering checkout <newer tag>` followed
@@ -495,7 +495,7 @@ skipping it:
 
 | | |
 |---|---|
-| **Proven by execution** | as of v0.0.16: 212 framework self-validation checks, 3863 behaviour tests over the check scripts, 2719 over the runtime hooks, and ten required CI checks — all green on every merge, on Linux |
+| **Proven by execution** | as of v0.0.17: 212 framework self-validation checks, 4237 behaviour tests over the check scripts, 2870 over the runtime hooks, and five required CI checks — all green on every merge, on Linux |
 | **Proven once, end to end** | a fresh project importing the framework, bootstrapping, generating its 42 agents, installing hooks that refuse a bad commit and accept a good one |
 | **Not yet proven** | **the framework has only ever been used on itself.** No third-party project has adopted it. The first one will find things `Governance/TROUBLESHOOTING.md` does not yet contain |
 | **Not yet proven** | 24 of the 42 Employees have never been dispatched. Their definitions are careful; carefulness is not evidence |
@@ -565,7 +565,7 @@ Current Version
 
 ```
 
-v0.0.16 - Usage
+v0.0.17 - Premier déploiement
 
 ```
 
@@ -589,10 +589,11 @@ Completed
 - ✅ Precision (the framework made exact and usable: every front-facing surface audited and pinned against drift by the validator, the controls that grade a Pull Request attacked from the inside and each finding closed as a check, a hook rule or a stated limit, the newcomer path dogfooded on real adoptions, and a local usage dashboard for roster and chain tuning)
 - ✅ Adoption (the framework prepared for a project other than its own: an adopting project's drift from the framework shown at every session start, the adoption rehearsal's Blocker and Majors fixed, the context and guard hooks made to hold under parallel agents, and the Director's Core and Standards texts committed verbatim)
 - ✅ Usage (the framework made usable day to day on a project other than its own: an existing repository adopting through a Pull Request to `develop` and releasing with the framework's own script, Employees working in git worktrees from agents that name the framework, the guards lightened for six parallel subagents per machine under a stated cap, and installers that keep what they find)
+- ✅ Premier déploiement (what the framework's first deployment on a real project taught: a one-command installation that writes the project's contract and state file, installed CI that is green and costs about a fifth of what it did, the conduct re-read after every compaction, one versioned log of the Director's decisions, Employees that cap their own context, a guard that refuses a generic dispatch, and workstation profile paths refused by the data-policy check)
 
 Planned
 
-- **Premier déploiement** (next, targets v0.0.17) — what the framework's first deployment on a real project teaches, beginning with a one-command installation for an adopting project (#554)
+- TBD — the next milestone is not named yet: the Director names it
 
 ---
 

@@ -1,9 +1,0 @@
-### Changed
-
-- The stop gate no longer blocks every stop while a project is being installed. The installation leaves the framework's import staged and uncommitted on purpose until the adoption commit, and the first adopter of v0.0.16 had the gate block seven stops in seven turns of its first hour, the same justification rewritten each time. Only while every tracked change is the framework's import itself (its directory, or a path below it, staged as an addition with nothing unstaged, or `.gitmodules` staged) and HEAD does not hold the framework yet, tracked changes do not block the stop: one fixed line gives their count and says this is the installation, left uncommitted until the adoption commit. From the adoption commit on, the gate is unchanged (#570, WU-IAENG-470)
-- The lift lets through the import and nothing else. One change of any other kind, a project file or an unstaged change, keeps the block and its message, and so does a file staged under a framework that HEAD already holds, such as a vendored copy upgraded with new files, whether or not the project ever committed a stack file. The decision reads neither the history nor the repository configuration. The framework's own repository blocks as before (#570, WU-IAENG-470)
-- The session start no longer asks for the state file in a project with no commit, where the command it gave refuses. There, the state file's line says the installation writes the file, or that it comes after the adoption commit, and after the contract when there is none yet, then gives the command to run at that point. With a commit, the line is unchanged (#570 F1 and C22, WU-IAENG-470)
-
-### Notes
-
-- Nothing to do at the upgrade. A project already adopted sees no change. A project being installed with the new version sees one non-blocking line at each stop before its adoption commit, instead of a block, as long as nothing but the import is uncommitted (#570, WU-IAENG-470)
