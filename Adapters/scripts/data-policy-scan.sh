@@ -79,20 +79,33 @@
 #   carries an account name, which a report, a test or a comment copied from
 #   a terminal. The shapes are a drive path, X:\Users\<name> or X:/Users/<name>
 #   (any number of separators, so the doubled backslash of a JSON or C string
-#   too), the Git Bash and WSL forms /x/Users/<name> and /mnt/x/Users/<name>,
-#   macOS /Users/<name> and Linux /home/<name>. The last two only where the
-#   slash begins the path (start of line, or after a character that cannot be
-#   part of a host or a directory name), so a URL such as host/home/x or the
-#   API route /users/x is not one. As with a secret, the name is never
-#   printed. --tree stays a path-only scan: it reads no content, so a tree that
-#   already holds such a line is reported where the line was added.
+#   too), a UNC administrative share \\host\c$\Users\<name>, the Windows XP
+#   root X:\Documents and Settings\<name>, the Git Bash and WSL forms
+#   /x/Users/<name> and /mnt/x/Users/<name>, a WSL share
+#   \\wsl$\<distro>\home\<name> or \\wsl.localhost\<distro>\home\<name>, macOS
+#   /Users/<name>, and Linux /home/<name> or /var/home/<name>. The macOS and
+#   Linux forms only where the slash begins the path (start of line, or after
+#   a character that cannot be part of a host or a directory name), so a URL
+#   such as host/home/x or the API route /users/x is not one. As with a
+#   secret, the name is never printed. --tree stays a path-only scan: it reads
+#   no content, so a tree that already holds such a line is reported where
+#   the line was added.
 #   A name that is a placeholder is not a finding. The allow-list is short and
 #   closed: a name beginning with < $ % { [ * . ~ or an ellipsis (<you>, $USER,
 #   %USERNAME%, ${USER}, [.]claude, ...), an empty name, or one of these words
-#   in any case: user username you me name runner public default shared
-#   (runner is the account of a hosted CI runner, public, default and shared
-#   are Windows' own profiles). A line that a content: rule of the allow file
-#   matches is allowed, as for a secret.
+#   in any case: user username you me name runner runneradmin ubuntu vscode
+#   node public default shared all (runner and runneradmin are the accounts of
+#   GitHub's hosted runners, ubuntu, vscode and node those of common cloud and
+#   container images, public, default, shared and All Users Windows' own
+#   profiles). Any other generic account name (admin, for one) is
+#   refused; a content: rule of the allow file, which lifts a refusal as it
+#   does a secret's, is the way to keep one.
+#   Known limit: the check is aimed at the ACCIDENTAL leak, a path pasted as a
+#   terminal printed it. A deliberate spelling gets past it: a name glued
+#   behind an allow-listed prefix (~<name>, .<name>), a . or .. segment
+#   before the name (/home/./<name>, C:\Users\Public\..\<name>), a placeholder
+#   written against the real path with no separator between them, a path
+#   built at run time, or a form not listed above (~<name>/ among them).
 #
 # EXEMPTIONS — named, never fall-throughs:
 #   - a basename beginning with SYNTHETIC_ (anchored: a directory called
@@ -382,30 +395,69 @@ match_secret_lines() {
 
 # match_profile_lines — the records that may hold a user-profile path, a cheap
 # first pass over every added line; profile_name_found decides. The record's
-# path field may match too: that only costs a second look.
+# path field may match the grep too: that only costs a second look.
+#
+# The awk drops a record whose every profile directory (a separator, Users,
+# home or Documents and Settings, separators) is followed by a placeholder of
+# profile_placeholder's list, read in lower case; any other name keeps the
+# record. It reads every such directory of the text, a superset of what the
+# PROFILE_RE_* shapes match, and ends a name where PROFILE_NAME ends it, so
+# it never drops a line profile_name_found would refuse. It exists for speed:
+# bash costs a few hundred microseconds a line on Windows, and a pasted CI log
+# of 5000 /home/runner paths took 2 s through the bash loop alone, against
+# half a second for the whole scan before (CR-474-01). The two lists of words
+# are one rule: change both or neither.
 match_profile_lines() {
-  grep -a -E '[Uu][Ss][Ee][Rr][Ss][/\\]|/(Users|home)/' || true
+  { grep -a -E '[Uu][Ss][Ee][Rr][Ss][/\\]|[/\\][Hh][Oo][Mm][Ee][/\\]|/Users/|[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss][/\\]' || true; } |
+    awk '
+      BEGIN {
+        n = split("user username you me name runner runneradmin ubuntu vscode node public default shared all", w, " ")
+        for (i = 1; i <= n; i++) ph[w[i]] = 1
+        dir = "[\\\\/](users|home|documents and settings)[\\\\/]+"
+        stop = "[\\\\/ \t\r\v\f\"\047`(),;:|=&]"
+        ell = "\342\200\246"
+      }
+      {
+        t = $0
+        sub(/^[^\t]*\t[^\t]*\t/, "", t)
+        rest = tolower(t)
+        while ((s = match(rest, dir)) > 0) {
+          name = substr(rest, s + RLENGTH)
+          rest = substr(rest, s + 1)
+          e = match(name, stop)
+          if (e > 0) name = substr(name, 1, e - 1)
+          if (name == "" || (name in ph) || index(name, ell) == 1) continue
+          if (index("<$%{[*.~", substr(name, 1, 1)) > 0) continue
+          print
+          next
+        }
+      }'
 }
 
-# The three shapes of an absolute user-profile path (see WHAT IS FLAGGED).
-# The name ends at a separator, a space or a character that delimits a path
-# in text. Inside a bracket expression a backslash is itself.
+# The shapes of an absolute user-profile path (see WHAT IS FLAGGED). The name
+# ends at a separator, a space or a character that delimits a path in text.
+# Inside a bracket expression a backslash is itself. DRIVE also reads the
+# administrative share of a UNC path (\\host\c$\Users\<name>) and the
+# Windows XP profile root (Documents and Settings).
 PROFILE_NAME=$'([^\\\\/[:space:]"\'`(),;:|=&]*)'
-PROFILE_RE_DRIVE="[A-Za-z]:[\\\\/]+[Uu][Ss][Ee][Rr][Ss][\\\\/]+$PROFILE_NAME"
+PROFILE_RE_DRIVE="[A-Za-z](:|\\\$)[\\\\/]+([Uu][Ss][Ee][Rr][Ss]|[Dd][Oo][Cc][Uu][Mm][Ee][Nn][Tt][Ss] [Aa][Nn][Dd] [Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss])[\\\\/]+$PROFILE_NAME"
 PROFILE_RE_MSYS="(^|[^A-Za-z0-9_.~-]|/mnt)/[A-Za-z]/[Uu][Ss][Ee][Rr][Ss]/+$PROFILE_NAME"
-PROFILE_RE_UNIX="(^|[^A-Za-z0-9_.~-])/(Users|home)/+$PROFILE_NAME"
+PROFILE_RE_UNIX="(^|[^A-Za-z0-9_.~-])(/var)?/(Users|home)/+$PROFILE_NAME"
+PROFILE_RE_WSL="[Ww][Ss][Ll](\\\$|\\.[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])[\\\\/]+[^\\\\/[:space:]]+[\\\\/]+[Hh][Oo][Mm][Ee][\\\\/]+$PROFILE_NAME"
 
 # profile_placeholder <name> — true when <name> is a placeholder rather than
-# an account name: the closed allow-list documented in the header.
+# an account name: the closed allow-list documented in the header. It runs
+# once per path found, so it forks nothing: the words are matched in any case
+# by bracket patterns, not lowercased by tr (WU-IAENG-474 review, CR-474-01).
 profile_placeholder() {
-  local n="$1" low
+  local n="$1"
   [ -n "$n" ] || return 0
   case "$n" in
     '<'* | '$'* | '%'* | '{'* | '['* | '*'* | '.'* | '~'* | $'\342\200\246'*) return 0 ;;
-  esac
-  low="$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]')"
-  case "$low" in
-    user | username | you | me | name | runner | public | default | shared) return 0 ;;
+    [Uu][Ss][Ee][Rr] | [Uu][Ss][Ee][Rr][Nn][Aa][Mm][Ee] | [Yy][Oo][Uu] | [Mm][Ee] | [Nn][Aa][Mm][Ee]) return 0 ;;
+    [Rr][Uu][Nn][Nn][Ee][Rr] | [Rr][Uu][Nn][Nn][Ee][Rr][Aa][Dd][Mm][Ii][Nn]) return 0 ;;
+    [Uu][Bb][Uu][Nn][Tt][Uu] | [Vv][Ss][Cc][Oo][Dd][Ee] | [Nn][Oo][Dd][Ee]) return 0 ;;
+    [Pp][Uu][Bb][Ll][Ii][Cc] | [Dd][Ee][Ff][Aa][Uu][Ll][Tt] | [Ss][Hh][Aa][Rr][Ee][Dd] | [Aa][Ll][Ll]) return 0 ;;
   esac
   return 1
 }
@@ -414,7 +466,7 @@ profile_placeholder() {
 # path whose name is not a placeholder. Every occurrence on the line is read.
 profile_name_found() {
   local re rest m n
-  for re in "$PROFILE_RE_DRIVE" "$PROFILE_RE_MSYS" "$PROFILE_RE_UNIX"; do
+  for re in "$PROFILE_RE_DRIVE" "$PROFILE_RE_MSYS" "$PROFILE_RE_UNIX" "$PROFILE_RE_WSL"; do
     rest="$1"
     while [[ $rest =~ $re ]]; do
       m="${BASH_REMATCH[0]}"
@@ -514,7 +566,9 @@ report_profile() {
   local shown
   flat "$1"; shown="$FLAT"; flat "$2"
   FINDINGS=$((FINDINGS + 1))
-  printf 'data-policy: REFUSED  %s:%s\n    added line holds an absolute user-profile path <user-profile-path> — write it relative to the repository, or with a placeholder (<you>, $USER, %%USERNAME%%)\n' "$shown" "$FLAT" >&2
+  # The advice's $USER is the placeholder's own spelling, passed escaped so
+  # it is printed as is and no single-quoted format holds an unexpanded $.
+  printf 'data-policy: REFUSED  %s:%s\n    added line holds an absolute user-profile path <user-profile-path> — write it relative to the repository, or with a placeholder (<you>, %s, %%USERNAME%%)\n' "$shown" "$FLAT" "\$USER" >&2
 }
 
 scan_paths_nul() {
@@ -777,7 +831,7 @@ if [ "$FINDINGS" -gt 0 ]; then
     printf '  Synthetic      -> rename so the basename starts with SYNTHETIC_\n'
     printf '  Legitimate     -> add an anchored regex to %s and commit that file\n' "$ALLOW_FILE"
     printf '  Secret         -> REVOKE it before anything else; then remove it\n'
-    printf '  Personal path  -> make it relative to the repository, or a placeholder (<you>, $USER)\n'
+    printf '  Personal path  -> make it relative to the repository, or a placeholder (<you>, %s)\n' "\$USER"
     printf '  Never          -> git commit --no-verify: it disarms every other hook too\n'
   } >&2
   exit 1

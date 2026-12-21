@@ -17781,7 +17781,10 @@ DPS_474="$SCRIPTS/data-policy-scan.sh"
 U474="$(printf '%s%s' 'Use' 'rs')"
 H474="$(printf '%s%s' 'ho' 'me')"
 N474="$(printf '%s%s' 'zq' 'mirelle')"
-BS474='\'
+# The Windows separator, and the tilde a home-relative path starts with: held
+# in variables so no fixture is a quoted literal a linter reads as a mistake.
+BS474="\\"
+T474='~'
 # refused_474 <n> <label> — one check: the previous output has <n> REFUSED
 # lines.
 refused_474() {
@@ -17808,6 +17811,11 @@ R474=(
   "run (/${H474}/${N474}/app)"
   "c:${BS474}users${BS474}${N474}"
   "C:/${U474}/Public/x then C:/${U474}/${N474}/y"
+  "${BS474}${BS474}host${BS474}c\$${BS474}${U474}${BS474}${N474}${BS474}x"
+  "${BS474}${BS474}wsl\$${BS474}Ubuntu${BS474}${H474}${BS474}${N474}${BS474}x"
+  "${BS474}${BS474}wsl.localhost${BS474}Ubuntu${BS474}${H474}${BS474}${N474}"
+  "C:${BS474}Documents and Settings${BS474}${N474}${BS474}x"
+  "ls /var/${H474}/${N474}/x"
 )
 i474=0
 for l474 in "${R474[@]}"; do
@@ -17847,10 +17855,17 @@ P474=(
   "C:${BS474}${U474}${BS474}Public${BS474}Documents"
   "C:${BS474}${U474}${BS474}Default"
   "C:${BS474}${U474}${BS474}"
-  "~/projects/repo"
+  "${T474}/projects/repo"
   "https://api.github.com/users/octocat"
   "https://example.com/a/users/b"
   "https://example.com/${H474}/page"
+  "C:${BS474}${U474}${BS474}runneradmin${BS474}work"
+  "/${H474}/ubuntu/app"
+  "/${H474}/vscode/.vscode-server"
+  "/${H474}/node/app"
+  "C:${BS474}${U474}${BS474}All ${U474}${BS474}x"
+  "C:${BS474}Documents and Settings${BS474}All ${U474}"
+  "${BS474}${BS474}wsl\$${BS474}Ubuntu${BS474}${H474}${BS474}<you>"
 )
 printf '%s\n' "${P474[@]}" > placeholders.md
 git add placeholders.md
@@ -17858,6 +17873,50 @@ expect 0 "--staged: ${#P474[@]} placeholder lines pass" -- bash "$DPS_474" --sta
 expect_output "scanned 1 path(s), ${#P474[@]} added line(s)"
 git commit -q -m "placeholders"
 expect 0 "--history: the placeholder lines pass" -- bash "$DPS_474" --history HEAD~1..HEAD
+
+# The pre-commit hook runs this scan on every commit, so a pasted CI log full
+# of /home/runner paths must not cost a process per path: the review measured
+# 246 s for 5000 such lines when the allow-list lowercased each name with tr
+# (CR-474-01). Shims of the text tools count every one the scanner starts:
+# the count for 60 placeholder lines must equal the count for one.
+FORK474_BIN="$PWD/.fork-bin"
+FORK474_LOG="$PWD/.fork-log"
+mkdir -p "$FORK474_BIN"
+for t474 in tr sed awk grep cut head tail wc sort; do
+  r474="$(command -v "$t474")" || continue
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" %s\n' \
+    "$t474" "$FORK474_LOG" "$r474" "\"\$@\"" > "$FORK474_BIN/$t474"
+  chmod +x "$FORK474_BIN/$t474"
+done
+# forks_474 <lines-file> — prints how many tool processes a --staged scan of
+# that one file started.
+forks_474() {
+  cp "$1" forks.md
+  git add forks.md
+  : > "$FORK474_LOG"
+  PATH="$FORK474_BIN:$PATH" bash "$DPS_474" --staged > /dev/null 2>&1
+  git reset -q
+  grep -c . "$FORK474_LOG"
+}
+printf '%s\n' "/${H474}/runner/work/a" > .one-474
+: > .many-474
+i474=0
+while [ "$i474" -lt 20 ]; do
+  i474=$((i474 + 1))
+  printf '%s\n' "/${H474}/runner/work/$i474" "C:${BS474}${U474}${BS474}<you>${BS474}$i474" \
+    "/c/${U474}/runneradmin/$i474" >> .many-474
+done
+F1_474="$(forks_474 .one-474)"
+F60_474="$(forks_474 .many-474)"
+TOTAL=$((TOTAL + 1))
+if [ "$F1_474" -gt 0 ] && [ "$F1_474" -eq "$F60_474" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   placeholder paths start no process per path (%s for 1 line and for 60)\n' "$F1_474"
+else
+  printf '   FAIL placeholder paths start a process per path: %s tool processes for 1 line, %s for 60\n' "$F1_474" "$F60_474"
+  FAILED=$((FAILED + 1))
+fi
+rm -f forks.md .one-474 .many-474 .fork-log
+rm -rf .fork-bin
 
 # A content: rule of the allow file lifts the refusal, as it does a secret's.
 mkdir -p .ia-engineering
