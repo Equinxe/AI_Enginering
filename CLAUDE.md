@@ -125,8 +125,8 @@ Adapters/      — Tool integrations
 
 # Current Version
 
-v0.0.16 — Usage
+v0.0.17 — Premier déploiement
 
-The framework made usable day to day on a project other than its own: an existing repository adopts through a Pull Request to `develop`, Employees work in git worktrees from agents that name the framework, and the guards are light enough for six parallel subagents per machine. See `CHANGELOG.md` and `Governance/VERSIONING_POLICY.md`.
+What the framework's first deployment on a real project taught: a new project installs in one command and gets its contract and state file at installation, the installed CI is green and costs about a fifth of what it did, the conduct is re-read after every compaction, the Director's decisions have one versioned log, every Employee caps its own context and a generic dispatch is refused. See `CHANGELOG.md` and `Governance/VERSIONING_POLICY.md`.
 
-Next: **Premier déploiement**, targeting v0.0.17.
+Next: not named yet. The Director names the next milestone.

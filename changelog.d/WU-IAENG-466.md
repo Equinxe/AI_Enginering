@@ -1,7 +1,0 @@
-### Fixed
-
-- The CI the framework installs is no longer red on every Pull Request of an adopting project. `Build & Test` (`ci-build-test.yml`) now fetches the framework submodule, without which it could not find `resolve-stack.sh` under `ia-engineering/`. `Shellcheck Adapters` (`pr-validation.yml`) checks the framework's `Adapters/` only in the framework's own repository; in an adopter it checks the project's own tracked `*.sh`, whatever characters their names carry, and passes with a notice when there is none (#558, WU-IAENG-466)
-
-### Notes
-
-- A project that installed the framework's CI before this release must carry the fix in by hand; no installer overwrites either file. `.github/workflows/pr-validation.yml`: `check-framework-drift.sh` reports a copy the project never edited as `stale` with the command to run, `cp ia-engineering/Adapters/github-actions/pr-validation.yml .github/workflows/pr-validation.yml`, and an edited copy as `modified`, to merge by hand after `diff`. `.github/workflows/ci-build-test.yml` is the project's own and no tool compares it, so this note is the only notice: add `with:` and, under it, `submodules: recursive` to the `- uses: actions/checkout@v4` step of the `build-test` job. Both files are control paths: the project's Pull Request carrying them needs its `control-change/approved` label and the `IAENG_DIRECTOR_LOGIN` repository variable (#558, WU-IAENG-466)
