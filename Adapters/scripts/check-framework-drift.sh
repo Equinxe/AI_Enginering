@@ -201,7 +201,7 @@
 #   .git, .git/*                       the project's own git hooks among them
 #   */Adapters/git-hooks/*             the framework's git hooks
 #   .claude/settings.json, .claude/settings.local.json
-#                                      the Claude Code hook entries, the two
+#                                      the Claude Code hook entries, the three
 #                                      PreToolUse guards among them
 #   .claude/hooks/*, hook: *           a Claude Code hook script, a hook entry
 #   */Adapters/ai-runtimes/*/hooks/*   the framework's Claude Code hooks
@@ -928,7 +928,7 @@ acc_refused() {
     Adapters/git-hooks|Adapters/git-hooks/*|*/Adapters/git-hooks|*/Adapters/git-hooks/*)
       ACC_REFUSED="a framework git hook" ;;
     .claude/settings.json|.claude/settings.local.json)
-      ACC_REFUSED="it holds the Claude Code hook entries, the two PreToolUse guards among them" ;;
+      ACC_REFUSED="it holds the Claude Code hook entries, the three PreToolUse guards among them" ;;
     .claude/hooks|.claude/hooks/*) ACC_REFUSED="a Claude Code hook script" ;;
     hook:*) ACC_REFUSED="a Claude Code hook entry" ;;
     Adapters/ai-runtimes/*/hooks|Adapters/ai-runtimes/*/hooks/*|*/Adapters/ai-runtimes/*/hooks|*/Adapters/ai-runtimes/*/hooks/*)

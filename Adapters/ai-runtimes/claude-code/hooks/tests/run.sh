@@ -3038,7 +3038,7 @@ rm -rf "$AGG_DIR"
 
 # --- The generic dispatch guard (WU-IAENG-475) ------------------------------
 # A subagent dispatch with an empty type (Claude Code then runs
-# general-purpose), general-purpose or fork carries no Employee and none of
+# general-purpose), general-purpose, claude or fork carries no Employee and none of
 # the context caps generate-agents.sh writes: refused, with the one line that
 # names Dispatch Discipline. Every other type passes; another tool is not
 # judged; an unreadable payload fails closed, with jq and without.
@@ -3048,6 +3048,8 @@ gd_pay() { jq -cn --arg t "$1" '{tool_name:"Agent",tool_input:{subagent_type:$t,
 GD_WHY="carries no Employee and no context cap"
 is_reason "dispatch: general-purpose is refused" "$GD_HOOK" "$(gd_pay general-purpose)" "subagent_type general-purpose $GD_WHY"
 is_reason "dispatch: fork is refused" "$GD_HOOK" "$(gd_pay fork)" "subagent_type fork"
+is_reason "dispatch: claude, the built-in catch-all, is refused" "$GD_HOOK" "$(gd_pay claude)" "subagent_type claude (the built-in catch-all) $GD_WHY"
+is_reason "dispatch: claude is trimmed and case-folded ( Claude )" "$GD_HOOK" "$(gd_pay $' Claude\n')" "subagent_type claude"
 is_reason "dispatch: an empty type is refused" "$GD_HOOK" "$(gd_pay '')" "no subagent_type"
 is_reason "dispatch: no type at all is refused" "$GD_HOOK" '{"tool_name":"Agent","tool_input":{"prompt":"x"}}' "no subagent_type"
 is_reason "dispatch: a blank type is refused" "$GD_HOOK" "$(gd_pay $' \t')" "no subagent_type"
@@ -3068,6 +3070,7 @@ fi
 expect_rc "dispatch: a named Employee passes" 0 "$GD_HOOK" "$(gd_pay platform-engineer)"
 expect_rc "dispatch: a runtime agent passes (Explore)" 0 "$GD_HOOK" "$(gd_pay Explore)"
 expect_rc "dispatch: a type that only contains general-purpose passes" 0 "$GD_HOOK" "$(gd_pay my-general-purpose-reviewer)"
+expect_rc "dispatch: a type that only begins with claude passes (claude-code-guide)" 0 "$GD_HOOK" "$(gd_pay claude-code-guide)"
 expect_rc "dispatch: another tool is not judged" 0 "$GD_HOOK" '{"tool_name":"Bash","tool_input":{"command":"ls"}}'
 expect_rc "dispatch: an unparseable payload fails closed" 2 "$GD_HOOK" 'not json at all'
 expect_rc "dispatch: empty stdin fails closed" 2 "$GD_HOOK" ''
@@ -3100,6 +3103,7 @@ gd_nojq() {
   fi
 }
 gd_nojq "dispatch, no jq: general-purpose is refused, by its reason" 2 "$(gd_pay general-purpose)" "subagent_type general-purpose"
+gd_nojq "dispatch, no jq: claude is refused, by its reason" 2 "$(gd_pay claude)" "subagent_type claude"
 gd_nojq "dispatch, no jq: no type is refused" 2 '{"tool_name":"Agent","tool_input":{"prompt":"x"}}'
 gd_nojq "dispatch, no jq: a named Employee passes" 0 "$(gd_pay platform-engineer)"
 gd_nojq "dispatch, no jq: another tool is not judged" 0 '{"tool_name":"Bash","tool_input":{"command":"ls"}}'

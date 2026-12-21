@@ -1963,9 +1963,9 @@ for f in "$D"/.claude/agents/*.md; do
   [ -f "$f" ] || continue
   GA_CAP_N=$((GA_CAP_N + 1))
   fm="$(frontmatter "$f")"
-  [ "$(grep -cx "autoCompactWindow: $GA_CAP_WIN" <<< "$fm")" -eq 1 ] \
+  [ "$(grep -cx -- "autoCompactWindow: $GA_CAP_WIN" <<< "$fm")" -eq 1 ] \
     && [ "$(grep -c '^autoCompactWindow:' <<< "$fm")" -eq 1 ] \
-    && [ "$(grep -cx "maxTurns: $GA_CAP_TURNS" <<< "$fm")" -eq 1 ] \
+    && [ "$(grep -cx -- "maxTurns: $GA_CAP_TURNS" <<< "$fm")" -eq 1 ] \
     && [ "$(grep -c '^maxTurns:' <<< "$fm")" -eq 1 ] \
     || GA_CAP_BAD="${GA_CAP_BAD:+$GA_CAP_BAD, }${f##*/}"
 done
@@ -10755,7 +10755,7 @@ expect_output "file${T}current${T}.github/workflows/data-policy.yml${T}"
 expect_output "file${T}project-owned${T}.ia-engineering/risk-map.yml${T}"
 expect_output "config${T}present${T}.gitattributes: /Registry/work-units.yml text eol=lf${T}"
 expect_output "# check-framework-drift: 4 to act on, 0 indeterminate. 3 version item(s): 1 tagged, 1 latest, 1 recorded. 14 file(s) compared: 6 current, 2 absent, 1 stale, 5 project-owned."
-expect_output "10 command path(s): 10 ok."
+expect_output "11 command path(s): 11 ok."
 expect_output "path${T}ok${T}ia-engineering/Adapters/ai-runtimes/claude-code/hooks/session-start.sh${T}"
 expect_output "path${T}ok${T}ia-engineering/Adapters/ai-runtimes/claude-code/hooks/context-statusline.sh${T}"
 expect_output "config${T}present${T}statusLine: context-statusline.sh${T}"

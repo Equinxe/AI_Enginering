@@ -3,9 +3,10 @@
 #
 # Mechanically enforces Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline, where
 # it costs the most: refuses a subagent dispatch whose subagent_type is empty
-# (Claude Code then runs general-purpose), general-purpose, or fork. Every
-# other type passes: the framework's named Employees, and the runtime's own
-# narrow agents (Explore, Plan, web-fetch, ...).
+# (Claude Code then runs general-purpose), general-purpose, claude (the
+# built-in catch-all: every tool and no Employee, as general-purpose), or
+# fork. Every other type passes: the framework's named Employees, and the
+# runtime's own narrow agents (Explore, Plan, web-fetch, ...).
 #
 # WHY (WU-IAENG-475). On the first project that adopted v0.0.16 (14-21 Dec
 # 2026), the context re-read on every call was about 99 % of the tokens spent,
@@ -28,7 +29,9 @@
 # One jq, as block-inline-suppression.sh reads (WU-IAENG-444): it checks the
 # object and prints the tool name and the type, so a dispatch starts cat (lib.sh)
 # and this jq, no more. Without jq, lib.sh's checks and its sed fallback
-# read the same two fields.
+# read the same two fields for every payload the runtime sends; they differ
+# from jq only on a JSON escape in a value or a nested key of the same name,
+# which the runtime does not produce.
 
 # This hook's own directory, never the working directory (issue #344): $0
 # when it holds a / or \, which the environment cannot set, else
@@ -79,6 +82,7 @@ case "$TYPE" in
   '') SAID="no subagent_type (Claude Code then runs general-purpose)" ;;
   [Gg][Ee][Nn][Ee][Rr][Aa][Ll]-[Pp][Uu][Rr][Pp][Oo][Ss][Ee]) SAID="subagent_type general-purpose" ;;
   [Ff][Oo][Rr][Kk]) SAID="subagent_type fork (it inherits this whole conversation)" ;;
+  [Cc][Ll][Aa][Uu][Dd][Ee]) SAID="subagent_type claude (the built-in catch-all)" ;;
   *) exit 0 ;;
 esac
 
