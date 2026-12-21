@@ -306,6 +306,21 @@ case "$TARGET" in
     EFFORT_STANDARD=""
     EFFORT_LIGHTWEIGHT=""
     EFFORT_FRONTIER=""
+    # THE CONTEXT CAPS (WU-IAENG-475), written into every agent's frontmatter.
+    # Measured on the first project that adopted v0.0.16 (14-21 Dec 2026,
+    # local transcripts): the context re-read on every call was about 99 % of
+    # the tokens spent; 9 of 30 subagents made 300+ calls each, grew to
+    # 600k-955k tokens of context under the models' 1M window, and made 83 %
+    # of the agent reads (1.4B of 1.68B tokens). A replay of those sessions
+    # put a 150,000-token cap at about 60 % fewer agent reads (200,000: about
+    # 51 %). autoCompactWindow is the subagent's auto-compact window in
+    # tokens, 100,000 or more (Claude Code 2.1.296); maxTurns stops the
+    # subagent and returns its output marked partial, which the Main Agent
+    # can resume (2.1.246). An earlier Claude Code ignores a field it does not
+    # know, without an error (code.claude.com/docs/en/sub-agents.md), so the
+    # agent still loads there, uncapped.
+    AGENT_AUTO_COMPACT_WINDOW=150000
+    AGENT_MAX_TURNS=150
     # The two lines of this target's generated header (WU-IAENG-454): written
     # into every agent, and the lines a file at an agent's path must carry to
     # be replaced. Both are the words of this script's first version, so an
@@ -1590,6 +1605,9 @@ generate_claude_code() {
     # tier except Strategic Judgment (Director decision, 25 Sep 2026 — see
     # Adapters/ai-runtimes/README.md).
     [ -n "$effort" ] && echo "effort: $effort"
+    # The context caps, the same for every Employee (the target's block above).
+    echo "autoCompactWindow: $AGENT_AUTO_COMPACT_WINDOW"
+    echo "maxTurns: $AGENT_MAX_TURNS"
     echo "---"
     echo
     # The two header lines own_entry reads, from the one place they are

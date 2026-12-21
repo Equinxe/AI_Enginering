@@ -60,7 +60,7 @@
 # from install-hooks.sh's output:
 #   - what a merge adds: settings.example.json, rendered here with sed for the
 #     framework root "ia-engineering" (the template is the specification of
-#     the framework's entries: 8 hook groups and the statusLine);
+#     the framework's entries: 9 hook groups and the statusLine);
 #   - what is kept: the input fixture itself, per install-hooks.sh's header,
 #     "nothing already in the file is changed, reordered or removed — the
 #     project's own hooks, its env, its permissions"; the template's
@@ -144,10 +144,10 @@ TPL="$T/template.json"
 sed 's#__IAENG_ROOT__#ia-engineering#g' "$CC/settings.example.json" > "$TPL"
 TPL_GROUPS="$(jq '[.hooks[][]] | length' "$TPL" | strip_eol_cr)"
 TPL_SL_CMD="$(jq -r '.statusLine.command' "$TPL" | strip_eol_cr)"
-if [ "$TPL_GROUPS" = 8 ] && [ -n "$TPL_SL_CMD" ]; then
-  ok "fixture: the template has 8 hook groups and a statusLine command"
+if [ "$TPL_GROUPS" = 9 ] && [ -n "$TPL_SL_CMD" ]; then
+  ok "fixture: the template has 9 hook groups and a statusLine command"
 else
-  bad "fixture: the template has 8 hook groups and a statusLine command" "groups=$TPL_GROUPS statusLine=[$TPL_SL_CMD]"
+  bad "fixture: the template has 9 hook groups and a statusLine command" "groups=$TPL_GROUPS statusLine=[$TPL_SL_CMD]"
 fi
 
 # project <name> — an adopting project of its own for one case, the framework
