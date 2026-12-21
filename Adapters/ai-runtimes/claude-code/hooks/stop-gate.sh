@@ -215,7 +215,7 @@ else
     # A command that runs as printed from the project root (issue #417): the
     # path from the project root when the framework is inside it, quoted only
     # when it holds a character a shell reads specially. The absolute path
-    # printed bare split at the space of a path such as C:/Users/my name/...
+    # printed bare split at the space of a path such as C:/Users/<my name>/...
     # and exited 127. Parameter expansion only: no process on this path.
     # Every control character, the C1 pairs too, becomes a space, read byte
     # by byte as session-start.sh's a_flat reads them.

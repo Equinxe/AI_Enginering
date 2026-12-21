@@ -102,6 +102,8 @@ Write it as your final action, in the form of `Templates/WORK_UNIT_REPORT.md`:
 
 It carries a one-word verdict, what was done, **what was not done**, the gate evidence pasted rather than described, any deviation from this brief, your risk records, and this brief's Definition of Done item by item. A bare "Done" is a failed Work Unit: the Main Agent has nothing to verify against, and Step 5 of `Core/ORCHESTRATION.md` will return it.
 
+In the report, and in your commits, test fixtures, Pull Request bodies and review or QA comments, a path is relative to the repository, never an absolute workstation path (`C:\Users\<name>\…`, `/c/Users/<name>/…`, `/home/<name>/…`): that path names your account. A test that needs one uses an invented name. Never copy a document's metadata (author, company, last editor). See `Templates/WORK_UNIT_REPORT.md`, What a report never carries.
+
 ---
 
 ### Standards You Must Follow
@@ -208,7 +210,7 @@ A brief that is too long is as harmful as one that is too short. The Main Agent'
 
 Owner: IA Engineering
 
-Version: 0.0.15
+Version: 0.0.16
 
 Status: Draft
 
