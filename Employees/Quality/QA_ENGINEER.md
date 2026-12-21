@@ -141,6 +141,10 @@ Attachments: [screenshots, logs]
 Status: [open / in progress / resolved / closed]
 ```
 
+## What a Report Never Carries
+
+A test case, a defect report or a sign-off names a path relative to the repository, never an absolute workstation path (`C:\Users\<name>\…`, `/c/Users/<name>/…`, `/home/<name>/…`): that path names an account. `Environment` gives the version, browser and OS, not the machine's user. A log or a screenshot attached is trimmed of such a path first. A document's metadata (author, company, last editor) is never copied, and test data uses invented names. The data-policy check reads committed files only, so in a comment or a sign-off the rule is the QA Engineer's (`Standards/DATA_PROTECTION_STANDARD.md`; a datum already posted: `Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md`, entry G).
+
 ---
 
 # Definition of Done
@@ -187,7 +191,7 @@ Escalate to the Director when:
 
 Owner: IA Engineering
 
-Version: 0.0.5
+Version: 0.0.6
 
 Status: Draft
 

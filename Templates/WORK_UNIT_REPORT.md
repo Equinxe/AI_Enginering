@@ -13,6 +13,8 @@ Two consequences follow:
 - **Evidence is pasted, never paraphrased.** "Tests pass" is a claim. The actual final lines of the test runner's output are evidence. The report carries the second, because the first has been wrong in practice — an Employee reported "no attribution trailers on the commits" when all four carried one, and the report that quoted `git log` would have shown it.
 - **The Main Agent re-verifies anyway.** A report is evidence to check, not proof to trust. Reading the report and independently re-running the gates are both part of Step 5.
 
+**What a report never carries** (`Standards/DATA_PROTECTION_STANDARD.md`). A path is written relative to the repository (`Adapters/scripts/check-pr-size.sh`), never as an absolute workstation path: that path carries the account name (`C:\Users\<name>\…`, `/c/Users/<name>/…`, `/home/<name>/…`). A location outside the repository is named by its role (the worktree, the scratchpad) or with a placeholder (`<you>`, `$USER`). Pasted evidence follows the same rule: trim the path from the line, keep the verdict. A document's metadata (author, company, last editor) is never copied: it names a real person. The data-policy check refuses such a path in a committed file; a PR body, a comment or a chat return it never sees, so there the rule is the Employee's alone. A datum that went out anyway is handled by `Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md`, entry G.
+
 ---
 
 # Template
@@ -53,7 +55,8 @@ a valid entry and must be written explicitly — an empty section is ambiguous.]
 
 ### Files Changed
 
-[One line per file: path — what changed. Generated files marked as such.]
+[One line per file: path relative to the repository — what changed. Generated
+files marked as such.]
 
 ---
 
@@ -176,6 +179,7 @@ Accepted lines become Work Units or Issues; this block is their source, not thei
 | Field | Purpose | Common mistakes |
 |---|---|---|
 | Executed at | The tier the Work Unit ran at, and the runtime's own model identifier | Copying the brief's Execution tier instead of reporting the runtime model actually used; leaving the model blank |
+| Files Changed | What the diff touched, path by path | An absolute workstation path, which names the account (`C:\Users\<name>\…`); a document's author or company copied from its metadata |
 | Verdict | One word the Main Agent can act on | "Mostly done"; a paragraph; a verdict that contradicts the DoD table |
 | What Was NOT Done | Makes omission visible | Left empty — silence reads as "everything", which is the failure this template exists to prevent |
 | Gate Evidence | Pasted output, checkable | Paraphrase ("tests green"); a Falsification block with only the green run, or a red run caused by something other than the criterion; output from a previous run; output from a different branch |
@@ -220,7 +224,7 @@ In either case the report is a file or a PR body, not a message in a conversatio
 
 Owner: IA Engineering
 
-Version: 0.0.15
+Version: 0.0.16
 
 Status: Draft
 

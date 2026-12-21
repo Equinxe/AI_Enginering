@@ -78,7 +78,7 @@ a_sq() {
 # a_word <path> — A_WORD is the path as one shell word that runs as printed
 # (issue #417): flattened, and single-quoted only when it holds a character a
 # shell reads specially, a space included. An absolute path printed bare
-# split at the space of C:/Users/my name/... and exited 127. No process.
+# split at the space of C:/Users/<my name>/... and exited 127. No process.
 a_word() {
   a_flat "$1"; A_WORD="$A_FLAT"
   case "$A_WORD" in

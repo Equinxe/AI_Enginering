@@ -607,7 +607,7 @@ pair() {
   RC=$?; OUT="$(cat "$T/out")"; ERR="$(cat "$T/err")"
   if [ "$RC" -eq 0 ] && [ -n "$OUT" ] && [ -z "$ERR" ]; then ok "$label: the writer exits 0 with a line"; else bad "$label: the writer exits 0 with a line" "rc=$RC out=[$OUT] err=[$ERR]"; fi
   # One path per line, counted as lines: a path with a space (a Windows
-  # profile such as "C:\Users\Jean Dupont") is still one file (cr-343).
+  # profile such as "C:\Users\<first last>") is still one file (cr-343).
   where="$(find "$T" -name "$sid.pct" 2>/dev/null)"
   n="$(find "$T" -name "$sid.pct" 2>/dev/null | wc -l | tr -d ' ')"
   if [ "$want" = none ]; then

@@ -14190,7 +14190,7 @@ unresolved_430() {
 # worktree subagent's definition from the main checkout's .claude/agents/.
 #
 # Its directory name holds a space, an accented letter and two CJK characters,
-# as a real user's folder does (C:/Users/Jérôme/..., Développement/). Under
+# as a real user's folder does (C:/Users/<prénom>/..., Développement/). Under
 # the C locale cygpath wrote é as the byte \351 and cut the path off at 日本,
 # so every root named a directory that does not exist (Code Reviewer F1 on
 # PR #456). On Linux and macOS, where there is no cygpath, these are the same
@@ -14392,7 +14392,7 @@ T434=$'\t'
 BT434='`'
 # The bench's paths. The adopter's directory name holds a space, an accented
 # letter and two CJK characters, as a real user's folder does
-# (C:/Users/Jérôme/...).
+# (C:/Users/<prénom>/...).
 FW_434="$WORK/fw-434"
 AD_NAME_434="adopter-434 é日本"
 AD_434="$WORK/$AD_NAME_434"
@@ -17767,6 +17767,121 @@ expect_output "setup-project.sh: refused before step 1, nothing was run: core.ho
 log_is_465 "... neither ran a step"
 
 unset STEPS_465_LOG STEPS_465_CTL
+cd "$HERE" || exit 1
+
+section "data-policy refuses an absolute user-profile path, placeholders pass (WU-IAENG-474)"
+
+# A workstation path carrying the account name reached versioned reports and
+# review comments twice, and the scanner, which knew only secret shapes, let
+# it through. Every name below is invented, and every fixture is built at run
+# time so this file holds no such path itself: the profile directory's name
+# is assembled from two halves, as the secret fixtures are.
+new_repo dp-474
+DPS_474="$SCRIPTS/data-policy-scan.sh"
+U474="$(printf '%s%s' 'Use' 'rs')"
+H474="$(printf '%s%s' 'ho' 'me')"
+N474="$(printf '%s%s' 'zq' 'mirelle')"
+BS474='\'
+# refused_474 <n> <label> — one check: the previous output has <n> REFUSED
+# lines.
+refused_474() {
+  TOTAL=$((TOTAL + 1))
+  if [ "$(grep -c '^data-policy: REFUSED' <<< "$LAST_OUTPUT")" -eq "$1" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$2"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$2"
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
+# One file per shape, one line each. The last two hold a placeholder first,
+# so a scan that stopped at the first path of a line would miss the name.
+R474=(
+  "C:${BS474}${U474}${BS474}${N474}${BS474}repo"
+  "D:/${U474}/${N474}/repo"
+  "path = \"C:${BS474}${BS474}${U474}${BS474}${BS474}${N474}${BS474}${BS474}repo\""
+  "cd /c/${U474}/${N474}/repo"
+  "ls /mnt/d/${U474}/${N474}"
+  "open /${U474}/${N474}/Library"
+  "run (/${H474}/${N474}/app)"
+  "c:${BS474}users${BS474}${N474}"
+  "C:/${U474}/Public/x then C:/${U474}/${N474}/y"
+)
+i474=0
+for l474 in "${R474[@]}"; do
+  i474=$((i474 + 1))
+  printf '%s\n' "$l474" > "shape-$i474.md"
+done
+git add shape-*.md
+expect 1 "--staged refuses each of ${#R474[@]} user-profile path shapes" -- bash "$DPS_474" --staged
+refused_474 "${#R474[@]}" "--staged: each shape is refused once"
+expect_line "data-policy: REFUSED  shape-1.md:1"
+expect_output "added line holds an absolute user-profile path <user-profile-path>"
+expect_output_absent "$N474"
+git commit -q -m "a user-profile path in each shape"
+expect 1 "--history refuses each of ${#R474[@]} user-profile path shapes" -- bash "$DPS_474" --history HEAD~1..HEAD
+refused_474 "${#R474[@]}" "--history: each shape is refused once"
+expect_output_absent "$N474"
+# --tree reads paths only, as before: the line is refused where it is added.
+expect 0 "--tree stays a path-only scan" -- bash "$DPS_474" --tree HEAD
+git rm -q shape-*.md
+git commit -q -m "shapes removed"
+
+# The documented placeholders, the empty name, and paths that only look like
+# one (a URL's /home/ or /users/) pass.
+P474=(
+  "C:${BS474}${U474}${BS474}<you>${BS474}repo"
+  "/c/${U474}/\$USER/repo"
+  "C:${BS474}${U474}${BS474}%USERNAME%${BS474}repo"
+  "C:${BS474}${U474}${BS474}USERNAME${BS474}repo"
+  "C:${BS474}${U474}${BS474}\${USER}${BS474}repo"
+  "/${H474}/runner/work/repo"
+  "/${U474}/user/repo"
+  "/${H474}/me/app"
+  "C:${BS474}${U474}${BS474}...${BS474}repo"
+  "C:${BS474}${U474}${BS474}"$'\342\200\246'"${BS474}repo"
+  "/${H474}/<user>/repo"
+  "/${H474}/[.]claude"
+  "C:${BS474}${U474}${BS474}Public${BS474}Documents"
+  "C:${BS474}${U474}${BS474}Default"
+  "C:${BS474}${U474}${BS474}"
+  "~/projects/repo"
+  "https://api.github.com/users/octocat"
+  "https://example.com/a/users/b"
+  "https://example.com/${H474}/page"
+)
+printf '%s\n' "${P474[@]}" > placeholders.md
+git add placeholders.md
+expect 0 "--staged: ${#P474[@]} placeholder lines pass" -- bash "$DPS_474" --staged
+expect_output "scanned 1 path(s), ${#P474[@]} added line(s)"
+git commit -q -m "placeholders"
+expect 0 "--history: the placeholder lines pass" -- bash "$DPS_474" --history HEAD~1..HEAD
+
+# A content: rule of the allow file lifts the refusal, as it does a secret's.
+mkdir -p .ia-engineering
+printf 'content:fixture-474-allowed\n' > .ia-engineering/data-policy.allow
+printf '%s fixture-474-allowed\n' "D:/${U474}/${N474}/repo" > allowed.md
+git add .ia-engineering/data-policy.allow allowed.md
+expect 0 "--staged: a line a content: rule matches passes" -- bash "$DPS_474" --staged
+git reset -q
+rm -rf .ia-engineering allowed.md
+
+# What a merge itself authors is scanned too (merge_authored_lines).
+BASE474="$(git rev-parse HEAD)"
+git checkout -q -b side-474
+echo side > side.txt; git add side.txt; git commit -q -m side
+git checkout -q main
+echo main > main.txt; git add main.txt; git commit -q -m main
+git merge -q --no-commit --no-ff side-474 >/dev/null 2>&1
+printf '%s\n' "/${H474}/${N474}/app" > merged.md
+git add merged.md
+git commit -q -m "merge authoring a user-profile path"
+expect 1 "--history refuses a user-profile path a merge authored" -- bash "$DPS_474" --history "$BASE474..HEAD"
+refused_474 1 "--history: the merge's line is refused once"
+expect_line "data-policy: REFUSED  merged.md:1"
+expect_output_absent "$N474"
 cd "$HERE" || exit 1
 
 # --------------------------------------------------------------- verdict ----

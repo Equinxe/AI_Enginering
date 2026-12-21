@@ -170,6 +170,10 @@ Open questions:
 Approval conditions: [what must change before approval]
 ```
 
+## What a Comment Never Carries
+
+Every `path` in a comment or a decision is relative to the repository, never an absolute workstation path (`C:\Users\<name>\…`, `/c/Users/<name>/…`, `/home/<name>/…`): that path names an account, and a comment on a public Pull Request is public. A command output pasted as evidence is trimmed of such a path. A document's metadata (author, company, last editor) is never copied into a comment. The data-policy check reads committed files only, so in a comment the rule is the reviewer's (`Standards/DATA_PROTECTION_STANDARD.md`; a datum already posted: `Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md`, entry G).
+
 ---
 
 # Definition of Done
@@ -218,7 +222,7 @@ Escalate to the Engineering Manager when:
 
 Owner: IA Engineering
 
-Version: 0.0.5
+Version: 0.0.6
 
 Status: Draft
 
