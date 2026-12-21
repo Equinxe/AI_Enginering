@@ -476,7 +476,8 @@ check "#410: template — no Stop entry carries onFailure (it has no effect on S
 # guard_groups — the PreToolUse groups of $SET, as "matcher#entries#timeout#onFailure" lines.
 guard_groups() { jq -r '.hooks.PreToolUse[] | "\(.matcher // "")#\(.hooks | length)#\(.hooks[0].timeout // "-")#\(.hooks[0].onFailure // "-")"' "$SET" | strip_eol_cr; }
 G_TO="$(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[0].timeout' "$TPL" | strip_eol_cr)"
-G_CUR="$G_BASH#1#$G_TO#block $G_EDIT#1#$G_TO#block"
+G_DISPATCH='Agent|Task'
+G_CUR="$G_BASH#1#$G_TO#block $G_EDIT#1#$G_TO#block $G_DISPATCH#1#$G_TO#block"
 # The earlier file: the guards without the two fields, the project's own entries kept.
 jq '.hooks.PreToolUse |= map(if .matcher == "Bash" or .matcher == "Edit|Write|MultiEdit" then .hooks[0] |= del(.timeout, .onFailure) else . end)
     | .hooks.PreToolUse += [{"matcher":"Read","hooks":[{"type":"command","command":"bash ./tools/my-own-hook.sh"}]}]
@@ -576,7 +577,7 @@ if [ "$INST_RC" -eq 0 ] && [ "$(exact_count PreToolUse Bash "$TPL_ESC")" = 1 ] &
 else
   bad "F1: echo / true # decoys naming the scripts — all four real entries are added" "$(cat "$T/inst.out")"
 fi
-if [ "$(grep -c '^ *added: ' "$T/inst.out")" -eq 4 ] && grep -q 'echo hooks/block-escape-hatches.sh' "$T/inst.err" && grep -q 'true # hooks/stop-gate.sh' "$T/inst.err"; then ok "F1: ... reported as four additions, the decoys as near misses"; else bad "F1: ... reported as four additions, the decoys as near misses"; fi
+if [ "$(grep -c '^ *added: ' "$T/inst.out")" -eq 5 ] && grep -q 'echo hooks/block-escape-hatches.sh' "$T/inst.err" && grep -q 'true # hooks/stop-gate.sh' "$T/inst.err"; then ok "F1: ... reported as five additions (the dispatch guard too), the decoys as near misses"; else bad "F1: ... reported as five additions (the dispatch guard too), the decoys as near misses"; fi
 
 # Row 4 (PR #239 code review): the project's own script of the same name
 # under another hooks/ folder is not the framework's stop gate.

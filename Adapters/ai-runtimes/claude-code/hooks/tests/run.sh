@@ -3036,6 +3036,92 @@ AGG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/iaeng-psd-agg.XXXXXX")"
 agg_cases powershell-deny.sh "$(agg_block '# --- The template denies the PowerShell tool, installed in place (WU-IAENG-458)' PSD_COUNTS)" 21
 rm -rf "$AGG_DIR"
 
+# --- The generic dispatch guard (WU-IAENG-475) ------------------------------
+# A subagent dispatch with an empty type (Claude Code then runs
+# general-purpose), general-purpose, claude or fork carries no Employee and none of
+# the context caps generate-agents.sh writes: refused, with the one line that
+# names Dispatch Discipline. Every other type passes; another tool is not
+# judged; an unreadable payload fails closed, with jq and without.
+echo "== block-generic-dispatch.sh"
+GD_HOOK="$HOOKS/block-generic-dispatch.sh"
+gd_pay() { jq -cn --arg t "$1" '{tool_name:"Agent",tool_input:{subagent_type:$t,prompt:"x",description:"y"}}'; }
+GD_WHY="carries no Employee and no context cap"
+is_reason "dispatch: general-purpose is refused" "$GD_HOOK" "$(gd_pay general-purpose)" "subagent_type general-purpose $GD_WHY"
+is_reason "dispatch: fork is refused" "$GD_HOOK" "$(gd_pay fork)" "subagent_type fork"
+is_reason "dispatch: claude, the built-in catch-all, is refused" "$GD_HOOK" "$(gd_pay claude)" "subagent_type claude (the built-in catch-all) $GD_WHY"
+is_reason "dispatch: claude is trimmed and case-folded ( Claude )" "$GD_HOOK" "$(gd_pay $' Claude\n')" "subagent_type claude"
+is_reason "dispatch: an empty type is refused" "$GD_HOOK" "$(gd_pay '')" "no subagent_type"
+is_reason "dispatch: no type at all is refused" "$GD_HOOK" '{"tool_name":"Agent","tool_input":{"prompt":"x"}}' "no subagent_type"
+is_reason "dispatch: a blank type is refused" "$GD_HOOK" "$(gd_pay $' \t')" "no subagent_type"
+is_reason "dispatch: the case is folded (General-Purpose)" "$GD_HOOK" "$(gd_pay General-Purpose)" "subagent_type general-purpose"
+is_reason "dispatch: blanks around the type are removed ( FORK )" "$GD_HOOK" "$(gd_pay $' FORK\n')" "subagent_type fork"
+is_reason "dispatch: Task, the tool's earlier name, is judged" "$GD_HOOK" '{"tool_name":"Task","tool_input":{"subagent_type":"general-purpose"}}' "subagent_type general-purpose"
+is_reason "dispatch: a payload with no tool_name is judged" "$GD_HOOK" '{"tool_input":{"subagent_type":"fork"}}' "subagent_type fork"
+is_reason "dispatch: the reason names Dispatch Discipline" "$GD_HOOK" "$(gd_pay general-purpose)" "(Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline)"
+TOTAL=$((TOTAL + 1))
+GD_ERR="$(gd_pay fork | bash "$GD_HOOK" 2>&1 >/dev/null)"
+if [ "$(printf '%s\n' "$GD_ERR" | wc -l)" -eq 1 ]; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "dispatch: a refusal is one stderr line"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s\n' "dispatch: a refusal is one stderr line"
+  printf '%s\n' "$GD_ERR" | sed 's/^/         | /'
+fi
+expect_rc "dispatch: a named Employee passes" 0 "$GD_HOOK" "$(gd_pay platform-engineer)"
+expect_rc "dispatch: a runtime agent passes (Explore)" 0 "$GD_HOOK" "$(gd_pay Explore)"
+expect_rc "dispatch: a type that only contains general-purpose passes" 0 "$GD_HOOK" "$(gd_pay my-general-purpose-reviewer)"
+expect_rc "dispatch: a type that only begins with claude passes (claude-code-guide)" 0 "$GD_HOOK" "$(gd_pay claude-code-guide)"
+expect_rc "dispatch: another tool is not judged" 0 "$GD_HOOK" '{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+expect_rc "dispatch: an unparseable payload fails closed" 2 "$GD_HOOK" 'not json at all'
+expect_rc "dispatch: empty stdin fails closed" 2 "$GD_HOOK" ''
+expect_rc "dispatch: valid JSON that is not an object fails closed" 2 "$GD_HOOK" '[1,2]'
+expect_rc "dispatch: two concatenated JSON objects fail closed" 2 "$GD_HOOK" '{"tool_name":"Bash"} {"tool_name":"Agent","tool_input":{"subagent_type":"fork"}}'
+expect_rc "dispatch: a type that is not a string fails closed" 2 "$GD_HOOK" '{"tool_name":"Agent","tool_input":{"subagent_type":["platform-engineer"]}}'
+# Without jq: lib.sh's object check and its sed fallback read the same two
+# fields. jq is kept off PATH by stand-ins for the two tools the hook runs.
+GD_NOJQ="$(mktemp -d "${TMPDIR:-/tmp}/iaeng-gd-nojq.XXXXXX")"
+for tool in cat sed; do
+  p="$(command -v "$tool" 2>/dev/null)" || continue
+  printf '#!%s\nexec "%s" "$@"\n' "$(command -v bash)" "$p" > "$GD_NOJQ/$tool"
+  chmod +x "$GD_NOJQ/$tool"
+done
+GD_NOJQ_PATH="$GD_NOJQ"
+command -v cygpath >/dev/null 2>&1 && GD_NOJQ_PATH="$(cygpath -u "$GD_NOJQ")"
+GD_BASH="$(command -v bash)"
+gd_nojq() {
+  local label="$1" want="$2" payload="$3" reason="${4:-}" rc err
+  TOTAL=$((TOTAL + 1))
+  if env -i PATH="$GD_NOJQ_PATH" "$GD_BASH" -c 'command -v jq' >/dev/null 2>&1; then
+    FAILED=$((FAILED + 1)); printf '   FAIL  %s: the test PATH still finds jq\n' "$label"; return
+  fi
+  err="$(printf '%s' "$payload" | env -i PATH="$GD_NOJQ_PATH" "$GD_BASH" "$GD_HOOK" 2>&1 >/dev/null)"
+  rc=$?
+  if [ "$rc" -eq "$want" ] && { [ -z "$reason" ] || grep -qF -- "$reason" <<< "$err"; }; then
+    [ "$VERBOSE" -eq 1 ] && printf '   ok    %s (exit %s)\n' "$label" "$rc"
+  else
+    FAILED=$((FAILED + 1)); printf '   FAIL  %s: want exit %s%s, got %s\n' "$label" "$want" "${reason:+ and \"$reason\" on stderr}" "$rc"
+  fi
+}
+gd_nojq "dispatch, no jq: general-purpose is refused, by its reason" 2 "$(gd_pay general-purpose)" "subagent_type general-purpose"
+gd_nojq "dispatch, no jq: claude is refused, by its reason" 2 "$(gd_pay claude)" "subagent_type claude"
+gd_nojq "dispatch, no jq: no type is refused" 2 '{"tool_name":"Agent","tool_input":{"prompt":"x"}}'
+gd_nojq "dispatch, no jq: a named Employee passes" 0 "$(gd_pay platform-engineer)"
+gd_nojq "dispatch, no jq: another tool is not judged" 0 '{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+gd_nojq "dispatch, no jq: empty stdin fails closed, as unreadable" 2 "" "cannot read the hook payload as a JSON object"
+rm -rf "$GD_NOJQ"
+# The template registers it as a guard: on Agent|Task, with the guards'
+# timeout and onFailure, so a hook that cannot run blocks the dispatch.
+TOTAL=$((TOTAL + 1))
+if jq -e '[.hooks.PreToolUse[] | select(.matcher == "Agent|Task") | .hooks[]
+           | select(.command == "bash \"$CLAUDE_PROJECT_DIR/__IAENG_ROOT__/Adapters/ai-runtimes/claude-code/hooks/block-generic-dispatch.sh\""
+                    and .timeout == 120 and .onFailure == "block")] | length == 1' \
+     "$HOOKS/../settings.example.json" >/dev/null 2>&1; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "dispatch: settings.example.json registers the guard on Agent|Task"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s\n' "dispatch: settings.example.json registers the guard on Agent|Task, timeout 120, onFailure block"
+fi
+
 # --- Verdict ----------------------------------------------------------------
 
 echo
