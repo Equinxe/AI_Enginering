@@ -83,8 +83,10 @@
 # no effect on Stop, so being fast is this gate's only protection against
 # its own timeout. On the common path the hook therefore starts cat (lib.sh),
 # git status, date and git log, and nothing else: lib.sh is found without
-# dirname, git rev-parse runs only when git status fails (the same
-# decision: git status fails outside a work tree), the clock is bash's own,
+# dirname, git rev-parse runs in two cases only: when git status fails (the
+# same decision: git status fails outside a work tree), and, once, when
+# SESSION_STATE.md does not exist, to tell a project with no commit yet
+# (#589 item 2), so that path adds one process; the clock is bash's own,
 # the mtime and HEAD's time are read through lib.sh's by-name helpers, with
 # no subshell around them, and the loop guard is read only before the hook
 # says something.
@@ -232,7 +234,14 @@ else
   else
     HELPER="run the framework's Adapters/scripts/create-session-state.sh"
   fi
-  echo "iaeng: SESSION_STATE.md does not exist — not blocking, but create it before the next session resumes (Core/AGENT_CONDUCT.md, Read First): $HELPER, which writes the Template block of Templates/SESSION_STATE.md with today's date." >&2
+  # No commit yet (#589 item 2): that command refuses until the first
+  # commit, so the line says what session-start.sh item 2 says there. One
+  # git process, on this path only.
+  if git -C "$BASE" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    echo "iaeng: SESSION_STATE.md does not exist — not blocking, but create it before the next session resumes (Core/AGENT_CONDUCT.md, Read First): $HELPER, which writes the Template block of Templates/SESSION_STATE.md with today's date." >&2
+  else
+    echo "iaeng: SESSION_STATE.md does not exist — not blocking. This project has no commit yet, and the command that creates it refuses before the first commit, so do not create it now. The installation writes it (setup-project-bootstrap.sh); otherwise it comes after the adoption commit: then, $HELPER, which writes the Template block of Templates/SESSION_STATE.md with today's date." >&2
+  fi
 fi
 
 exit 0

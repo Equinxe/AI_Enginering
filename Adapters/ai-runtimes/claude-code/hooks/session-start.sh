@@ -155,7 +155,10 @@ fi
 #
 # THE ADOPTION COMMIT is the oldest commit of HEAD's history that added
 # .ia-engineering/stack: only the bootstrap writes that file, and the
-# adoption commit carries it. The count is the commits since then that are
+# adoption commit carries it. Every merge's parents are searched
+# (--full-history, #589 item 3): history simplification follows one parent
+# a merge is the same as for that path, and hid the adoption commit made on
+# a branch when the main line added the same file again. The count is the commits since then that are
 # not merges (git rev-list --count --no-merges <adoption>..HEAD), so the
 # merge of the adoption's own Pull Request counts none. Not determined, and
 # the line stays neutral, when the project is not a work tree, the history is
@@ -193,7 +196,7 @@ ss_landed() {
   SS_LANDED=""
   [ -n "$GS_OUT" ] || return 1
   sh="$(git -C "$BASE" rev-parse --is-shallow-repository 2>/dev/null)" && [ "$sh" = false ] || return 1
-  first="$(git -C "$BASE" log --diff-filter=A --format=%H -- .ia-engineering/stack 2>/dev/null)" || return 1
+  first="$(git -C "$BASE" log --full-history --diff-filter=A --format=%H -- .ia-engineering/stack 2>/dev/null)" || return 1
   first="${first##*$'\n'}"
   [[ $first =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 1
   n="$(git -C "$BASE" rev-list --count --no-merges "$first..HEAD" 2>/dev/null)" && iaeng_is_int "$n" || return 1
@@ -210,6 +213,25 @@ ss_dir() {
   SS_DIR="$PWD"
   builtin cd -- "$here" 2>/dev/null || return 1
 }
+# ss_below <dir> <base> — SS_REL: <dir>'s path below <base>, when one of
+# <dir>'s parents is <base> itself (test -ef: one device and inode). Under a
+# directory Git for Windows mounts, pwd gives C:/... as /tmp/... and /c/...
+# as /c/... (DEF-588-04); through a symbolic link, the link's spelling: one
+# directory, two spellings no string comparison makes one. False when no
+# parent is <base>. The shell's own test, no process.
+ss_below() {
+  local d="$1" rel=""
+  SS_REL=""
+  while :; do
+    case "$d" in */?*) ;; *) return 1 ;; esac
+    rel="${d##*/}${rel:+/$rel}"
+    d="${d%/*}"
+    if [ "${d:-/}" -ef "$2" ]; then
+      SS_REL="$rel"
+      return 0
+    fi
+  done
+}
 # ss_contract_absent — item 1 when the project has no CLAUDE.md in either
 # place and the framework's template is found. Prints fixed text, a count,
 # the framework's path, and at most one stack word, the recorded one, and
@@ -223,7 +245,10 @@ ss_contract_absent() {
     base_dir="$SS_DIR"
     if ss_dir "$ROOT"; then
       fw=outside
-      case "$SS_DIR" in "${base_dir%/}"/?*) fw_rel="${SS_DIR#"${base_dir%/}"/}"; fw=inside ;; esac
+      case "$SS_DIR" in
+        "${base_dir%/}"/?*) fw_rel="${SS_DIR#"${base_dir%/}"/}"; fw=inside ;;
+        *) ss_below "$SS_DIR" "$base_dir" && { fw_rel="$SS_REL"; fw=inside; } ;;
+      esac
     fi
   fi
   if ss_ci "$BASE" AGENTS.md || ss_ci "$BASE/.claude" AGENTS.md; then

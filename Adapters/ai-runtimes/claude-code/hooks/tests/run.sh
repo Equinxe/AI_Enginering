@@ -966,12 +966,23 @@ ss_repo() {
   printf '%s' "$dir"
 }
 
-# ss_run <dir> <hook> [stdin]  — sets SS_OUT (stdout+stderr) and SS_RC.
+# SS_BOUND — the prefix that stops a hook run after 25 s, so that a run which
+# loops or stalls fails its check instead of the suite (CR-469-16, CR-479-03).
+# GNU timeout only (CR-479-04): `command -v timeout` alone can find Windows'
+# own timeout.exe, which takes no command. Without GNU timeout, no limit.
+SS_BOUND=()
+case "$(timeout --version 2>/dev/null)" in
+  *coreutils*) SS_BOUND=(timeout 25) ;;
+esac
+
+# ss_run <dir> <hook> [stdin [bounded]]  — sets SS_OUT (stdout+stderr) and
+# SS_RC. A fourth argument, any word, runs the hook under SS_BOUND.
 ss_run() {
-  local dir="$1" hook="$2" stdin="${3:-{\}}"
+  local dir="$1" hook="$2" stdin="${3:-{\}}" run=(bash)
+  [ -n "${4:-}" ] && run=(${SS_BOUND[@]+"${SS_BOUND[@]}"} bash)
   # XDG_CACHE_HOME: session-start.sh keeps its drift result in the user's
   # cache (WU-IAENG-359); a test run must never write there.
-  SS_OUT="$( (export CLAUDE_PROJECT_DIR="$dir" XDG_CACHE_HOME="$SSBASE/cache"; printf '%s' "$stdin" | bash "$hook") 2>&1 )"
+  SS_OUT="$( (export CLAUDE_PROJECT_DIR="$dir" XDG_CACHE_HOME="$SSBASE/cache"; printf '%s' "$stdin" | "${run[@]}" "$hook") 2>&1 )"
   SS_RC=$?
 }
 
@@ -1662,10 +1673,13 @@ ss_check_has  "contract (469): a CRLF stack file — its word printed (CR-469-10
 # The first line is read to 16 bytes, not whole (CR-469-06): a 2 MB line with
 # no newline took 113 s to read whole on Windows and 24 s on Linux, and the
 # SessionStart timeout loses the whole message. 8 MB (CR-469-14): read whole,
-# four times that, far above the 20 s a bounded run stays under.
+# four times that, far above the 20 s a bounded run stays under. The hook
+# runs under a 25 s limit (CR-469-16): with the bound removed, the 8 MB read
+# was not seen to finish in 400 s, so the case stalled the suite instead of
+# failing; the limit (SS_BOUND) makes it fail in 25 s.
 { printf 'node'; head -c 8000000 /dev/zero | tr '\0' x; } > "$PAR469/.ia-engineering/stack"
 P469_T0=$SECONDS
-ss_run "$PAR469" "$SESSTART" ''
+ss_run "$PAR469" "$SESSTART" '' bounded
 P469_DT=$((SECONDS - P469_T0))
 TOTAL=$((TOTAL + 1))
 if [ "$P469_DT" -lt 20 ] && [[ $SS_OUT == *"followed by this project's stack, one of"* ]]; then
@@ -1720,12 +1734,13 @@ c469_installer_class() {  # <installer output>
 # c469_same <label> <framework root> [<its spelling> [<the project's spelling>]]
 # — the two answers, compared. The installer runs from the framework at
 # <framework root>; the hook runs from the project root, as Claude Code runs
-# it, with IAENG_FRAMEWORK and CLAUDE_PROJECT_DIR spelled as given.
+# it, with IAENG_FRAMEWORK and CLAUDE_PROJECT_DIR spelled as given, under
+# SS_BOUND: a parent walk that never ends fails here in 25 s (CR-479-03).
 c469_same() {
   local label="$1" fw="$2" spell="${3:-$2}" proj="${4:-$PAR469}" out hook inst
   out="$(cd "$PAR469" && bash "$fw/Adapters/scripts/setup-project-bootstrap.sh" node --dry-run 2>&1)"
   c469_installer_class "$out"; inst="$C469"
-  SS_OUT="$(cd "$PAR469" && printf '' | CLAUDE_PROJECT_DIR="$proj" IAENG_FRAMEWORK="$spell" XDG_CACHE_HOME="$SSBASE/cache" bash "$SESSTART" 2>&1)"
+  SS_OUT="$(cd "$PAR469" && printf '' | CLAUDE_PROJECT_DIR="$proj" IAENG_FRAMEWORK="$spell" XDG_CACHE_HOME="$SSBASE/cache" ${SS_BOUND[@]+"${SS_BOUND[@]}"} bash "$SESSTART" 2>&1)"
   c469_hook_class; hook="$C469"
   TOTAL=$((TOTAL + 1))
   if [ "$hook" = "$inst" ] && [ "$hook" != unknown ]; then
@@ -1764,6 +1779,48 @@ if command -v cygpath >/dev/null 2>&1; then
 else
   c469_na "contract (469): hook = installer — Windows spellings of one directory (CR-469-01)" "no cygpath, so no C:\\ or C:/ spelling to give on this platform"
 fi
+# One directory, two spellings that cd and pwd do not make one (DEF-588-04,
+# #589): under a directory Git for Windows mounts (the temporary directory,
+# on /tmp), C:/... comes back from pwd as /tmp/... and /c/... as /c/...;
+# elsewhere, a project reached through a symbolic link keeps the link's
+# spelling. The framework inside the project was read as outside: no
+# command, where the installer writes the contract.
+if command -v cygpath >/dev/null 2>&1; then
+  D479_W="$(cygpath -m "$PAR469")"
+  D479_U="/$(printf '%s' "${D479_W%%:*}" | tr '[:upper:]' '[:lower:]')${D479_W#?:}"
+  c469_same "contract (479): hook = installer — project /c/..., framework C:/... (DEF-588-04)" "$P469_FW" "$D479_W/ia-engineering" "$D479_U"
+  ss_check_has  "contract (479): project /c/..., framework C:/... — the command from the project root (DEF-588-04)" yes "From the project root, run ./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh node, which"
+  c469_same "contract (479): hook = installer — project C:/..., framework /c/... (DEF-588-04)" "$P469_FW" "$D479_U/ia-engineering" "$D479_W"
+elif ln -s "$PAR469" "$SSBASE/link479" 2>/dev/null && [ -L "$SSBASE/link479" ]; then
+  c469_same "contract (479): hook = installer — project through a symbolic link, framework by its own path (DEF-588-04)" "$P469_FW" "$P469_FW" "$SSBASE/link479"
+  ss_check_has  "contract (479): project through a symbolic link — the command from the project root (DEF-588-04)" yes "From the project root, run ./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh node, which"
+  rm -f "$SSBASE/link479"
+else
+  c469_na "contract (479): hook = installer — one directory in two spellings (DEF-588-04)" "neither cygpath nor a symbolic link on this platform"
+fi
+# The adoption commit is the oldest that added .ia-engineering/stack (#589
+# item 3). Adopted on a branch (A), adopted again on the main line (A2, the
+# same file), then the branch merged: the merge is the same as both parents
+# for that path, so git log's history simplification follows the first
+# parent only and A is never listed. Counted from A2, the line said 2
+# commits; from A, the adoption, 3 have landed: F1, P1 and A2.
+L479="$(ss_repo landed479)"
+ss_minimal_fw "$L479/ia-engineering"
+cp "$REAL_FW/Templates/PROJECT_CLAUDE.md" "$L479/ia-engineering/Templates/"
+l479_commit() {  # <message> <date> — commit what is staged, at that date
+  GIT_AUTHOR_DATE="$2" GIT_COMMITTER_DATE="$2" git -C "$L479" commit -qm "$1"
+}
+git -C "$L479" checkout -q -b side479
+printf 'node\n' > "$L479/.ia-engineering/stack"
+git -C "$L479" add .ia-engineering/stack && l479_commit A '2030-01-02T00:00:00 +0000'
+echo f1 > "$L479/f1.txt"; git -C "$L479" add f1.txt && l479_commit F1 '2030-01-03T00:00:00 +0000'
+git -C "$L479" checkout -q -
+echo p1 > "$L479/p1.txt"; git -C "$L479" add p1.txt && l479_commit P1 '2030-01-04T00:00:00 +0000'
+mkdir -p "$L479/.ia-engineering"; printf 'node\n' > "$L479/.ia-engineering/stack"
+git -C "$L479" add .ia-engineering/stack && l479_commit A2 '2030-01-05T00:00:00 +0000'
+GIT_AUTHOR_DATE='2030-01-06T00:00:00 +0000' GIT_COMMITTER_DATE='2030-01-06T00:00:00 +0000' git -C "$L479" merge -q --no-ff -m merge side479
+ss_run "$L479" "$SESSTART" ''
+ss_check_has  "contract (479): a merged history — counted from the oldest commit that added the stack file (#589 item 3)" yes "and 3 commit(s), merges not counted, have landed since the adoption commit"
 # A framework reached through .., outside: no command (CR-469-02).
 c469_same "contract (469): hook = installer — a framework reached through .. (CR-469-02)" "$PAR469/../fwout469" "$PAR469/../fwout469"
 ss_check_has  "contract (469): a framework reached through .. — no command (CR-469-02)" no "From the project root, run"
@@ -2068,6 +2125,25 @@ rm -f "$W470_SS/CLAUDE.md"
 ss_run "$W470_SS" "$SESSTART" ''
 ss_check_has  "session-start (470): no commit, no contract — the contract first, after the adoption commit (C22)" yes "otherwise it comes after the adoption commit, once the contract, item 1, exists: then, from the project root, run"
 ss_check_has  "session-start (470): no commit, no contract — no longer \"after the contract, item 1, not before\" with a command that refuses (C22)" no "Create it after the contract, item 1, not before"
+# The stop gate's reminder, in the same project (#589 item 2): it named the
+# command that creates the state file, which refuses before the first
+# commit. It now says what session-start.sh item 2 says there. Nothing
+# staged, so the gate reaches the state check.
+W479_SG="$(w470_init nocommit479)"; ss_minimal_fw "$W479_SG/ia-engineering"
+ss_run "$W479_SG" "$STOPGATE"
+ss_check_rc   "stop-gate (479): no commit, no state file — not blocking" 0
+ss_check_has  "stop-gate (479): no commit, no state file — says when the file comes (#589 item 2)" yes "This project has no commit yet, and the command that creates it refuses before the first commit, so do not create it now. The installation writes it (setup-project-bootstrap.sh); otherwise it comes after the adoption commit: then, from the project root, run ./ia-engineering/Adapters/scripts/create-session-state.sh, which writes"
+W479_CMD="$(sed -n 's/.*from the project root, run \(.*\), which writes the Template block.*/\1/p' <<< "$SS_OUT" | head -n 1)"
+W479_RUN="$(cd "$W479_SG" && eval "$W479_CMD" 2>&1)"; W479_RC=$?
+TOTAL=$((TOTAL + 1))
+if [ -n "$W479_CMD" ] && [ "$W479_RC" -eq 1 ] && [[ $W479_RUN == *"no commit yet"* ]]; then
+  [ "$VERBOSE" -eq 1 ] && printf '   ok    %s\n' "stop-gate (479): no commit — the command the reminder gives refuses there, as it says"
+else
+  FAILED=$((FAILED + 1))
+  printf '   FAIL  %s: command [%s], exit %s\n' "stop-gate (479): no commit — the command the reminder gives refuses there, as it says" "$W479_CMD" "$W479_RC"
+fi
+ss_run "$STATETEMPLATE" "$STOPGATE"
+ss_check_has  "stop-gate (479): a project with a commit — the reminder does not say there is none" no "no commit yet"
 
 # --- Every SessionStart source, the same read-first context (WU-IAENG-373) ---
 # /clear starts a new session (payload "source": "clear"); it must get what a
