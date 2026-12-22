@@ -252,6 +252,14 @@ WU-IAENG-475. On the first project that adopted v0.0.16 (14 to 21 Dec 2026, read
 
 Surrounding blanks are removed and case is folded before the comparison. It exits 2 with one stderr line that names `Core/MAIN_AGENT_CONDUCT.md`, Dispatch Discipline. Every other type passes: the framework's named Employees, the runtime's own narrow agents (`Explore`, `Plan`, `web-fetch`) and plugin agents. A payload for another tool is not judged, so a matcher widened by hand does not block every call. A payload with no `tool_name` is judged. It **fails closed**, as the other two guards do: a payload that is not one JSON object, or whose `subagent_type` is not a string, is refused (`lib.sh`, `iaeng_require_object`). It starts `cat` and one `jq`. Without `jq`, `lib.sh`'s checks and its sed fallback read the same two fields, with the same result, for every payload the runtime sends; they differ from `jq` only on a JSON escape inside a value and on a nested key of the same name, which the runtime does not produce. The template registers it with the guards' `timeout` of 120 s and `"onFailure": "block"`. Routes that do not go through the `Agent` tool are not checked: a skill with `context: fork`, a background session and `claude -p`.
 
+**What the guard does not see.** The guard covers the `Agent` (and `Task`) tool only. A subagent that starts by any other route does not pass through it, and nothing refuses it (#589, item 12):
+
+- a skill with `context: fork`, which runs in a forked context without a call to the `Agent` tool;
+- a background session;
+- `claude -p`, the non-interactive command line.
+
+None of these carries an Employee definition or the context cap of the Employees. Name the framework's Employee in the skill, the session or the prompt, and read the guard as a net for the `Agent` tool, not as a promise that every subagent is an Employee.
+
 **Upgrading a project installed at v0.0.16:** re-run `generate-agents.sh`, which the session start asks for (the agents change), then `install-hooks.sh`, which adds the new `PreToolUse` group beside the project's own entries.
 
 ---

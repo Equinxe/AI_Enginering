@@ -593,7 +593,7 @@ Completed
 
 Planned
 
-- TBD — the next milestone is not named yet: the Director names it
+- Économie — the next milestone, targeting v0.0.18, named by the Director on 22 December 2026
 
 ---
 

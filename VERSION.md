@@ -311,13 +311,13 @@ The full, authoritative versioning policy — segment semantics, the `.FIX` vs. 
 
 ## Planned
 
-- TBD — the next milestone is not named yet. The Director names it. The known issues listed in `CHANGELOG.md` for v0.0.17 are carried to the next version. Several open issues exist as individual maintenance/tech-debt items, but none alone constitutes the next milestone.
+- Économie, targeting v0.0.18 — named by the Director on 22 December 2026. The known issues listed in `CHANGELOG.md` for v0.0.17 are carried to the next version. Several open issues exist as individual maintenance/tech-debt items, but none alone constitutes the next milestone.
 - Premier déploiement took the findings of the framework's first deployment on a real project (issues #558 to #579, filed as `adoption-finding`). The findings it did not take stay open as issues.
 
 ---
 
 ## Next Milestone
 
-TBD — not named yet: the Director names it. Its Work Units will be registered under that name in `Registry/work-units.yml`.
+Économie, targeting v0.0.18, named by the Director on 22 December 2026. Its Work Units will be registered under that name in `Registry/work-units.yml`.
 
 v0.0.12 carried two milestones under one number: Automation and Convergence both completed on `develop` before either shipped, so both are named in that release's `CHANGELOG.md` heading. A number is not reserved for a milestone that never had a release of its own — so nothing was skipped: Portability took **0.0.13**, Precision **0.0.14**, Adoption **0.0.15**, Usage **0.0.16** and Premier déploiement **0.0.17**. `Governance/VERSIONING_POLICY.md` records why v0.0.12's two milestones shipped together, and why that is not the naming shortcut the same document forbids.
