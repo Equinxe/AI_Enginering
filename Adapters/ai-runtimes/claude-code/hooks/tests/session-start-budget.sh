@@ -224,7 +224,9 @@ fi
 for src in clear compact resume; do
   ss "$src"
   if [ "$SS_RC" -eq 0 ]; then ok "$src: exit 0"; else bad "$src: exit 0" "exit $SS_RC"; fi
-  if [ "$(part_read_first "$SS_OUT")" = "$(part_read_first "$START_OUT")" ]; then
+  # A compaction adds one line, the conduct's re-read (WU-IAENG-471, #561):
+  # it is checked in tests/run.sh, and every other line stays startup's.
+  if [ "$(part_read_first "$SS_OUT" | grep -v '^  This start follows a compaction: ')" = "$(part_read_first "$START_OUT")" ]; then
     ok "$src: the read-first part (pointers, SESSION_STATE, its warnings, the cap) is startup's"
   else
     bad "$src: the read-first part (pointers, SESSION_STATE, its warnings, the cap) is startup's" \

@@ -5,12 +5,13 @@
 # GitHub API instead of relying on written policy alone, matching:
 #   - Standards/BRANCH_STANDARD.md — no direct push to protected branches
 #   - Workflows/CODE_REVIEW.md — a Pull Request must be reviewed before merge
-#   - Adapters/github-actions/pr-validation.yml and
-#     Adapters/github-actions/framework-validation.yml — their blocking jobs
-#     (PR Compliance, Work Unit Exists, Employee Trailer, Shellcheck Adapters,
-#     Validate Workflow YAML, Hook Tests, Script Tests, PR Size, Framework
-#     Validation, Data Policy) become required status checks once this
-#     script has run, on main, develop, AND release/*
+#   - Adapters/github-actions/pr-validation.yml,
+#     Adapters/github-actions/framework-validation.yml and
+#     Adapters/github-actions/data-policy.yml — their blocking jobs (PR
+#     Checks, Hook Tests, Script Tests, Framework Validation, Data Policy)
+#     become required status checks once this script has run, on main,
+#     develop, AND release/*; the six names PR Checks replaced are removed
+#     in the same write (RETIRED_CHECKS)
 #   - the Director's decision of 22 Oct 2026 (issue #299) — `strict` (a
 #     branch must be up to date with its base before merging) is ON for main
 #     and release/* and OFF for develop. See strict_for() below.
@@ -31,8 +32,7 @@
 # identity, there is no second account available to provide that approval —
 # requiring a formal approving review deadlocks every PR. The real review gate
 # here is the Code Reviewer Employee's documented review comment
-# (Workflows/CODE_REVIEW.md) plus the required PR Compliance/Shellcheck/YAML
-# status checks, not a
+# (Workflows/CODE_REVIEW.md) plus the required status checks, not a
 # GitHub-native approval count. `required_approving_review_count` is therefore
 # 0, and `enforce_admins` is false so the repository owner (Director) can
 # still merge. If a project later has genuinely separate human/bot GitHub
@@ -48,14 +48,25 @@
 # Those values apply only where a repository requires nothing more. On a
 # repository with protection of its own, a run keeps it: the required checks
 # become the union of the project's and the framework's, and no count or
-# setting is lowered (issue #447, WU-IAENG-433). See "Reading before writing"
-# below.
+# setting is lowered (issue #447, WU-IAENG-433). The one exception is the
+# short list RETIRED_CHECKS: names the framework itself used to require, and
+# removes only in the write that requires their replacement. See "Reading
+# before writing" below.
 #
 # Usage:
-#   ./setup-branch-protection.sh [owner/repo]
+#   ./setup-branch-protection.sh [owner/repo] [--only main|develop|release]
 #
 # If owner/repo is omitted, it is detected from the current directory's git
 # remote via `gh repo view`.
+#
+# --only writes the protection of one target alone: main, develop, or the
+# release/* ruleset. Everything is still read first, and automatic head-branch
+# deletion is still turned off. A branch it names that does not exist on
+# GitHub stops the run, non-zero, before any write. It exists for a change of
+# the required names (WU-IAENG-467): develop takes the new name when the
+# change merges into it,
+# while main and release/* keep the old names until the release brings them
+# the workflow that reports the new one.
 #
 # Why `set -e` (Standards/CODE_QUALITY_STANDARD.md, The Check Convention,
 # Shell Scripts rule 2): this run changes shared repository settings, one
@@ -84,9 +95,26 @@ else
   echo "resolve-host.sh not found beside this script; assuming github." >&2
 fi
 
+# The arguments: a repository, and --only with its target. Anything else
+# stops the run before anything is read.
+ONLY=""
+REPO_ARG=""
+while [ $# -gt 0 ]; do
+  case "$1:${2:-}" in
+    --only:main | --only:develop | --only:release)
+      [ -z "$ONLY" ] || { echo "setup-branch-protection.sh: one --only only, not '$ONLY' and '$2'. Nothing was changed." >&2; exit 1; }
+      ONLY="$2"; shift 2 ;;
+    --only:*) echo "setup-branch-protection.sh: --only takes main, develop or release, not '${2:-}'. Nothing was changed." >&2; exit 1 ;;
+    -*) echo "setup-branch-protection.sh: unknown option '$1'. Nothing was changed." >&2; exit 1 ;;
+    *)
+      [ -z "$REPO_ARG" ] || { echo "setup-branch-protection.sh: one repository only, not '$REPO_ARG' and '$1'. Nothing was changed." >&2; exit 1; }
+      REPO_ARG="$1"; shift ;;
+  esac
+done
+
 REPO=""
 if [ "$HOST" = "github" ]; then
-  REPO="${1:-}"
+  REPO="$REPO_ARG"
   if [ -z "$REPO" ]; then
     REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
   fi
@@ -118,18 +146,59 @@ fi
 # text, which is softer evidence than a native gate and can be satisfied by
 # pasting the block; making it required would buy false confidence. Promoting
 # it stays a Director decision, as its own job comment states.
+#
+# "PR Checks" REPLACED SIX NAMES in WU-IAENG-467 (#559). PR Compliance, Work
+# Unit Exists, Employee Trailer, Shellcheck Adapters, Validate Workflow YAML
+# and PR Size were one job each, and GitHub bills every job by the started
+# minute: on a private adopter the free minutes of a month went in two days.
+# They are now steps of pr-validation.yml's one job, `PR Checks`, and that job
+# is the required check. Every name here must be the name of a job some
+# installed workflow runs: a required name nothing reports blocks every Pull
+# Request with no reason shown ("Expected — Waiting for status to be
+# reported"), and Adapters/scripts/tests/run.sh fails when one is not.
 REQUIRED_CHECKS=(
+  "PR Checks"
+  "Hook Tests"
+  "Script Tests"
+  "Framework Validation"
+  "Data Policy"
+)
+
+# RETIRED_CHECKS — names this script used to require and no workflow reports
+# any more. They are the only exception to the union (see "Reading before
+# writing"): a branch or ruleset that requires one has it removed, and only
+# in the write that also requires RETIRED_BY, and only when it is tied to
+# GitHub Actions, to any app or to none; tied to another app, it is a
+# project's own check of the same name, and it is kept. A repository's
+# protection then never requires a name that is not reported, and never loses
+# one of them without its replacement. Every other name a repository requires
+# is kept.
+# A name goes here only when the framework stops reporting it, and never one
+# a project could have chosen for a check of its own without the framework.
+RETIRED_BY="PR Checks"
+RETIRED_CHECKS=(
   "PR Compliance"
   "Work Unit Exists"
   "Employee Trailer"
   "Shellcheck Adapters"
   "Validate Workflow YAML"
-  "Hook Tests"
-  "Script Tests"
   "PR Size"
-  "Framework Validation"
-  "Data Policy"
 )
+
+# The two lists are checked against each other before anything is read: a
+# retired name that is also required, or a replacement that is not required,
+# would remove a check with nothing in its place.
+REQUIRED_LINES="$(printf '%s\n' "${REQUIRED_CHECKS[@]}")"
+for c in "${RETIRED_CHECKS[@]}"; do
+  if grep -qxF -- "$c" <<< "$REQUIRED_LINES"; then
+    echo "setup-branch-protection.sh: '$c' is both required and retired. Nothing was changed." >&2
+    exit 1
+  fi
+done
+if ! grep -qxF -- "$RETIRED_BY" <<< "$REQUIRED_LINES"; then
+  echo "setup-branch-protection.sh: the retired checks are replaced by '$RETIRED_BY', which is not in REQUIRED_CHECKS. Nothing was changed." >&2
+  exit 1
+fi
 
 # Branch protection is the FIFTH forge-dependent operation, alongside the four
 # in Adapters/scripts/hosts/. It is not under hosts/ yet, and that is a
@@ -151,6 +220,10 @@ if [ "$HOST" != "github" ]; then
   echo >&2
   echo "  - require these status checks to pass before merging:" >&2
   for c in "${REQUIRED_CHECKS[@]}"; do
+    echo "      $c" >&2
+  done
+  echo "    and, in the same change, stop requiring these, which $RETIRED_BY replaced:" >&2
+  for c in "${RETIRED_CHECKS[@]}"; do
     echo "      $c" >&2
   done
   echo "  - require the branch to be up to date with its base before merging, on main" >&2
@@ -182,7 +255,11 @@ if ! command -v jq > /dev/null 2>&1; then
   exit 1
 fi
 
-echo "Configuring branch protection on $REPO for: main, develop, release/*"
+if [ -n "$ONLY" ]; then
+  echo "Configuring branch protection on $REPO for: $ONLY only (--only); the other targets are read, not written. Automatic head-branch deletion is still turned off if it is on"
+else
+  echo "Configuring branch protection on $REPO for: main, develop, release/*"
+fi
 
 # The two GitHub APIs used below want the same list in different shapes:
 # classic branch protection takes a bare array of context strings, while the
@@ -190,13 +267,15 @@ echo "Configuring branch protection on $REPO for: main, develop, release/*"
 # both merge programs below, so the release/* ruleset cannot end up requiring
 # a different set than main/develop.
 
-contexts_json() {
+json_list() {
   local out="" c
-  for c in "${REQUIRED_CHECKS[@]}"; do
+  for c in "$@"; do
     out="$out, \"$c\""
   done
   printf '%s' "${out#, }"
 }
+contexts_json() { json_list "${REQUIRED_CHECKS[@]}"; }
+retired_json() { json_list "${RETIRED_CHECKS[@]}"; }
 
 # strict_for <branch> — whether <branch> requires a Pull Request's head to be
 # up to date with it before merging (`required_status_checks.strict`).
@@ -250,7 +329,9 @@ strict_for() {
 # repository that is a destructive change to a security boundary.
 #
 # Each branch's protection is now read first, then merged by PROTECTION_JQ.
-# The required checks are the union of the project's and REQUIRED_CHECKS.
+# The required checks are the union of the project's and REQUIRED_CHECKS,
+# less RETIRED_CHECKS: those are dropped only when the same body requires
+# RETIRED_BY, and the run names each one it drops ("retired on <branch>").
 # Every setting the project turned on stays on, every count stays at least
 # what it was, and the framework's rules are added: no force-push, no
 # deletion, stale reviews dismissed, strict per strict_for. Nothing is
@@ -409,10 +490,11 @@ apply() {
   APPLIED="${APPLIED:+$APPLIED, }$what"
 }
 
-# PROTECTION_JQ — merge_protection($strict; $ours; $branch; $app) reads a
-# branch's protection as GitHub's GET returns it, or {} for none, and prints:
-# the PUT body; what it kept that the framework does not require ("-" for
-# nothing); the strict value the body sends; whether the branch requires
+# PROTECTION_JQ — merge_protection($strict; $ours; $branch; $app; $retired;
+# $by) reads a branch's protection as GitHub's GET returns it, or {} for none,
+# and prints: the PUT body; what it kept that the framework does not require
+# and which retired names it dropped ("-" for neither); the strict value the
+# body sends; whether the branch requires
 # signed commits; then one line per required check sent, its name and app as
 # jq's @tsv writes them, for verify_checks. Field names: REST docs, Get and
 # Update branch protection. The GET answers with objects ({"enabled": true},
@@ -425,17 +507,31 @@ apply() {
 # an empty list for a present one, so `contexts: []` beside a filled `checks`
 # would have dropped every check. No `#` comment in here: the program is
 # joined onto one line.
+#
+# A RETIRED NAME IS DROPPED ONLY WHEN IT IS THE FRAMEWORK'S: tied to GitHub
+# Actions ($app), to -1 (any app), or to no app. The same name tied to
+# another app is a project's own check, which happens to share the name, and
+# it is kept (Security Engineer, SEC-IAENG-467-07). The condition that
+# empties $drop unless $ours requires $by cannot be false as the script runs:
+# the shell refuses, before any call, lists where RETIRED_BY is not required.
+# It is kept as defence in depth, so the merge itself never drops a retired
+# name without its replacement whatever lists it is given. The same holds for
+# merge_ruleset below.
 PROTECTION_JQ="$(cat <<'JQ'
 def logins: [(. // [])[] | .login];
 def slugs: [(. // [])[] | .slug];
 def actors: {users: (.users | logins), teams: (.teams | slugs), apps: (.apps | slugs)};
-def merge_protection($strict; $ours; $branch; $app):
+def merge_protection($strict; $ours; $branch; $app; $retired; $by):
   . as $cur
+  | (if any($ours[]; . == $by) then $retired else [] end) as $drop
   | ($cur.required_pull_request_reviews // {}) as $rpr
   | ($cur.required_status_checks // {}) as $rsc
   | ($rsc.checks // []) as $pinned
   | ([$pinned[] | {context, app_id: (.app_id // -1)}]
-     + [(($rsc.contexts // []) - [$pinned[] | .context])[] | {context: .}]) as $kept_checks
+     + [(($rsc.contexts // []) - [$pinned[] | .context])[] | {context: .}]) as $found_checks
+  | [$found_checks[] | select((.context | IN($drop[])) and ((.app_id // -1) | IN(-1, $app)))] as $dropped
+  | [$dropped[] | .context] as $retired_here
+  | [$found_checks[] | select(IN($dropped[]) | not)] as $kept_checks
   | [$kept_checks[] | .context] as $have
   | ($kept_checks + [($ours - $have)[] | {context: ., app_id: $app}]) as $checks
   | ({
@@ -485,7 +581,9 @@ def merge_protection($strict; $ours; $branch; $app):
       (select($cur.required_signatures.enabled == true) | "signed commits")
     ] as $kept
   | ($body | tojson),
-    (if ($kept | length) > 0 then "kept on " + $branch + ": " + ($kept | join("; ")) else "-" end),
+    ([ (select(($kept | length) > 0) | "kept on " + $branch + ": " + ($kept | join("; "))),
+       (select(($retired_here | length) > 0) | "retired on " + $branch + ", replaced by " + $by + ": " + ($retired_here | join(", "))) ]
+     | if length > 0 then join(". ") else "-" end),
     ($body.required_status_checks.strict | tostring),
     ($cur.required_signatures.enabled == true | tostring),
     ($checks[] | [.context, ((.app_id // "") | tostring)] | @tsv);
@@ -579,6 +677,12 @@ for branch in main develop; do
   strict="$(strict_for "$branch")" || exit 1
   if ! gh_read "repos/$REPO/branches/$branch"; then
     if answered "Branch not found"; then
+      # The one target --only names must be written, or the run did not do
+      # what was asked: it stops here, before any write.
+      if [ "$ONLY" = "$branch" ]; then
+        echo "setup-branch-protection.sh: --only $branch, and branch '$branch' does not exist on $REPO. Nothing was changed." >&2
+        exit 1
+      fi
       echo "-> $branch: branch not found on remote, skipped."
       continue
     fi
@@ -593,7 +697,8 @@ for branch in main develop; do
   fi
   merge_answer "$branch" "the protection of branch '$branch' of $REPO" \
     --argjson strict "$strict" --argjson ours "[$(contexts_json)]" --arg branch "$branch" \
-    --argjson app "$ACTIONS_APP_ID" "$PROTECTION_JQ merge_protection(\$strict; \$ours; \$branch; \$app)"
+    --argjson app "$ACTIONS_APP_ID" --argjson retired "[$(retired_json)]" --arg by "$RETIRED_BY" \
+    "$PROTECTION_JQ merge_protection(\$strict; \$ours; \$branch; \$app; \$retired; \$by)"
   BRANCHES+=("$branch")
 done
 
@@ -662,18 +767,24 @@ done
 # require yet is tied to GitHub Actions, as on main and develop.
 RELEASE_RULESET_NAME="release-branch-protection"
 
-# RULESET_JQ — merge_ruleset($name; $ours; $app) reads a ruleset as GitHub's
-# GET returns it, or {} for a new one, and prints the body and the kept line,
-# as merge_protection does. Field names: REST docs, Rules (Get and Update a
-# repository ruleset, and the pull_request and required_status_checks rule
-# parameters).
+# RULESET_JQ — merge_ruleset($name; $ours; $app; $retired; $by) reads a
+# ruleset as GitHub's GET returns it, or {} for a new one, and prints the body
+# and the kept line, as merge_protection does, retired names included: one is
+# dropped only when its `integration_id` is GitHub Actions, -1 or absent, and
+# $drop is empty unless $ours requires $by (defence in depth, as there).
+# Field names: REST docs, Rules (Get and Update a repository ruleset, and the
+# pull_request and required_status_checks rule parameters).
 RULESET_JQ="$(cat <<'JQ'
-def merge_ruleset($name; $ours; $app):
+def merge_ruleset($name; $ours; $app; $retired; $by):
   . as $cur
+  | (if any($ours[]; . == $by) then $retired else [] end) as $drop
   | ($cur.rules // []) as $rules
   | ([$rules[] | select(.type == "pull_request")][0].parameters // {}) as $pr
   | ([$rules[] | select(.type == "required_status_checks")][0].parameters // {}) as $sc
-  | ($sc.required_status_checks // []) as $have
+  | ($sc.required_status_checks // []) as $found
+  | [$found[] | select((.context | IN($drop[])) and ((.integration_id // -1) | IN(-1, $app)))] as $dropped
+  | [$dropped[] | .context] as $retired_here
+  | [$found[] | select(IN($dropped[]) | not)] as $have
   | [$have[] | .context] as $have_names
   | ($cur.conditions.ref_name.include // []) as $include
   | [$rules[] | select(.type | IN("deletion", "non_fast_forward", "pull_request", "required_status_checks") | not)
@@ -711,7 +822,9 @@ def merge_ruleset($name; $ours; $app):
       ([$others[] | .type] | select(length > 0) | "rules of its own: " + join(", "))
     ] as $kept
   | ($body | tojson),
-    (if ($kept | length) > 0 then "kept on release/*: " + ($kept | join("; ")) else "-" end);
+    ([ (select(($kept | length) > 0) | "kept on release/*: " + ($kept | join("; "))),
+       (select(($retired_here | length) > 0) | "retired on release/*, replaced by " + $by + ": " + ($retired_here | join(", "))) ]
+     | if length > 0 then join(". ") else "-" end);
 JQ
 )"
 RULESET_JQ="$(printf '%s' "$RULESET_JQ" | tr '\n' ' ')"
@@ -744,7 +857,8 @@ case "$RULESET_ID" in
 esac
 merge_answer release "the ruleset $RELEASE_RULESET_NAME of $REPO" \
   --arg name "$RELEASE_RULESET_NAME" --argjson ours "[$(contexts_json)]" --argjson app "$ACTIONS_APP_ID" \
-  "$RULESET_JQ merge_ruleset(\$name; \$ours; \$app)"
+  --argjson retired "[$(retired_json)]" --arg by "$RETIRED_BY" \
+  "$RULESET_JQ merge_ruleset(\$name; \$ours; \$app; \$retired; \$by)"
 
 # A PRIVATE REPOSITORY WITH NEITHER main NOR develop ON GITHUB YET (issue
 # #448). The plan refusal above shows on a protection read, and with no
@@ -814,6 +928,10 @@ $written"
 # ${BRANCHES[@]+...}: an empty array under `set -u` is an error in bash
 # before 4.4, macOS's /bin/bash 3.2 among them.
 for branch in ${BRANCHES[@]+"${BRANCHES[@]}"}; do
+  if [ -n "$ONLY" ] && [ "$ONLY" != "$branch" ]; then
+    echo "-> $branch: not written (--only $ONLY)."
+    continue
+  fi
   echo "-> $branch (strict: $(cat "$TMP_DIR/$branch.strict"))"
   show_kept "$branch"
   apply "$branch" --method PUT -H "Accept: application/vnd.github+json" \
@@ -826,16 +944,20 @@ for branch in ${BRANCHES[@]+"${BRANCHES[@]}"}; do
   echo "   protected."
 done
 
-echo "-> release/* (ruleset)"
-show_kept release
-if [ -n "$RULESET_ID" ]; then
-  apply "release/*" --method PUT -H "Accept: application/vnd.github+json" \
-    "repos/$REPO/rulesets/$RULESET_ID" --input - < "$TMP_DIR/release.json"
+if [ -n "$ONLY" ] && [ "$ONLY" != release ]; then
+  echo "-> release/* (ruleset): not written (--only $ONLY)."
 else
-  apply "release/*" --method POST -H "Accept: application/vnd.github+json" \
-    "repos/$REPO/rulesets" --input - < "$TMP_DIR/release.json"
+  echo "-> release/* (ruleset)"
+  show_kept release
+  if [ -n "$RULESET_ID" ]; then
+    apply "release/*" --method PUT -H "Accept: application/vnd.github+json" \
+      "repos/$REPO/rulesets/$RULESET_ID" --input - < "$TMP_DIR/release.json"
+  else
+    apply "release/*" --method POST -H "Accept: application/vnd.github+json" \
+      "repos/$REPO/rulesets" --input - < "$TMP_DIR/release.json"
+  fi
+  echo "   protected."
 fi
-echo "   protected."
 
 # --- Automatic head-branch deletion -----------------------------------------
 #

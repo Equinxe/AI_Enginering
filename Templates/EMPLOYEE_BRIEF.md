@@ -52,6 +52,10 @@ This is the Context Engine in practice: the Main Agent filters, structures, and 
 
 **Domain terms:** [the entries of `.ia-engineering/DOMAIN_GLOSSARY.md` this Work Unit relies on, by term (`Templates/PROJECT_GLOSSARY.md`). Use each in that meaning and cite the entry; a domain word you need that has no entry is a question to escalate, never a guess. Delete this line when the project has no glossary yet.]
 
+**Director's decisions:** [the lines of `.ia-engineering/DIRECTOR_DECISIONS.md` this Work Unit applies, by identifier, e.g. D-004 (`Templates/DIRECTOR_DECISIONS.md`). Cite the identifier, never the conversation. A decision not yet in the log is quoted here once, word for word, as the line this Work Unit adds.]
+
+**Director's gestures needed:** [the actions only the Director can take that this Work Unit will need, so they are asked before the work starts (`Core/MAIN_AGENT_CONDUCT.md`, Gestures Reserved to the Director): a control path touched (run `Adapters/scripts/check-control-paths.sh` on the planned files), a size over the limit, a Risk Tier that needs the Director's acceptance. Write "none" when there are none.]
+
 **Related Work Units:**
 - [WU-ID]: [what it did — relevant because it is a dependency or context]
 
@@ -97,6 +101,8 @@ Write it as your final action, in the form of `Templates/WORK_UNIT_REPORT.md`:
 **Destination:** [the Pull Request description, or a file path — say which. `Core/AGENT_CONDUCT.md`'s Reporting Contract requires a durable location; a message in a conversation is not one. For an Employee dispatched into a worktree of its own, name the Pull Request description, never a path in the main checkout: see "A report from a worktree", below this template.]
 
 It carries a one-word verdict, what was done, **what was not done**, the gate evidence pasted rather than described, any deviation from this brief, your risk records, and this brief's Definition of Done item by item. A bare "Done" is a failed Work Unit: the Main Agent has nothing to verify against, and Step 5 of `Core/ORCHESTRATION.md` will return it.
+
+In the report, and in your commits, test fixtures, Pull Request bodies and review or QA comments, a path is relative to the repository, never an absolute workstation path (`C:\Users\<name>\…`, `/c/Users/<name>/…`, `/home/<name>/…`): that path names your account. A test that needs one uses an invented name. Never copy a document's metadata (author, company, last editor). See `Templates/WORK_UNIT_REPORT.md`, What a report never carries.
 
 ---
 
@@ -204,7 +210,7 @@ A brief that is too long is as harmful as one that is too short. The Main Agent'
 
 Owner: IA Engineering
 
-Version: 0.0.14
+Version: 0.0.16
 
 Status: Draft
 

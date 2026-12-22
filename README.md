@@ -25,6 +25,38 @@ existing `.claude/settings.json` and to check that file. On GitHub,
 Windows does not include `jq`: install it with `winget install jqlang.jq`
 (macOS: `brew install jq`; Debian or Ubuntu: `sudo apt-get install jq`).
 
+**A new project, with Claude Code.** From the root of the project, a git
+repository (`git init -b main` first if it is not one yet):
+
+```bash
+git submodule add https://github.com/Equinxe/AI_Enginering ia-engineering
+```
+
+Then open Claude Code in the project and type, once per project:
+
+```
+/add-dir ia-engineering
+/ia-init
+```
+
+`/add-dir` makes Claude Code offer the commands the framework ships in
+`ia-engineering/.claude/skills/`; it needs **Claude Code v2.1.257 or later**
+([code.claude.com/docs/en/skills](https://code.claude.com/docs/en/skills),
+Load skills in monorepos and subdirectories). Starting the session with
+`claude --add-dir ia-engineering` does the same. `/ia-init` runs the two
+checks below, pins the latest release tag and says which, asks the stack
+(or `/ia-init node`), then runs
+`./ia-engineering/Adapters/scripts/setup-project.sh <stack>`. That one
+command runs the four installation scripts of the manual route below, in
+their order, and passes on every refusal they make. It stops at the first
+that fails, names it and says how to resume, and never uses `--force`.
+Nothing is written under `~/.claude` and nothing is committed. Then start a
+new session and type `/create-project`. An existing repository is not
+automated: `/ia-init` says so and stops, and the route below applies.
+
+**The manual route** is for a runtime other than Claude Code and for an
+existing repository. It is the same installation, command by command.
+
 **An existing repository**, one whose `main` is already on its remote, adopts
 on a branch and merges it into `develop` through a Pull Request. `main`
 receives the adoption at the project's first release, never before (Director
@@ -84,7 +116,7 @@ git switch -c chore/adopt-ia-engineering   # every adoption commit goes here
 # from the root of your project (skip git init if it is already a repository)
 git init -b main
 git submodule add https://github.com/Equinxe/AI_Enginering ia-engineering
-git -C ia-engineering checkout v0.0.16   # pin a release tag: see "Which ref to pin" below
+git -C ia-engineering checkout v0.0.17   # pin a release tag: see "Which ref to pin" below
 git add ia-engineering                   # records the pinned commit
 
 # CI checks, git hooks, data-protection rules, PR and issue templates
@@ -120,7 +152,7 @@ nothing and names the same files.
 promises nothing across versions yet: `VERSION.md` Status is Active Development
 and no backward-compatibility guarantee applies
 (`Governance/VERSIONING_POLICY.md`). So pin a release tag, never a moving
-branch; the latest is `v0.0.16`. A fix that lands on `develop` after a tag
+branch; the latest is `v0.0.17`. A fix that lands on `develop` after a tag
 reaches you only with the next tag. An early adopter who needs one sooner pins
 a specific `develop` commit instead, and moves to the next tag when it is cut.
 Upgrading is a deliberate `git -C ia-engineering checkout <newer tag>` followed
@@ -159,6 +191,13 @@ Using Claude Code as the runtime? Two more, both **required for Claude Code** (w
 ./ia-engineering/Adapters/ai-runtimes/claude-code/install-hooks.sh   # refuse before, not report after
 ./ia-engineering/Adapters/ai-runtimes/claude-code/install-skills.sh  # adds /create-project and /dashboard
 ```
+
+With Claude Code, the four scripts are also one command from a terminal,
+once the release tag is pinned and the two checks pass:
+`./ia-engineering/Adapters/scripts/setup-project.sh <stack>`, the command
+`/ia-init` runs. Exit `0` every step done, `1` a step failed or
+`core.hooksPath` is the project's own, `2` it could not start, with nothing
+run. Run again, it changes nothing that is current.
 
 ### Which model runs which task
 
@@ -214,7 +253,7 @@ file's rules and the provider details.
 
 ### Branch protection
 
-On GitHub, one command configures the ten required status checks, branch
+On GitHub, one command configures the five required status checks, branch
 protection, and the release-branch ruleset:
 
 ```bash
@@ -227,7 +266,9 @@ to apply by hand.
 On a repository that already has protection, a run keeps it. Its required
 checks become the union of the project's and the framework's, each keeps the
 app it is tied to, and no setting is lowered, required signed commits
-included. The default branch must be `main` or `develop`; for any other, the
+included. The one exception is the six names the `PR Checks` job replaced in
+WU-IAENG-467: they are removed in the write that requires `PR Checks`. The
+default branch must be `main` or `develop`; for any other, the
 script refuses and names it. On a private repository on GitHub Free, GitHub
 refuses branch protection. The script says so, changes nothing and exits 1.
 Only the local hooks and the CI checks then enforce the rules, and the checks
@@ -307,13 +348,13 @@ WU-IAENG-436), before the merged `CLAUDE.md`. So `PR Size` fails until the
 Director applies the `size/approved` label to the Pull Request
 (`Standards/PULL_REQUEST_STANDARD.md`, Reviewability), creating the label
 first if the repository has none. The
-advisory `Risk Map` check stays red until the map is complete, as said below,
-and does not hold the merge. Merge the Pull Request only when the Code
-Reviewer has approved it, the Director has applied `size/approved`, and the
-ten checks `setup-branch-protection.sh` makes required all pass: PR
-Compliance, Work Unit Exists, Employee Trailer, Shellcheck Adapters, Validate
-Workflow YAML, Hook Tests, Script Tests, PR Size, Framework Validation and Data
-Policy. Who merges is `Workflows/FEATURE_DEVELOPMENT.md` Step 8. Merge with a
+advisory `Risk Map` check is a warning in the `PR Checks` job until the map is
+complete, as said below, and does not hold the merge. Merge the Pull Request
+only when the Code Reviewer has approved it, the Director has applied
+`size/approved`, and the five checks `setup-branch-protection.sh` makes
+required all pass: PR Checks (whose steps are PR Compliance, Work Unit Exists,
+Employee Trailer, Shellcheck Adapters, Validate Workflow YAML and PR Size),
+Hook Tests, Script Tests, Framework Validation and Data Policy. Who merges is `Workflows/FEATURE_DEVELOPMENT.md` Step 8. Merge with a
 merge commit, never a squash, which would fold the two signed commits into one
 (`Standards/COMMIT_STANDARD.md`). On a private repository on
 GitHub Free, GitHub offers no branch protection, so nothing can make a check
@@ -407,9 +448,9 @@ paths or declared absent with a reason someone else can check
 `./ia-engineering/Adapters/scripts/check-risk-map.sh .` fails with one error
 per category it cannot find: "category '…' is neither mapped to a path nor
 declared absent". The **Risk Map (advisory)** CI check runs that command on
-every Pull Request. It does not block a merge, but it stays red on every Pull
-Request until the map is complete, and a check that is always red teaches
-everyone to ignore red.
+every Pull Request, as a step of the `PR Checks` job. It does not block a
+merge, but it is a warning on every Pull Request until the map is complete,
+and a warning that is always there teaches everyone to ignore warnings.
 
 ### Daily use
 
@@ -454,7 +495,7 @@ skipping it:
 
 | | |
 |---|---|
-| **Proven by execution** | as of v0.0.16: 212 framework self-validation checks, 3863 behaviour tests over the check scripts, 2719 over the runtime hooks, and ten required CI checks — all green on every merge, on Linux |
+| **Proven by execution** | as of v0.0.17: 212 framework self-validation checks, 4237 behaviour tests over the check scripts, 2870 over the runtime hooks, and five required CI checks — all green on every merge, on Linux |
 | **Proven once, end to end** | a fresh project importing the framework, bootstrapping, generating its 42 agents, installing hooks that refuse a bad commit and accept a good one |
 | **Not yet proven** | **the framework has only ever been used on itself.** No third-party project has adopted it. The first one will find things `Governance/TROUBLESHOOTING.md` does not yet contain |
 | **Not yet proven** | 24 of the 42 Employees have never been dispatched. Their definitions are careful; carefulness is not evidence |
@@ -524,7 +565,7 @@ Current Version
 
 ```
 
-v0.0.16 - Usage
+v0.0.17 - Premier déploiement
 
 ```
 
@@ -534,7 +575,7 @@ Completed
 - ✅ Standards (Standards First, Git, Commit, Branch, Pull Request, Documentation, Code Quality, Testing, Risk, Data Protection)
 - ✅ Employees (42 AI Employee definitions across 8 categories, each with a Default Complexity Tier; projects add Domain Employees for their own business domain)
 - ✅ Workflows (10 engineering workflows, from feature development to incident response, project bootstrap, and multi-session autonomous delivery)
-- ✅ Templates (Work Unit, Work Unit Report, Pull Request, ADR, Incident Report, Test Plan, Employee Brief, Pole Brief, Domain Employee, Project Charter, Project CLAUDE.md, Project Glossary, Session State, Risk Map, Root Cause Analysis)
+- ✅ Templates (Work Unit, Work Unit Report, Pull Request, ADR, Incident Report, Test Plan, Employee Brief, Pole Brief, Domain Employee, Project Charter, Project CLAUDE.md, Project Glossary, Session State, Risk Map, Root Cause Analysis, Director Decisions)
 - ✅ Orchestration (Main Agent dispatch protocol, 6 named Agent Chains)
 - ✅ Examples (6 end-to-end chain walkthroughs on a single fictional project)
 - ✅ Capability Tiers (AI-agnostic execution tiers matching capability to Work Unit complexity)
@@ -548,10 +589,11 @@ Completed
 - ✅ Precision (the framework made exact and usable: every front-facing surface audited and pinned against drift by the validator, the controls that grade a Pull Request attacked from the inside and each finding closed as a check, a hook rule or a stated limit, the newcomer path dogfooded on real adoptions, and a local usage dashboard for roster and chain tuning)
 - ✅ Adoption (the framework prepared for a project other than its own: an adopting project's drift from the framework shown at every session start, the adoption rehearsal's Blocker and Majors fixed, the context and guard hooks made to hold under parallel agents, and the Director's Core and Standards texts committed verbatim)
 - ✅ Usage (the framework made usable day to day on a project other than its own: an existing repository adopting through a Pull Request to `develop` and releasing with the framework's own script, Employees working in git worktrees from agents that name the framework, the guards lightened for six parallel subagents per machine under a stated cap, and installers that keep what they find)
+- ✅ Premier déploiement (what the framework's first deployment on a real project taught: a one-command installation that writes the project's contract and state file, installed CI that is green and costs about a fifth of what it did, the conduct re-read after every compaction, one versioned log of the Director's decisions, Employees that cap their own context, a guard that refuses a generic dispatch, and workstation profile paths refused by the data-policy check)
 
 Planned
 
-- TBD — the next milestone is not named yet: the Director names it after the framework's first deployment on a real project
+- TBD — the next milestone is not named yet: the Director names it
 
 ---
 

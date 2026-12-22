@@ -60,11 +60,12 @@ Assumptions must never be presented as facts.
 
 An Employee's first action in a Work Unit is to **read**, and its second is to **say what it read**:
 
-1. The Employee Brief, in full.
-2. The Standards the brief names.
-3. On a resumed project: `CLAUDE.md`, then `.ia-engineering/SESSION_STATE.md` (`Templates/SESSION_STATE.md`) — the contract, then where things actually stand — **before** any other action, not only when in doubt.
+1. This document, in full. It is short so that it can be read at every Work Unit.
+2. The Employee Brief, in full.
+3. The Standards the brief names.
+4. On a resumed project: `CLAUDE.md`, then `.ia-engineering/SESSION_STATE.md` (`Templates/SESSION_STATE.md`) — the contract, then where things actually stand — **before** any other action, not only when in doubt.
 
-Then, in one line before doing anything: *"Read: brief WU-…, Standards …, SESSION_STATE (dated …). Doing: …"*
+Then, in one line before doing anything: *"Read: AGENT_CONDUCT, brief WU-…, Standards …, SESSION_STATE (dated …). Doing: …"*
 
 This is not ceremony. It is the only check available that the brief was read rather than skimmed, and it is what the runtime hooks in `Adapters/ai-runtimes/` enforce mechanically where a runtime allows a session-start hook. An Employee that starts acting without the line has skipped Rule 1 (Missing Context) of `Core/DECISION_TREE.md`, and its first mistake will be a missing-context mistake.
 
