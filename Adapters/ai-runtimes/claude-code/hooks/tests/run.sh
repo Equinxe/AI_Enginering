@@ -1696,6 +1696,35 @@ ss_check_has  "contract (469): state file present — the contract first, nothin
 ss_check_has  "contract (469): state file present — the command writes only CLAUDE.md" yes "which writes a minimal CLAUDE.md (the state file exists and is left as it is), and overwrites nothing."
 ss_check_has  "contract (469): state file present — a non-zero exit still writes CLAUDE.md alone (DEF-588-01)" yes "as after an upgrade, it still writes CLAUDE.md, then lists those files"
 rm -f "$PAR469/.ia-engineering/SESSION_STATE.md"
+# c469_na <label> <reason> — a check this platform cannot build, said on its
+# own line and not counted as passed; CI on Linux builds it.
+c469_na() { printf '   n/a   %s: %s\n' "$1" "$2"; }
+# The state path taken by an entry that is not a readable file (#589,
+# CR-469-13): item 1 reads it as existing, as create-session-state.sh does,
+# and item 2 says what it is, where it said the file did not exist.
+c482_state_other() {
+  ss_run "$PAR469" "$SESSTART" ''
+  ss_check_has  "contract (482): state path $1 — item 1 leaves it as it is (CR-469-13)" yes "which writes a minimal CLAUDE.md (the state file exists and is left as it is)"
+  ss_check_has  "contract (482): state path $1 — item 2 says it is not a readable file (CR-469-13)" yes "2. .ia-engineering/SESSION_STATE.md exists but is not a readable file"
+  ss_check_has  "contract (482): state path $1 — item 2 does not say it does not exist (CR-469-13)" no "SESSION_STATE.md does not exist"
+}
+mkdir "$PAR469/.ia-engineering/SESSION_STATE.md"
+c482_state_other "a directory"
+rmdir "$PAR469/.ia-engineering/SESSION_STATE.md"
+if ln -s nowhere "$PAR469/.ia-engineering/SESSION_STATE.md" 2>/dev/null && [ -L "$PAR469/.ia-engineering/SESSION_STATE.md" ]; then
+  c482_state_other "a dangling link"
+else
+  c469_na "contract (482): state path a dangling link (CR-469-13)" "no symbolic link on this platform"
+fi
+rm -f "$PAR469/.ia-engineering/SESSION_STATE.md"
+# CLAUDE.local.md alone (#589): Claude Code loads it, and it is personal,
+# never the contract, so item 1 says both and still asks for the contract.
+echo '# L' > "$PAR469/CLAUDE.local.md"
+ss_run "$PAR469" "$SESSTART" ''
+ss_check_has  "contract (482): CLAUDE.local.md alone — said loaded and personal (#589)" yes "no AGENTS.md, and its CLAUDE.local.md, which Claude Code loads, is personal and not the contract, and"
+ss_check_has  "contract (482): CLAUDE.local.md alone — not said unloaded (#589)" no "so no contract of this project is loaded"
+ss_check_has  "contract (482): CLAUDE.local.md alone — the contract still asked for (#589)" yes "Write the contract first"
+rm -f "$PAR469/CLAUDE.local.md"
 # A shallow clone cut below the adoption commit: its boundary commit shows the
 # stack file as added, with a commit after it (CR-469-03).
 git clone -q --no-local --depth 2 "$PAR469" "$SSBASE/shallow469" 2>/dev/null
@@ -1764,14 +1793,14 @@ c469_same "contract (469): hook = installer — Agents.md" "$P469_FW"
 rm -f "$PAR469/Agents.md"; mkdir -p "$PAR469/src"; echo '# A' > "$PAR469/src/AGENTS.md"
 c469_same "contract (469): hook = installer — src/AGENTS.md, untracked" "$P469_FW"
 rm -rf "$PAR469/src"
-# c469_na <label> <reason> — a check this platform cannot build, said on its
-# own line and not counted as passed; CI on Linux builds it.
-c469_na() { printf '   n/a   %s: %s\n' "$1" "$2"; }
 # One framework inside the project, spelled otherwise (CR-469-01): the
 # installer resolves both directories, and so must the hook.
 c469_same "contract (469): hook = installer — IAENG_FRAMEWORK relative (CR-469-01)" "$P469_FW" ia-engineering
 c469_same "contract (469): hook = installer — IAENG_FRAMEWORK with a trailing slash (CR-469-01)" "$P469_FW" "$P469_FW/"
 ss_check_has  "contract (469): a trailing slash — the command printed clean (CR-469-01)" yes "From the project root, run ./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh node, which"
+ss_check_has  "contract (482): a trailing slash — the state file's command printed clean (#589)" yes "run ./ia-engineering/Adapters/scripts/create-session-state.sh, which"
+ss_check_has  "contract (482): a trailing slash — no doubled slash in the state file's command (#589)" no "//Adapters/scripts/create-session-state.sh"
+ss_check_has  "contract (482): a trailing slash — no doubled slash in the template's path (#589)" no "//Templates/SESSION_STATE.md"
 c469_same "contract (469): hook = installer — the project spelled <project>/. (CR-469-01)" "$P469_FW" "$P469_FW" "$PAR469/."
 if command -v cygpath >/dev/null 2>&1; then
   c469_same "contract (469): hook = installer — project C:\\..., framework C:/... (CR-469-01)" "$P469_FW" "$(cygpath -m "$P469_FW")" "$(cygpath -w "$PAR469")"
@@ -1790,10 +1819,12 @@ if command -v cygpath >/dev/null 2>&1; then
   D479_U="/$(printf '%s' "${D479_W%%:*}" | tr '[:upper:]' '[:lower:]')${D479_W#?:}"
   c469_same "contract (479): hook = installer — project /c/..., framework C:/... (DEF-588-04)" "$P469_FW" "$D479_W/ia-engineering" "$D479_U"
   ss_check_has  "contract (479): project /c/..., framework C:/... — the command from the project root (DEF-588-04)" yes "From the project root, run ./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh node, which"
+  ss_check_has  "contract (482): project /c/..., framework C:/... — the state file's command from the project root (DEF-588-04)" yes "run ./ia-engineering/Adapters/scripts/create-session-state.sh, which"
   c469_same "contract (479): hook = installer — project C:/..., framework /c/... (DEF-588-04)" "$P469_FW" "$D479_U/ia-engineering" "$D479_W"
 elif ln -s "$PAR469" "$SSBASE/link479" 2>/dev/null && [ -L "$SSBASE/link479" ]; then
   c469_same "contract (479): hook = installer — project through a symbolic link, framework by its own path (DEF-588-04)" "$P469_FW" "$P469_FW" "$SSBASE/link479"
   ss_check_has  "contract (479): project through a symbolic link — the command from the project root (DEF-588-04)" yes "From the project root, run ./ia-engineering/Adapters/scripts/setup-project-bootstrap.sh node, which"
+  ss_check_has  "contract (482): project through a symbolic link — the state file's command from the project root (DEF-588-04)" yes "run ./ia-engineering/Adapters/scripts/create-session-state.sh, which"
   rm -f "$SSBASE/link479"
 else
   c469_na "contract (479): hook = installer — one directory in two spellings (DEF-588-04)" "neither cygpath nor a symbolic link on this platform"
