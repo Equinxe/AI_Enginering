@@ -17959,10 +17959,21 @@ JT481_HARNESS="$WORK/job-timeout-harness.sh"
 {
   echo 'set -uo pipefail'
   sed -n '/^job_timeout_check() {/,/^}/p' "$SCRIPTS/validate-framework.sh"
+  # The file list is a glob relative to the repository root, so it is expanded
+  # inside a function, after the cd, not where the harness is written: from any
+  # other directory the glob matches nothing and stays literal.
+  cat <<'HARNESS'
+job_timeout_real() {
+  cd "$1" || exit 2
+HARNESS
   sed -n '/^JOB_TIMEOUT_FILES=(/p' "$SCRIPTS/validate-framework.sh"
   cat <<'HARNESS'
+  job_timeout_check "${JOB_TIMEOUT_FILES[@]}"
+}
+HARNESS
+  cat <<'HARNESS'
 case "${1-}" in
-  real) cd "$2" || exit 2; job_timeout_check "${JOB_TIMEOUT_FILES[@]}" ;;
+  real) job_timeout_real "$2" ;;
   *) job_timeout_check "$@" ;;
 esac
 HARNESS
@@ -17986,7 +17997,13 @@ printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - r
 expect 1 "job_timeout_check: a step's own timeout does not count for its job" -- bash "$JT481_HARNESS" "$JT481/step-only.yml"
 expect_output "job a sets no timeout-minutes"
 
-printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ inputs.t }}\n' > "$JT481/expr.yml"
+cat > "$JT481/expr.yml" <<'EOF'
+on: push
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.t }}
+EOF
 expect 1 "job_timeout_check: an expression value is refused" -- bash "$JT481_HARNESS" "$JT481/expr.yml"
 expect_output "not a whole number of minutes"
 
