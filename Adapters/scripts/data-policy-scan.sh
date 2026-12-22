@@ -97,7 +97,10 @@
 #   node public default shared all (runner and runneradmin are the accounts of
 #   GitHub's hosted runners, ubuntu, vscode and node those of common cloud and
 #   container images, public, default, shared and All Users Windows' own
-#   profiles). Any other generic account name (admin, for one) is
+#   profiles). The word all is there for the Windows All Users folder,
+#   C:\Users\All Users, whose name ends at its space; it lets /home/all,
+#   /Users/all and every other form of that name pass too (#589 item 17).
+#   Any other generic account name (admin, for one) is
 #   refused; a content: rule of the allow file, which lifts a refusal as it
 #   does a secret's, is the way to keep one.
 #   Known limit: the check is aimed at the ACCIDENTAL leak, a path pasted as a
