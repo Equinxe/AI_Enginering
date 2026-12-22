@@ -17947,11 +17947,15 @@ cd "$HERE" || exit 1
 #
 # A job with no timeout-minutes runs to GitHub's 360-minute default: the PR
 # Checks job hung for 46 minutes on 22 Dec 2026. validate-framework.sh section
-# 25 refuses a job without one. These cases run its REAL job_timeout_check,
-# and its JOB_TIMEOUT_FILES line, extracted as the section 24 functions are
-# above: green on the framework's own workflow files, red on a copy of
-# pr-validation.yml with one job's timeout removed, and on fixtures for each
-# shape the section header names.
+# 25 refuses a job without one. These cases run its REAL job_timeout_check
+# and job_timeout_section, and the three lines that call the section,
+# extracted as the section 24 functions are above: green on the framework's
+# own workflow files, red on a copy of pr-validation.yml with one job's
+# timeout removed, and on fixtures for each shape the section header names.
+# The section cases are the ones the Code Reviewer asked for (CR-481-01 to
+# 05): a failure the section reports, a required file that is missing, a
+# file read after a good one (the per-file reset), a quoted or flow-style
+# job key, a top-level key after jobs:, and a *.yaml workflow.
 
 section "validate-framework.sh — every CI job sets timeout-minutes (WU-IAENG-481, #604)"
 
@@ -17959,21 +17963,25 @@ JT481_HARNESS="$WORK/job-timeout-harness.sh"
 {
   echo 'set -uo pipefail'
   sed -n '/^job_timeout_check() {/,/^}/p' "$SCRIPTS/validate-framework.sh"
-  # The file list is a glob relative to the repository root, so it is expanded
-  # inside a function, after the cd, not where the harness is written: from any
-  # other directory the glob matches nothing and stays literal.
+  sed -n '/^job_timeout_section() {/,/^}/p' "$SCRIPTS/validate-framework.sh"
+  # The file lists are globs relative to the repository root, so they are
+  # expanded inside a function, after the cd, not where the harness is
+  # written: from any other directory a glob matches nothing and stays literal.
   cat <<'HARNESS'
 job_timeout_real() {
   cd "$1" || exit 2
 HARNESS
   sed -n '/^JOB_TIMEOUT_FILES=(/p' "$SCRIPTS/validate-framework.sh"
+  sed -n '/^JOB_TIMEOUT_OPTIONAL=(/p' "$SCRIPTS/validate-framework.sh"
+  sed -n '/^job_timeout_section "/p' "$SCRIPTS/validate-framework.sh"
   cat <<'HARNESS'
-  job_timeout_check "${JOB_TIMEOUT_FILES[@]}"
 }
-HARNESS
-  cat <<'HARNESS'
+pass() { printf 'pass: %s\n' "$1"; }
+fail() { printf 'fail: %s\n' "$1"; }
+cannot() { printf 'not evaluated: %s\n' "$1"; }
 case "${1-}" in
   real) job_timeout_real "$2" ;;
+  section) cd "$2" || exit 2; shift 2; job_timeout_section "$@" ;;
   *) job_timeout_check "$@" ;;
 esac
 HARNESS
@@ -17982,8 +17990,12 @@ JT481="$WORK/jt481"
 mkdir -p "$JT481"
 JT481_ROOT="$(cd "$SCRIPTS/../.." && pwd)"
 
-expect 0 "job_timeout_check: every job of the framework's workflow files sets timeout-minutes" -- bash "$JT481_HARNESS" real "$JT481_ROOT"
-expect_output "total"
+# The section as validate-framework.sh runs it: its own file lists, from the
+# repository root.
+expect 0 "job_timeout_section: every job of the framework's workflow files sets timeout-minutes" -- bash "$JT481_HARNESS" real "$JT481_ROOT"
+expect_output "pass: every CI job sets timeout-minutes"
+expect_output_absent "fail: "
+expect_output_absent "not evaluated: "
 
 awk '/^    timeout-minutes: / && !d { d = 1; next } { print }' "$JT481_ROOT/Adapters/github-actions/pr-validation.yml" > "$JT481/pr-validation.yml"
 expect 1 "job_timeout_check: pr-validation.yml with one job's timeout removed is refused" -- bash "$JT481_HARNESS" "$JT481/pr-validation.yml"
@@ -18027,6 +18039,56 @@ expect 2 "job_timeout_check: a file with no job it can read is not evaluated" --
 expect_output "no job was found under jobs:"
 
 expect 2 "job_timeout_check: no file given is not evaluated" -- bash "$JT481_HARNESS"
+
+# Each file is judged on its own: a readable file before it does not lend its
+# jobs: key or its jobs to the next one (CR-481-02).
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n' > "$JT481/ok.yml"
+printf 'on: push\njobs:\n    a:\n      runs-on: ubuntu-latest\n' > "$JT481/four.yml"
+expect 2 "job_timeout_check: a file with no readable job after a good one is not evaluated" -- bash "$JT481_HARNESS" "$JT481/ok.yml" "$JT481/four.yml"
+expect_output "four.yml: no job was found under jobs:"
+expect 2 "job_timeout_check: a file with no jobs: key after a good one is not evaluated" -- bash "$JT481_HARNESS" "$JT481/ok.yml" "$JT481/nojobs.yml"
+expect_output "nojobs.yml: no column-0 jobs: key was found"
+
+# A job key the section cannot read, next to readable jobs, is not skipped:
+# its timeout would count for the job before it (CR-481-03).
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n  "b":\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n' > "$JT481/quoted-next.yml"
+expect 2 "job_timeout_check: a quoted job key after a readable job is not evaluated" -- bash "$JT481_HARNESS" "$JT481/quoted-next.yml"
+expect_output "quoted-next.yml:5: a job key this section cannot read"
+expect_output "quoted-next.yml:3: job a sets no timeout-minutes"
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n  b: {runs-on: ubuntu-latest}\n' > "$JT481/flow-job.yml"
+expect 2 "job_timeout_check: a flow-style job is not evaluated" -- bash "$JT481_HARNESS" "$JT481/flow-job.yml"
+expect_output "flow-job.yml:6: a job key this section cannot read"
+
+# A column-0 key after jobs: ends it: its children are not jobs (CR-481-04).
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\ndefaults:\n  run:\n    shell: bash\n' > "$JT481/after-jobs.yml"
+expect 0 "job_timeout_check: a top-level key after jobs: is not read as a job" -- bash "$JT481_HARNESS" "$JT481/after-jobs.yml"
+expect_line "$(printf 'total\t1\t1\t0')"
+
+# The section body: its records become fail and not evaluated, never a silent
+# green (CR-481-01).
+mkdir -p "$JT481/sec"
+cp "$JT481/ok.yml" "$JT481/none.yml" "$JT481/sec/"
+expect 0 "job_timeout_section: a job with no timeout is reported as a failure" -- bash "$JT481_HARNESS" section "$JT481/sec" ok.yml none.yml
+expect_output "fail: none.yml:3: job a sets no timeout-minutes"
+expect_output_absent "pass: "
+expect 0 "job_timeout_section: a required file that does not exist is not evaluated" -- bash "$JT481_HARNESS" section "$JT481/sec" ok.yml missing.yml
+expect_output "not evaluated: workflow files to read do not exist: missing.yml; "
+expect_output_absent "pass: "
+expect 0 "job_timeout_section: an optional *.yaml glob that matched nothing is skipped" -- bash "$JT481_HARNESS" section "$JT481/sec" ok.yml -- '*.yaml'
+expect_output "pass: every CI job sets timeout-minutes: 1 jobs in 1 workflow files"
+expect_output_absent "not evaluated: "
+
+# A *.yaml workflow is read too: GitHub runs it (CR-481-05). A tree laid out
+# as the repository, run with the section's own file lists.
+JT481_TREE="$JT481/tree"
+mkdir -p "$JT481_TREE/.github/workflows" "$JT481_TREE/Adapters/github-actions" "$JT481_TREE/Adapters/ai-runtimes/claude-code"
+cp "$JT481/ok.yml" "$JT481_TREE/.github/workflows/ok.yml"
+cp "$JT481/none.yml" "$JT481_TREE/.github/workflows/extra.yaml"
+cp "$JT481/ok.yml" "$JT481_TREE/Adapters/github-actions/ok.yml"
+cp "$JT481/ok.yml" "$JT481_TREE/Adapters/ai-runtimes/claude-code/review-bot.yml"
+expect 0 "job_timeout_section: a *.yaml workflow is read" -- bash "$JT481_HARNESS" real "$JT481_TREE"
+expect_output "fail: .github/workflows/extra.yaml:3: job a sets no timeout-minutes"
+expect_output_absent "not evaluated: "
 
 # --------------------------------------------------------------- verdict ----
 

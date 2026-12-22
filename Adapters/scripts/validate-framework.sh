@@ -2994,9 +2994,10 @@ section "25. Every CI job sets timeout-minutes"
 # timeout-minutes, so it is counted apart and not refused. A step's own
 # timeout-minutes is deeper and does not count for its job.
 #
-# What it does not read: a quoted job key, a flow-style jobs: { ... }, and
-# indentation other than two spaces per level. A file whose jobs: is never
-# found, or under which no job is found, is not evaluated rather than passed
+# What it does not read: a quoted job key, a flow-style jobs: { ... } or
+# job, and indentation other than two spaces per level. A two-space line under
+# jobs: that is not a readable job key, a file whose jobs: is never found, and
+# a file under which no job is found are not evaluated rather than passed
 # (convention rule 1); the passing line names the files and jobs read
 # (rule 3).
 #
@@ -3048,6 +3049,12 @@ job_timeout_check() {
       jline = FNR; fjobs++
       next
     }
+    /^  [^ #]/ {
+      close_job()
+      errors++
+      printf "error\t%s:%d: a job key this section cannot read\tA quoted key or a flow-style job is not read, and its lines must not count for the job before it. Write the job as an unquoted two-space-indented key with its fields on the lines below.\n", fname, FNR
+      next
+    }
     job != "" && /^    timeout-minutes:/ {
       has_t = 1; tline = FNR
       tval = $0
@@ -3065,38 +3072,58 @@ job_timeout_check() {
   ' "$@"
 }
 
+# job_timeout_section <required>... -- <optional>... — runs job_timeout_check
+# on the files and turns its records into pass, fail and cannot. A required
+# entry that is not a file (a glob that matched nothing is left as its
+# pattern) is not evaluated. An optional entry that is not a file is skipped:
+# GitHub also runs *.yaml workflows, and a directory with none of them is not
+# a missing file. Self-contained apart from pass, fail and cannot, because
+# Adapters/scripts/tests/run.sh extracts and runs it with those stubbed.
+job_timeout_section() {
+  local f out status total="" fails=0 missing="" optional=0
+  local verdict message detail reusable
+  local -a present=()
+  for f in "$@"; do
+    if [ "$f" = "--" ]; then optional=1; continue; fi
+    if [ -f "$f" ]; then
+      present+=("$f")
+    elif [ "$optional" -eq 0 ]; then
+      missing="$missing$f; "
+    fi
+  done
+  if [ -n "$missing" ]; then
+    fails=$((fails + 1))
+    cannot "workflow files to read do not exist: $missing" "A glob that matched nothing is left as its pattern. If these files moved, update JOB_TIMEOUT_FILES."
+  fi
+  if [ "${#present[@]}" -eq 0 ]; then
+    out="$(job_timeout_check)"
+  else
+    out="$(job_timeout_check "${present[@]}")"
+  fi
+  status=$?
+  while IFS=$'\t' read -r verdict message detail reusable; do
+    case "$verdict" in
+      "") ;;
+      fail) fails=$((fails + 1)); fail "$message" "$detail" ;;
+      error) fails=$((fails + 1)); cannot "$message" "$detail" ;;
+      total) total="$detail jobs in $message workflow files, $reusable calling a reusable workflow" ;;
+      *) fails=$((fails + 1)); cannot "job_timeout_check printed a record this section cannot read" "$verdict $message" ;;
+    esac
+  done <<< "$out"
+  if [ "$fails" -eq 0 ] && [ "$status" -eq 0 ] && [ -n "$total" ]; then
+    pass "every CI job sets timeout-minutes: $total"
+  elif [ "$fails" -eq 0 ]; then
+    cannot "the job timeout check produced no verdict" "job_timeout_check exited $status without a finding or its closing 'total' record. Nothing was checked, which is not a pass."
+  fi
+}
+
 # The workflow files the section reads: this repository's own, the ones
 # install.sh copies into an adopting project, and the review bot it documents.
-# Adapters/scripts/tests/run.sh reads this line.
+# The *.yaml globs are optional (job_timeout_section). Adapters/scripts/tests/
+# run.sh reads these two lines.
 JOB_TIMEOUT_FILES=(.github/workflows/*.yml Adapters/github-actions/*.yml Adapters/ai-runtimes/claude-code/review-bot.yml)
-jt_present=()
-jt_missing=""
-for f in "${JOB_TIMEOUT_FILES[@]}"; do
-  if [ -f "$f" ]; then jt_present+=("$f"); else jt_missing="$jt_missing$f; "; fi
-done
-[ -z "$jt_missing" ] || cannot "workflow files to read do not exist: $jt_missing" "A glob that matched nothing is left as its pattern. If these files moved, update JOB_TIMEOUT_FILES."
-if [ "${#jt_present[@]}" -eq 0 ]; then
-  jt_out="$(job_timeout_check)"
-else
-  jt_out="$(job_timeout_check "${jt_present[@]}")"
-fi
-jt_status=$?
-jt_total=""
-jt_fails=0
-while IFS=$'\t' read -r verdict message detail reusable; do
-  case "$verdict" in
-    "") ;;
-    fail) jt_fails=$((jt_fails + 1)); fail "$message" "$detail" ;;
-    error) jt_fails=$((jt_fails + 1)); cannot "$message" "$detail" ;;
-    total) jt_total="$detail jobs in $message workflow files, $reusable calling a reusable workflow" ;;
-    *) jt_fails=$((jt_fails + 1)); cannot "job_timeout_check printed a record this section cannot read" "$verdict $message" ;;
-  esac
-done <<< "$jt_out"
-if [ "$jt_fails" -eq 0 ] && [ -z "$jt_missing" ] && [ "$jt_status" -eq 0 ] && [ -n "$jt_total" ]; then
-  pass "every CI job sets timeout-minutes: $jt_total"
-elif [ "$jt_fails" -eq 0 ] && [ -z "$jt_missing" ]; then
-  cannot "the job timeout check produced no verdict" "job_timeout_check exited $jt_status without a finding or its closing 'total' record. Nothing was checked, which is not a pass."
-fi
+JOB_TIMEOUT_OPTIONAL=(.github/workflows/*.yaml Adapters/github-actions/*.yaml)
+job_timeout_section "${JOB_TIMEOUT_FILES[@]}" -- "${JOB_TIMEOUT_OPTIONAL[@]}"
 
 # ==========================================================================
 # validation_result <checks> <failures> <unevaluated> — prints the result
