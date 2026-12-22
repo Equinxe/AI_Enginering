@@ -83,8 +83,10 @@
 # no effect on Stop, so being fast is this gate's only protection against
 # its own timeout. On the common path the hook therefore starts cat (lib.sh),
 # git status, date and git log, and nothing else: lib.sh is found without
-# dirname, git rev-parse runs only when git status fails (the same
-# decision: git status fails outside a work tree), the clock is bash's own,
+# dirname, git rev-parse runs in two cases only: when git status fails (the
+# same decision: git status fails outside a work tree), and, once, when
+# SESSION_STATE.md does not exist, to tell a project with no commit yet
+# (#589 item 2), so that path adds one process; the clock is bash's own,
 # the mtime and HEAD's time are read through lib.sh's by-name helpers, with
 # no subshell around them, and the loop guard is read only before the hook
 # says something.

@@ -966,12 +966,23 @@ ss_repo() {
   printf '%s' "$dir"
 }
 
-# ss_run <dir> <hook> [stdin]  — sets SS_OUT (stdout+stderr) and SS_RC.
+# SS_BOUND — the prefix that stops a hook run after 25 s, so that a run which
+# loops or stalls fails its check instead of the suite (CR-469-16, CR-479-03).
+# GNU timeout only (CR-479-04): `command -v timeout` alone can find Windows'
+# own timeout.exe, which takes no command. Without GNU timeout, no limit.
+SS_BOUND=()
+case "$(timeout --version 2>/dev/null)" in
+  *coreutils*) SS_BOUND=(timeout 25) ;;
+esac
+
+# ss_run <dir> <hook> [stdin [bounded]]  — sets SS_OUT (stdout+stderr) and
+# SS_RC. A fourth argument, any word, runs the hook under SS_BOUND.
 ss_run() {
-  local dir="$1" hook="$2" stdin="${3:-{\}}"
+  local dir="$1" hook="$2" stdin="${3:-{\}}" run=(bash)
+  [ -n "${4:-}" ] && run=(${SS_BOUND[@]+"${SS_BOUND[@]}"} bash)
   # XDG_CACHE_HOME: session-start.sh keeps its drift result in the user's
   # cache (WU-IAENG-359); a test run must never write there.
-  SS_OUT="$( (export CLAUDE_PROJECT_DIR="$dir" XDG_CACHE_HOME="$SSBASE/cache"; printf '%s' "$stdin" | bash "$hook") 2>&1 )"
+  SS_OUT="$( (export CLAUDE_PROJECT_DIR="$dir" XDG_CACHE_HOME="$SSBASE/cache"; printf '%s' "$stdin" | "${run[@]}" "$hook") 2>&1 )"
   SS_RC=$?
 }
 
@@ -1665,14 +1676,10 @@ ss_check_has  "contract (469): a CRLF stack file — its word printed (CR-469-10
 # four times that, far above the 20 s a bounded run stays under. The hook
 # runs under a 25 s limit (CR-469-16): with the bound removed, the 8 MB read
 # was not seen to finish in 400 s, so the case stalled the suite instead of
-# failing; the limit makes it fail in 25 s. Without timeout, as before.
+# failing; the limit (SS_BOUND) makes it fail in 25 s.
 { printf 'node'; head -c 8000000 /dev/zero | tr '\0' x; } > "$PAR469/.ia-engineering/stack"
 P469_T0=$SECONDS
-if command -v timeout >/dev/null 2>&1; then
-  SS_OUT="$(printf '{}' | CLAUDE_PROJECT_DIR="$PAR469" XDG_CACHE_HOME="$SSBASE/cache" timeout 25 bash "$SESSTART" 2>&1)"
-else
-  ss_run "$PAR469" "$SESSTART" ''
-fi
+ss_run "$PAR469" "$SESSTART" '' bounded
 P469_DT=$((SECONDS - P469_T0))
 TOTAL=$((TOTAL + 1))
 if [ "$P469_DT" -lt 20 ] && [[ $SS_OUT == *"followed by this project's stack, one of"* ]]; then
@@ -1727,12 +1734,13 @@ c469_installer_class() {  # <installer output>
 # c469_same <label> <framework root> [<its spelling> [<the project's spelling>]]
 # — the two answers, compared. The installer runs from the framework at
 # <framework root>; the hook runs from the project root, as Claude Code runs
-# it, with IAENG_FRAMEWORK and CLAUDE_PROJECT_DIR spelled as given.
+# it, with IAENG_FRAMEWORK and CLAUDE_PROJECT_DIR spelled as given, under
+# SS_BOUND: a parent walk that never ends fails here in 25 s (CR-479-03).
 c469_same() {
   local label="$1" fw="$2" spell="${3:-$2}" proj="${4:-$PAR469}" out hook inst
   out="$(cd "$PAR469" && bash "$fw/Adapters/scripts/setup-project-bootstrap.sh" node --dry-run 2>&1)"
   c469_installer_class "$out"; inst="$C469"
-  SS_OUT="$(cd "$PAR469" && printf '' | CLAUDE_PROJECT_DIR="$proj" IAENG_FRAMEWORK="$spell" XDG_CACHE_HOME="$SSBASE/cache" bash "$SESSTART" 2>&1)"
+  SS_OUT="$(cd "$PAR469" && printf '' | CLAUDE_PROJECT_DIR="$proj" IAENG_FRAMEWORK="$spell" XDG_CACHE_HOME="$SSBASE/cache" ${SS_BOUND[@]+"${SS_BOUND[@]}"} bash "$SESSTART" 2>&1)"
   c469_hook_class; hook="$C469"
   TOTAL=$((TOTAL + 1))
   if [ "$hook" = "$inst" ] && [ "$hook" != unknown ]; then
