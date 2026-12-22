@@ -43,6 +43,10 @@ esac
 BASE="${CLAUDE_PROJECT_DIR:-.}"
 ROOT=""
 iaeng_framework_root_to ROOT
+# The framework's path without its trailing slashes, so every path printed
+# from it reads <root>/Templates/..., never <root>//Templates/... (#589). A
+# root, / or a drive's C:/, keeps its slash: without it, it names another place.
+while [[ $ROOT == ?*/ && $ROOT != *:/ ]]; do ROOT="${ROOT%/}"; done
 STATE="$BASE/.ia-engineering/SESSION_STATE.md"
 # The state file, tested once for items 1 and 2 (#589, CR-469-13): file, a
 # regular file that can be read (through a link too); none, no entry at all;
@@ -330,9 +334,9 @@ ss_contract_absent() {
   fi
   # Claude Code loads a CLAUDE.local.md, and the framework holds it personal,
   # never the contract (Templates/PROJECT_CLAUDE.md): the line says both (#589).
-  loaded="so no contract of this project is loaded in this session or in its subagents"
-  [ -f "$BASE/CLAUDE.local.md" ] && loaded="and its CLAUDE.local.md, which Claude Code loads, is personal and not the contract"
-  local warn="  1. WARNING: no project contract. This project has no CLAUDE.md, no .claude/CLAUDE.md and no AGENTS.md, $loaded, and $landed commit(s), merges not counted, have landed since the adoption commit (the first that added .ia-engineering/stack). Write the contract first$after."
+  loaded=", so no contract of this project is loaded in this session or in its subagents"
+  [ -f "$BASE/CLAUDE.local.md" ] && loaded=" (its CLAUDE.local.md, which Claude Code loads, is personal, not the contract)"
+  local warn="  1. WARNING: no project contract. This project has no CLAUDE.md, no .claude/CLAUDE.md and no AGENTS.md$loaded, and $landed commit(s), merges not counted, have landed since the adoption commit (the first that added .ia-engineering/stack). Write the contract first$after."
   if [ "$fw" = outside ]; then
     echo "$warn The framework is not in a directory of its own inside this project, so setup-project-bootstrap.sh writes no contract here (it exits 1): the DevOps Engineer writes CLAUDE.md from $r/Templates/PROJECT_CLAUDE.md ($r/Workflows/ONBOARDING.md Step 1 item 2)."
     return
@@ -532,9 +536,9 @@ else
       '## No commits yet on '*)
         SS_WHEN="This project has no commit yet, and the command this line gives refuses before the first commit, so do not create it now. The installation writes it (setup-project-bootstrap.sh); otherwise it comes after the adoption commit"
         [ "$SS_CONTRACT" -eq 0 ] && SS_WHEN="$SS_WHEN, once the contract, item 1, exists"
-        echo "  2. .ia-engineering/SESSION_STATE.md does not exist. $SS_WHEN: then, from the project root, run $A_CMD_WORD, which writes the Template block of ${ROOT%/}/Templates/SESSION_STATE.md with today's date; it is gitignored and refused by the pre-commit hook." ;;
+        echo "  2. .ia-engineering/SESSION_STATE.md does not exist. $SS_WHEN: then, from the project root, run $A_CMD_WORD, which writes the Template block of $ROOT/Templates/SESSION_STATE.md with today's date; it is gitignored and refused by the pre-commit hook." ;;
       *)
-        echo "  2. .ia-engineering/SESSION_STATE.md does not exist. $SS_WHEN: from the project root, run $A_CMD_WORD, which writes the Template block of ${ROOT%/}/Templates/SESSION_STATE.md with today's date (after the project's first commit); it is gitignored and refused by the pre-commit hook." ;;
+        echo "  2. .ia-engineering/SESSION_STATE.md does not exist. $SS_WHEN: from the project root, run $A_CMD_WORD, which writes the Template block of $ROOT/Templates/SESSION_STATE.md with today's date (after the project's first commit); it is gitignored and refused by the pre-commit hook." ;;
     esac
   else
     echo "  2. .ia-engineering/SESSION_STATE.md does not exist and the framework's template was not found (looked for Core/AGENT_CONDUCT.md at ., ia-engineering/, \$IAENG_FRAMEWORK)."

@@ -1711,6 +1711,18 @@ c482_state_other() {
 mkdir "$PAR469/.ia-engineering/SESSION_STATE.md"
 c482_state_other "a directory"
 rmdir "$PAR469/.ia-engineering/SESSION_STATE.md"
+# A regular state file this session cannot read (CR-482-01): the -r half of
+# the guard. Where chmod 000 still leaves it readable (Windows, or root), the
+# case cannot be built here; CI on Linux runs unprivileged and builds it.
+printf '_Last updated: 22 December 2026_\n' > "$PAR469/.ia-engineering/SESSION_STATE.md"
+chmod 000 "$PAR469/.ia-engineering/SESSION_STATE.md"
+if [ -r "$PAR469/.ia-engineering/SESSION_STATE.md" ]; then
+  c469_na "contract (482): state path a file that cannot be read (CR-482-01)" "chmod 000 leaves it readable here (Windows, or root)"
+else
+  c482_state_other "a file that cannot be read"
+fi
+chmod 600 "$PAR469/.ia-engineering/SESSION_STATE.md"
+rm -f "$PAR469/.ia-engineering/SESSION_STATE.md"
 if ln -s nowhere "$PAR469/.ia-engineering/SESSION_STATE.md" 2>/dev/null && [ -L "$PAR469/.ia-engineering/SESSION_STATE.md" ]; then
   c482_state_other "a dangling link"
 else
@@ -1721,7 +1733,7 @@ rm -f "$PAR469/.ia-engineering/SESSION_STATE.md"
 # never the contract, so item 1 says both and still asks for the contract.
 echo '# L' > "$PAR469/CLAUDE.local.md"
 ss_run "$PAR469" "$SESSTART" ''
-ss_check_has  "contract (482): CLAUDE.local.md alone — said loaded and personal (#589)" yes "no AGENTS.md, and its CLAUDE.local.md, which Claude Code loads, is personal and not the contract, and"
+ss_check_has  "contract (482): CLAUDE.local.md alone — said loaded and personal (#589)" yes "no AGENTS.md (its CLAUDE.local.md, which Claude Code loads, is personal, not the contract), and"
 ss_check_has  "contract (482): CLAUDE.local.md alone — not said unloaded (#589)" no "so no contract of this project is loaded"
 ss_check_has  "contract (482): CLAUDE.local.md alone — the contract still asked for (#589)" yes "Write the contract first"
 rm -f "$PAR469/CLAUDE.local.md"
@@ -1801,6 +1813,11 @@ ss_check_has  "contract (469): a trailing slash — the command printed clean (C
 ss_check_has  "contract (482): a trailing slash — the state file's command printed clean (#589)" yes "run ./ia-engineering/Adapters/scripts/create-session-state.sh, which"
 ss_check_has  "contract (482): a trailing slash — no doubled slash in the state file's command (#589)" no "//Adapters/scripts/create-session-state.sh"
 ss_check_has  "contract (482): a trailing slash — no doubled slash in the template's path (#589)" no "//Templates/SESSION_STATE.md"
+ss_check_has  "contract (482): a trailing slash — no doubled slash in the drift check's command (CR-482-02)" no "//Adapters/scripts/check-framework-drift.sh"
+ss_check_has  "contract (482): a trailing slash — no doubled slash in the onboarding path (CR-482-02)" no "//Workflows/ONBOARDING.md"
+c469_same "contract (482): hook = installer — framework outside, with a trailing slash (CR-482-02)" "$FWOUT469" "$FWOUT469/"
+ss_check_has  "contract (482): framework outside, a trailing slash — no doubled slash in the template's path (CR-482-02)" no "//Templates/PROJECT_CLAUDE.md"
+ss_check_has  "contract (482): framework outside, a trailing slash — the template's path printed clean (CR-482-02)" yes "fwout469/Templates/PROJECT_CLAUDE.md"
 c469_same "contract (469): hook = installer — the project spelled <project>/. (CR-469-01)" "$P469_FW" "$P469_FW" "$PAR469/."
 if command -v cygpath >/dev/null 2>&1; then
   c469_same "contract (469): hook = installer — project C:\\..., framework C:/... (CR-469-01)" "$P469_FW" "$(cygpath -m "$P469_FW")" "$(cygpath -w "$PAR469")"
