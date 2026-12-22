@@ -64,6 +64,10 @@ jobs:
   independent-review:
     name: Independent Review
     runs-on: ubuntu-latest
+    # A hang fails in minutes, not at GitHub's 360-minute default (#604).
+    # Conservative: no run of this template is measured here, and a review
+    # runs as long as the model takes. It also caps a run's API spend (WU-IAENG-481).
+    timeout-minutes: 30
     # Draft PRs are not reviewed: the author has said the work is not ready.
     #
     # FORK PULL REQUESTS GET NO SECRET, by GitHub's design — a `pull_request`

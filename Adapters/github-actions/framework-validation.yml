@@ -58,6 +58,9 @@ jobs:
   framework-validation:
     name: Framework Validation
     runs-on: ubuntu-latest
+    # A hang fails in minutes, not at GitHub's 360-minute default (#604).
+    # 3x the longest successful job measured (11 s), at least 10 (WU-IAENG-481).
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:

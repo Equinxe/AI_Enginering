@@ -17943,6 +17943,74 @@ expect_line "data-policy: REFUSED  merged.md:1"
 expect_output_absent "$N474"
 cd "$HERE" || exit 1
 
+# ---------------- every CI job sets timeout-minutes (WU-IAENG-481, #604) ----
+#
+# A job with no timeout-minutes runs to GitHub's 360-minute default: the PR
+# Checks job hung for 46 minutes on 22 Dec 2026. validate-framework.sh section
+# 25 refuses a job without one. These cases run its REAL job_timeout_check,
+# and its JOB_TIMEOUT_FILES line, extracted as the section 24 functions are
+# above: green on the framework's own workflow files, red on a copy of
+# pr-validation.yml with one job's timeout removed, and on fixtures for each
+# shape the section header names.
+
+section "validate-framework.sh — every CI job sets timeout-minutes (WU-IAENG-481, #604)"
+
+JT481_HARNESS="$WORK/job-timeout-harness.sh"
+{
+  echo 'set -uo pipefail'
+  sed -n '/^job_timeout_check() {/,/^}/p' "$SCRIPTS/validate-framework.sh"
+  sed -n '/^JOB_TIMEOUT_FILES=(/p' "$SCRIPTS/validate-framework.sh"
+  cat <<'HARNESS'
+case "${1-}" in
+  real) cd "$2" || exit 2; job_timeout_check "${JOB_TIMEOUT_FILES[@]}" ;;
+  *) job_timeout_check "$@" ;;
+esac
+HARNESS
+} > "$JT481_HARNESS"
+JT481="$WORK/jt481"
+mkdir -p "$JT481"
+JT481_ROOT="$(cd "$SCRIPTS/../.." && pwd)"
+
+expect 0 "job_timeout_check: every job of the framework's workflow files sets timeout-minutes" -- bash "$JT481_HARNESS" real "$JT481_ROOT"
+expect_output "total"
+
+awk '/^    timeout-minutes: / && !d { d = 1; next } { print }' "$JT481_ROOT/Adapters/github-actions/pr-validation.yml" > "$JT481/pr-validation.yml"
+expect 1 "job_timeout_check: pr-validation.yml with one job's timeout removed is refused" -- bash "$JT481_HARNESS" "$JT481/pr-validation.yml"
+expect_output "pr-validation.yml:163: job checks sets no timeout-minutes"
+
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' > "$JT481/none.yml"
+expect 1 "job_timeout_check: a job with no timeout-minutes is refused" -- bash "$JT481_HARNESS" "$JT481/none.yml"
+expect_output "none.yml:3: job a sets no timeout-minutes"
+
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n        timeout-minutes: 5\n' > "$JT481/step-only.yml"
+expect 1 "job_timeout_check: a step's own timeout does not count for its job" -- bash "$JT481_HARNESS" "$JT481/step-only.yml"
+expect_output "job a sets no timeout-minutes"
+
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ inputs.t }}\n' > "$JT481/expr.yml"
+expect 1 "job_timeout_check: an expression value is refused" -- bash "$JT481_HARNESS" "$JT481/expr.yml"
+expect_output "not a whole number of minutes"
+
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: 0\n' > "$JT481/zero.yml"
+expect 1 "job_timeout_check: a value of 0 is refused" -- bash "$JT481_HARNESS" "$JT481/zero.yml"
+
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n  b:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n' > "$JT481/second.yml"
+expect 1 "job_timeout_check: the next job's timeout does not count for the job before it" -- bash "$JT481_HARNESS" "$JT481/second.yml"
+expect_output "second.yml:3: job a sets no timeout-minutes"
+
+printf 'on: push\r\njobs:\r\n  a:\r\n    runs-on: ubuntu-latest\r\n    timeout-minutes: 10 # measured\r\n  b:\r\n    uses: ./.github/workflows/r.yml\r\n' > "$JT481/crlf-reusable.yml"
+expect 0 "job_timeout_check: a CRLF file with a commented timeout and a reusable-workflow job passes" -- bash "$JT481_HARNESS" "$JT481/crlf-reusable.yml"
+expect_line "$(printf 'total\t1\t2\t1')"
+
+printf 'name: none\non: push\n' > "$JT481/nojobs.yml"
+expect 2 "job_timeout_check: a file with no jobs: key is not evaluated" -- bash "$JT481_HARNESS" "$JT481/nojobs.yml"
+expect_output "no column-0 jobs: key was found"
+
+printf 'on: push\njobs:\n  "a":\n    runs-on: ubuntu-latest\n' > "$JT481/quoted.yml"
+expect 2 "job_timeout_check: a file with no job it can read is not evaluated" -- bash "$JT481_HARNESS" "$JT481/quoted.yml"
+expect_output "no job was found under jobs:"
+
+expect 2 "job_timeout_check: no file given is not evaluated" -- bash "$JT481_HARNESS"
+
 # --------------------------------------------------------------- verdict ----
 
 cd "$HERE" || exit 1

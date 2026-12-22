@@ -2977,6 +2977,128 @@ GREP_OPERAND_ROOTS=(Adapters/git-hooks Adapters/scripts Adapters/ai-runtimes)
 grep_operand_section "$GREP_OPERAND_ALLOW" "${GREP_OPERAND_ROOTS[@]}"
 
 # ==========================================================================
+section "25. Every CI job sets timeout-minutes"
+# ==========================================================================
+# A job with no timeout-minutes runs until GitHub's default of 360 minutes,
+# and every one of them is billed. On 22 Dec 2026 the PR Checks job hung
+# three times, once with its shellcheck step in progress for 46 minutes
+# (issue #604). WU-IAENG-481 gave every job a timeout chosen from measured
+# durations; this section keeps a new job from arriving without one, in this
+# repository's workflows and in the ones installed in an adopting project.
+#
+# What it reads, at the indentation GitHub's own examples use: the column-0
+# key jobs:, each job as a two-space-indented key under it, and the job's
+# four-space-indented timeout-minutes:, whose value must be a whole number
+# of minutes (a ${{ }} expression is refused: its value cannot be read
+# here). A job that calls a reusable workflow (four-space uses:) cannot set
+# timeout-minutes, so it is counted apart and not refused. A step's own
+# timeout-minutes is deeper and does not count for its job.
+#
+# What it does not read: a quoted job key, a flow-style jobs: { ... }, and
+# indentation other than two spaces per level. A file whose jobs: is never
+# found, or under which no job is found, is not evaluated rather than passed
+# (convention rule 1); the passing line names the files and jobs read
+# (rule 3).
+#
+# job_timeout_check <file>... — prints "fail<TAB>file:line: ...<TAB>remedy"
+# per job without a usable timeout, "error<TAB>message<TAB>detail" per file
+# it could not evaluate, and a closing "total<TAB>files<TAB>jobs<TAB>reusable".
+# Exits 0 nothing found, 1 a finding, 2 not evaluated. Self-contained,
+# because Adapters/scripts/tests/run.sh extracts and runs it.
+job_timeout_check() {
+  if [ "$#" -eq 0 ]; then
+    printf 'error\tno workflow file was given to read\tNothing was read, which is not a pass.\n'
+    return 2
+  fi
+  awk '
+    function close_job() {
+      if (job != "") {
+        jobs++
+        if (reusable) {
+          reused++
+        } else if (!has_t) {
+          fails++
+          printf "fail\t%s:%d: job %s sets no timeout-minutes\tWithout it a hang runs to GitHub'"'"'s 360-minute default and every minute is billed (#604). Add a job-level timeout-minutes: about 3x the longest successful run of the job, rounded up to 5, at least 10 (WU-IAENG-481).\n", fname, jline, job
+        } else if (tval !~ /^[1-9][0-9]*$/) {
+          fails++
+          printf "fail\t%s:%d: job %s: timeout-minutes is \"%s\", not a whole number of minutes\tWrite the number itself: an expression cannot be read here, and a value of 0 or none is no timeout.\n", fname, tline, job, tval
+        }
+      }
+      job = ""; has_t = 0; tval = ""; reusable = 0
+    }
+    function end_file() {
+      close_job()
+      if (fname == "") return
+      if (!seen) {
+        errors++
+        printf "error\t%s: no column-0 jobs: key was found\tThe file was read and no job was found in it, which is not a pass. If it is a workflow, its jobs: key is outside what this section reads (its header).\n", fname
+      } else if (fjobs == 0) {
+        errors++
+        printf "error\t%s: no job was found under jobs:\tA job is a two-space-indented key under jobs:. None was read, which is not a pass.\n", fname
+      }
+    }
+    FNR == 1 { end_file(); fname = FILENAME; files++; injobs = 0; seen = 0; fjobs = 0 }
+    { sub(/\r$/, "") }
+    /^jobs:[ ]*(#.*)?$/ { injobs = 1; seen = 1; next }
+    /^[^ #]/ { close_job(); injobs = 0; next }
+    !injobs { next }
+    /^  [A-Za-z_][A-Za-z0-9_-]*:[ ]*(#.*)?$/ {
+      close_job()
+      job = $0; sub(/^  /, "", job); sub(/:.*/, "", job)
+      jline = FNR; fjobs++
+      next
+    }
+    job != "" && /^    timeout-minutes:/ {
+      has_t = 1; tline = FNR
+      tval = $0
+      sub(/^    timeout-minutes:[ ]*/, "", tval)
+      sub(/[ ]*#.*$/, "", tval)
+      sub(/[ ]+$/, "", tval)
+      next
+    }
+    job != "" && /^    uses:/ { reusable = 1 }
+    END {
+      end_file()
+      printf "total\t%d\t%d\t%d\n", files, jobs, reused
+      exit (errors ? 2 : (fails ? 1 : 0))
+    }
+  ' "$@"
+}
+
+# The workflow files the section reads: this repository's own, the ones
+# install.sh copies into an adopting project, and the review bot it documents.
+# Adapters/scripts/tests/run.sh reads this line.
+JOB_TIMEOUT_FILES=(.github/workflows/*.yml Adapters/github-actions/*.yml Adapters/ai-runtimes/claude-code/review-bot.yml)
+jt_present=()
+jt_missing=""
+for f in "${JOB_TIMEOUT_FILES[@]}"; do
+  if [ -f "$f" ]; then jt_present+=("$f"); else jt_missing="$jt_missing$f; "; fi
+done
+[ -z "$jt_missing" ] || cannot "workflow files to read do not exist: $jt_missing" "A glob that matched nothing is left as its pattern. If these files moved, update JOB_TIMEOUT_FILES."
+if [ "${#jt_present[@]}" -eq 0 ]; then
+  jt_out="$(job_timeout_check)"
+else
+  jt_out="$(job_timeout_check "${jt_present[@]}")"
+fi
+jt_status=$?
+jt_total=""
+jt_fails=0
+while IFS=$'\t' read -r verdict message detail reusable; do
+  case "$verdict" in
+    "") ;;
+    fail) jt_fails=$((jt_fails + 1)); fail "$message" "$detail" ;;
+    error) jt_fails=$((jt_fails + 1)); cannot "$message" "$detail" ;;
+    total) jt_total="$detail jobs in $message workflow files, $reusable calling a reusable workflow" ;;
+    *) jt_fails=$((jt_fails + 1)); cannot "job_timeout_check printed a record this section cannot read" "$verdict $message" ;;
+  esac
+done <<< "$jt_out"
+if [ "$jt_fails" -eq 0 ] && [ -z "$jt_missing" ] && [ "$jt_status" -eq 0 ] && [ -n "$jt_total" ]; then
+  pass "every CI job sets timeout-minutes: $jt_total"
+elif [ "$jt_fails" -eq 0 ] && [ -z "$jt_missing" ]; then
+  cannot "the job timeout check produced no verdict" "job_timeout_check exited $jt_status without a finding or its closing 'total' record. Nothing was checked, which is not a pass."
+fi
+
+# ==========================================================================
 # validation_result <checks> <failures> <unevaluated> — prints the result
 # and returns the run's exit code: 0 every check passed, 1 a check found
 # something, 2 at least one check could not be evaluated (the exit codes in
