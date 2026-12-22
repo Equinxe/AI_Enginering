@@ -43,7 +43,22 @@ esac
 BASE="${CLAUDE_PROJECT_DIR:-.}"
 ROOT=""
 iaeng_framework_root_to ROOT
+# The framework's path without its trailing slashes, so every path printed
+# from it reads <root>/Templates/..., never <root>//Templates/... (#589). A
+# root, / or a drive's C:/, keeps its slash: without it, it names another place.
+while [[ $ROOT == ?*/ && $ROOT != *:/ ]]; do ROOT="${ROOT%/}"; done
 STATE="$BASE/.ia-engineering/SESSION_STATE.md"
+# The state file, tested once for items 1 and 2 (#589, CR-469-13): file, a
+# regular file that can be read (through a link too); none, no entry at all;
+# other, an entry that is neither, a dangling link, a directory, or a file
+# that cannot be read. create-session-state.sh refuses wherever an entry
+# exists, so item 1 reads "other" as existing, and item 2 says what it is.
+SS_STATE="none"
+if [ -f "$STATE" ] && [ -r "$STATE" ]; then
+  SS_STATE="file"
+elif [ -e "$STATE" ] || [ -L "$STATE" ]; then
+  SS_STATE="other"
+fi
 
 # The event (WU-IAENG-452). lib.sh has read the payload; its "source" is
 # matched in the shell, no process. A JSON string cannot hold an unescaped
@@ -232,25 +247,57 @@ ss_below() {
     fi
   done
 }
+# ss_fw — the framework's place, decided once for items 1 and 2. SS_FW is
+# inside, as the installer's FW_REL says, when the framework's directory lies
+# below the project's, both resolved (SS_FW_REL: its path from the project
+# root); outside when both resolve and it does not; unknown when either
+# cannot be entered. SS_FW_DIR is the framework's resolved directory, and
+# SS_FW_SAME is 1 when that is the project's own. No process.
+SS_FW=""
+ss_fw() {
+  local base_dir
+  [ -n "$SS_FW" ] && return 0
+  SS_FW=unknown; SS_FW_REL=""; SS_FW_DIR=""; SS_FW_SAME=0
+  ss_dir "$BASE" || return 0
+  base_dir="$SS_DIR"
+  ss_dir "$ROOT" || return 0
+  SS_FW_DIR="$SS_DIR"; SS_FW=outside
+  case "$SS_FW_DIR" in
+    "${base_dir%/}"/?*) SS_FW_REL="${SS_FW_DIR#"${base_dir%/}"/}"; SS_FW=inside ;;
+    *) ss_below "$SS_FW_DIR" "$base_dir" && { SS_FW_REL="$SS_REL"; SS_FW=inside; } ;;
+  esac
+  [ "$SS_FW" = outside ] && [ "$SS_FW_DIR" -ef "$base_dir" ] && SS_FW_SAME=1
+  return 0
+}
+# a_fw_cmd <path below the framework> — A_CMD_WORD is that framework file as
+# one shell word that runs as printed from the project root, built from the
+# framework's resolved path as item 1's command is (#589): a trailing slash
+# in IAENG_FRAMEWORK no longer prints a doubled one, and /c/... against
+# C:/... still gives the path from the project root. The path as given
+# (a_cmd) where the framework cannot be resolved.
+a_fw_cmd() {
+  ss_fw
+  if [ "$SS_FW" = inside ]; then
+    a_word "./$SS_FW_REL/$1"
+  elif [ "$SS_FW_SAME" -eq 1 ]; then
+    a_word "./$1"
+  elif [ -n "$SS_FW_DIR" ]; then
+    a_word "${SS_FW_DIR%/}/$1"
+  else
+    a_cmd "$ROOT/$1"
+    return 0
+  fi
+  A_CMD_WORD="$A_WORD"
+}
 # ss_contract_absent — item 1 when the project has no CLAUDE.md in either
 # place and the framework's template is found. Prints fixed text, a count,
 # the framework's path, and at most one stack word, the recorded one, and
-# only when it is, whole, one of SS_STACKS. The framework is inside the
-# project, as the installer's FW_REL says, when its directory lies below the
-# project's, both resolved; outside when both resolve and it does not; and
-# not known when either cannot be entered, where the line stays neutral.
+# only when it is, whole, one of SS_STACKS. Where the framework's place is
+# unknown (ss_fw), the line stays neutral.
 ss_contract_absent() {
-  local fw_rel="" fw=unknown base_dir agents=0 found spec stack="" r cmd landed after made only made_too
-  if ss_dir "$BASE"; then
-    base_dir="$SS_DIR"
-    if ss_dir "$ROOT"; then
-      fw=outside
-      case "$SS_DIR" in
-        "${base_dir%/}"/?*) fw_rel="${SS_DIR#"${base_dir%/}"/}"; fw=inside ;;
-        *) ss_below "$SS_DIR" "$base_dir" && { fw_rel="$SS_REL"; fw=inside; } ;;
-      esac
-    fi
-  fi
+  local fw_rel fw agents=0 found spec stack="" r cmd landed after made only made_too loaded
+  ss_fw
+  fw="$SS_FW"; fw_rel="$SS_FW_REL"
   if ss_ci "$BASE" AGENTS.md || ss_ci "$BASE/.claude" AGENTS.md; then
     agents=1
   elif [ -n "$GS_OUT" ]; then
@@ -268,7 +315,7 @@ ss_contract_absent() {
   made="a minimal CLAUDE.md, then .ia-engineering/SESSION_STATE.md"
   only="those two"
   made_too="CLAUDE.md and the state file"
-  if [ -e "$STATE" ] || [ -L "$STATE" ]; then
+  if [ "$SS_STATE" != none ]; then
     after=""
     made="a minimal CLAUDE.md (the state file exists and is left as it is)"
     only="that file"
@@ -285,7 +332,11 @@ ss_contract_absent() {
     echo "  1. CLAUDE.md does not exist yet. The DevOps Engineer writes it from $ROOT/Templates/PROJECT_CLAUDE.md after the adoption commit ($ROOT/Workflows/ONBOARDING.md Step 1 item 2): from the Project Charter and the Stack Decision ADR in a new project, from the project's code, its existing documents and the Director in an existing one."
     return
   fi
-  local warn="  1. WARNING: no project contract. This project has no CLAUDE.md, no .claude/CLAUDE.md and no AGENTS.md, so no contract of this project is loaded in this session or in its subagents, and $landed commit(s), merges not counted, have landed since the adoption commit (the first that added .ia-engineering/stack). Write the contract first$after."
+  # Claude Code loads a CLAUDE.local.md, and the framework holds it personal,
+  # never the contract (Templates/PROJECT_CLAUDE.md): the line says both (#589).
+  loaded=", so no contract of this project is loaded in this session or in its subagents"
+  [ -f "$BASE/CLAUDE.local.md" ] && loaded=" (its CLAUDE.local.md, which Claude Code loads, is personal, not the contract)"
+  local warn="  1. WARNING: no project contract. This project has no CLAUDE.md, no .claude/CLAUDE.md and no AGENTS.md$loaded, and $landed commit(s), merges not counted, have landed since the adoption commit (the first that added .ia-engineering/stack). Write the contract first$after."
   if [ "$fw" = outside ]; then
     echo "$warn The framework is not in a directory of its own inside this project, so setup-project-bootstrap.sh writes no contract here (it exits 1): the DevOps Engineer writes CLAUDE.md from $r/Templates/PROJECT_CLAUDE.md ($r/Workflows/ONBOARDING.md Step 1 item 2)."
     return
@@ -325,7 +376,7 @@ else
   echo "  1. CLAUDE.md does not exist yet and the framework's template was not found (looked for Core/AGENT_CONDUCT.md at ., ia-engineering/, \$IAENG_FRAMEWORK)."
 fi
 
-if [ -f "$STATE" ]; then
+if [ "$SS_STATE" = file ]; then
   echo "  2. .ia-engineering/SESSION_STATE.md — where things actually stand. Never committed."
   # One awk reads the file once (WU-IAENG-452), where a grep, a sed and two
   # awk read it before: the first "_Last updated:" line, tagged L, then the
@@ -463,9 +514,11 @@ if [ -f "$STATE" ]; then
   # (22 October 2026): it is the agent's memory of what was done, and the
   # one file allowed to grow long and keep its history. The 15,000-character
   # warning that stood here (WU-IAENG-287) was removed by WU-IAENG-368.
+elif [ "$SS_STATE" = other ]; then
+  echo "  2. .ia-engineering/SESSION_STATE.md exists but is not a readable file (a dangling link, a directory, or a file this session cannot read), so it is not read here and create-session-state.sh will not write over it: make it a readable file, or move it aside and create it again."
 else
   if [ -n "$ROOT" ] && [ -f "$ROOT/Templates/SESSION_STATE.md" ]; then
-    a_cmd "$ROOT/Adapters/scripts/create-session-state.sh"
+    a_fw_cmd Adapters/scripts/create-session-state.sh
     # One order, contract first (WU-IAENG-469, #560): with no contract, this
     # line came back after every compaction asking for the state file
     # "before any other action", against the Director's order.
