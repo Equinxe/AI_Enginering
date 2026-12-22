@@ -24,7 +24,7 @@ Measured on 9 September 2026 at `develop` `c7a4a00`. Re-measure with the command
 
 ## What a Main Agent session reads before acting
 
-`Core/AGENT_CONDUCT.md` (Read First) names `CLAUDE.md`, the Session State, and the Brief. In practice the Main Agent also reads its own conduct and the orchestration protocol, and the session-start hook injects a summary.
+`Core/AGENT_CONDUCT.md` (Read First) names this document first, then `CLAUDE.md`, the Session State and the Brief. The Main Agent reads its own conduct in full at the start of a session and after every compaction (`Core/MAIN_AGENT_CONDUCT.md`, Re-reading This Conduct); it also reads the orchestration protocol, and the session-start hook injects a summary.
 
 ```bash
 wc -c CLAUDE.md .ia-engineering/SESSION_STATE.md Core/MAIN_AGENT_CONDUCT.md Core/ORCHESTRATION.md
@@ -94,7 +94,7 @@ Prompt caching changes what a block **costs**. It does not change what a block *
 
 2. **Findings first, and state a length budget in the Brief.** A dispatched Employee's reply is cut at a fixed length in transit — observed, and recorded in `Governance/DISPATCH_IN_PRACTICE.md`. A three-part report loses its third part, which is where the findings were.
 
-3. **Do not read what you will not use.** "Read everything under `Core/`" is 114,432 characters, ≈28 k tokens (`wc -c Core/*.md`). Read First names five things; the others are read when a Work Unit needs them.
+3. **Do not read what you will not use.** "Read everything under `Core/`" is 163,904 characters, ≈41 k tokens (measured 22 Dec 2026) (`wc -c Core/*.md`). Read First names five things; the others are read when a Work Unit needs them.
 
    That figure was first written here as "≈40 k" from memory, in the document whose opening rule is to measure. The command caught it before the commit did. Every number in this file now carries the command that produced it for exactly that reason.
 

@@ -129,4 +129,4 @@ v0.0.17 — Premier déploiement
 
 What the framework's first deployment on a real project taught: a new project installs in one command and gets its contract and state file at installation, the installed CI is green and costs about a fifth of what it did, the conduct is re-read after every compaction, the Director's decisions have one versioned log, every Employee caps its own context and a generic dispatch is refused. See `CHANGELOG.md` and `Governance/VERSIONING_POLICY.md`.
 
-Next: not named yet. The Director names the next milestone.
+Next: **Économie**, targeting v0.0.18.
