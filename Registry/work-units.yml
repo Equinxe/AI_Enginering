@@ -2102,3 +2102,8 @@ work_units:
     title: "Documentation follow-ups of v0.0.17 (#589) - the 87 registry titles holding ' #' in Registry/work-units.yml quoted so YAML no longer reads the rest as a comment, each read back to its exact text with PyYAML; the hooks README and claude-code TROUBLESHOOTING entry D say the dispatch guard covers the Agent and Task tool only, not a skill with context: fork, a background session or claude -p; Governance TROUBLESHOOTING entry Y says git submodule update --remote also needs protocol.file.allow=always after adding from a local clone; the Core/CONTEXT_BUDGET.md Read First paragraph and rule 3 size updated as the Director approved; the next milestone named Économie in VERSION.md, CLAUDE.md, README.md and the registry"
     milestone: Économie
     delivers: Registry/work-units.yml, Adapters/ai-runtimes/claude-code/hooks/README.md, Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md, Governance/TROUBLESHOOTING.md, changelog.d/WU-IAENG-480.md, Core/CONTEXT_BUDGET.md, VERSION.md, CLAUDE.md, README.md
+  - id: WU-IAENG-483
+    employee: Technical Writer
+    title: "The documents agree that the installer keeps writing the state file where it writes no CLAUDE.md (#589 item 1, Director decision 22 December 2026) - Templates/SESSION_STATE.md, Workflows/ONBOARDING.md, Adapters/README.md and the hooks README state the exception to the order contract first; no script or hook changed"
+    milestone: Économie
+    delivers: Registry/work-units.yml, Templates/SESSION_STATE.md, Workflows/ONBOARDING.md, Adapters/README.md, Workflows/PROJECT_BOOTSTRAP.md, README.md, Adapters/ai-runtimes/claude-code/hooks/README.md, changelog.d/WU-IAENG-483.md

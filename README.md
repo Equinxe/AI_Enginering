@@ -408,7 +408,7 @@ Blocked On section shaped as the template's placeholder, one bracketed text,
 as not filled in, rather than copying it as the step to take, and shows its
 first line. This file is the project's dated operational state,
 read right after `CLAUDE.md` on every resume, and never committed (the install
-gitignores it). Create it **after** those two commits, not before: the session-start
+gitignores it). Create it **after** those two commits, not before (the installer, `setup-project-bootstrap.sh`, is the exception: it writes the file also where it writes no `CLAUDE.md`, so the session state is never lost): the session-start
 hook compares the file's modification time with the latest commit, so a file
 that predates the first commit is reported as "1 commit(s) behind" on the very
 first session. In an existing repository, create it once `git pull --ff-only`
