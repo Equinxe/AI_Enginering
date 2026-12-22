@@ -2,7 +2,7 @@
 
 - `Registry/work-units.yml`: the 87 unquoted `title:` values that held ` #`, which YAML reads as the start of a comment, are quoted in double quotes, with no character of the text changed. A YAML reader no longer cuts them at the first ` #`; each one reads back to its exact text and the file parses (#589, WU-IAENG-480)
 
-### Documentation
+### Changed
 
 - `Adapters/ai-runtimes/claude-code/hooks/README.md`, Generic Dispatch Guard, and `Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md`, entry D, say that `block-generic-dispatch.sh` covers the `Agent` and `Task` tool only: a skill with `context: fork`, a background session and `claude -p` do not go through it (#589, WU-IAENG-480)
 - `Governance/TROUBLESHOOTING.md`, entry Y: after adding from a local clone, `git submodule update --remote` also needs `-c protocol.file.allow=always`, because git runs its fetch on behalf of the project. A `git fetch` run by hand inside the submodule does not need it (#589, WU-IAENG-480)
