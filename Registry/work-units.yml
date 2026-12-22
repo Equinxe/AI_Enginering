@@ -2014,3 +2014,9 @@ work_units:
     title: Correct the v0.0.16 release notes before publication (Workflows/RELEASE.md Step 4, minor-defect route, Pull Request to release/v0.0.16, Director decision of 2 Dec 2026) - the WU-IAENG-436 Added entry no longer says that README and ONBOARDING call an adopting project's first release unrehearsed, a sentence WU-IAENG-447 removed from them (Code Reviewer, PR 549, Minor 1); Upgrading from v0.0.15 item 6 says not to act on the uncommitted framework pin that the drift check reports there, since item 9 commits it (QA acceptance, DEF-IAENG-v0.0.16-01); Known issues gain the settings.json reported customized after an unedited upgrade (#551)
     milestone: Usage
     delivers: CHANGELOG.md, Registry/work-units.yml
+
+  - id: WU-IAENG-478
+    employee: DevOps Engineer
+    title: "This repository runs on the framework tier defaults (Director decision of 22 Dec 2026, replacing the 5 Oct 2026 all-Opus choice) - .ia-engineering/tier-map map= returns to strategic=opus, standard=sonnet, lightweight=haiku, frontier=fable, the comment records the decision; the generator defaults are unchanged; .claude/agents/ is not regenerated here (the Main Agent does it after the merge)"
+    milestone: TBD
+    delivers: .ia-engineering/tier-map, changelog.d/WU-IAENG-478.md, Registry/work-units.yml
