@@ -25,7 +25,12 @@
 #     framework's own submodule (run it from the project root);
 #   - a project with no commit yet: a state file older than HEAD is reported
 #     "N commit(s) behind" on the first session, and the adoption commit is
-#     what makes HEAD exist (Workflows/PROJECT_BOOTSTRAP.md Step 4 item 5);
+#     what makes HEAD exist (Workflows/PROJECT_BOOTSTRAP.md Step 4 item 5).
+#     Not under --at-install, which setup-project-bootstrap.sh passes: the
+#     installation runs before the adoption commit, and a project that waited
+#     for that commit worked for days with no state file at all (issue #560,
+#     WU-IAENG-468). The first session after the commit then says the file is
+#     behind, which is true: it is filled in then;
 #   - an existing .ia-engineering/SESSION_STATE.md, or a link in its place:
 #     it holds the project's state, and overwriting it discards real work;
 #   - a .ia-engineering that is a symbolic link: the file would land outside
@@ -49,6 +54,9 @@
 #   --by WHO      who the header says made this update
 #                 (default: git config user.name; the template's placeholder
 #                 when that is unset)
+#   --at-install  written by the installation, before the project's first
+#                 commit: no refusal for a project with no commit yet. Every
+#                 other refusal holds. setup-project-bootstrap.sh passes it.
 #
 # Run from the project root (or anywhere inside the project's work tree).
 # Exit 0 created, 1 refused, 2 failed closed.
@@ -67,12 +75,14 @@ usage() { sed -n '/^# USAGE/,/^# Exit 0/p' "$0" | sed 's/^# \{0,1\}//'; }
 
 NAME=""
 BY=""
+AT_INSTALL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) [ $# -ge 2 ] || fail "--name needs a value"; NAME="$2"; shift 2 ;;
     --by)   [ $# -ge 2 ] || fail "--by needs a value";   BY="$2";   shift 2 ;;
+    --at-install) AT_INSTALL=1; shift ;;
     -h|--help) usage; exit 0 ;;
-    *) fail "unknown argument: $1" "Usage: create-session-state.sh [--name NAME] [--by WHO]" ;;
+    *) fail "unknown argument: $1" "Usage: create-session-state.sh [--name NAME] [--by WHO] [--at-install]" ;;
   esac
 done
 
@@ -85,8 +95,8 @@ if [ -n "$SUPER" ]; then
     "Run it from the project root ($SUPER): ./ia-engineering/Adapters/scripts/create-session-state.sh"
 fi
 
-# --- 1. after the first commit, never before ---------------------------------
-git -C "$TOP" rev-parse --verify -q HEAD >/dev/null 2>&1 \
+# --- 1. after the first commit, never before (except at installation) ----------
+[ "$AT_INSTALL" -eq 1 ] || git -C "$TOP" rev-parse --verify -q HEAD >/dev/null 2>&1 \
   || refuse "the project has no commit yet" \
        "Make the adoption commit first (Workflows/PROJECT_BOOTSTRAP.md Step 4 item 5): a state file older than HEAD is reported \"N commit(s) behind\" on the first session."
 

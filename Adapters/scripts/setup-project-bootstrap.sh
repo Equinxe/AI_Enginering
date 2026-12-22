@@ -28,6 +28,20 @@
 #   Registry/work-units.yml                   (starter, empty: the project's own
 #                                              Work Unit registry, read by the
 #                                              required Work Unit Exists check)
+#   CLAUDE.md                                 (minimal contract, from the block of
+#                                              Templates/PROJECT_CLAUDE.md; the
+#                                              contract Work Unit completes it)
+#   .ia-engineering/SESSION_STATE.md          (create-session-state.sh; gitignored)
+#
+# CLAUDE.md and SESSION_STATE.md are NEVER overwritten, --force included: an
+# existing one is left byte for byte, and one line says so. No CLAUDE.md is
+# written beside a .claude/CLAUDE.md, or where an AGENTS.md would stop being
+# read, whatever the case of either name. Neither is in --check: session start
+# reports a missing one.
+#
+# Run from a framework that is not inside the project, it exits 1, --dry-run
+# included: CLAUDE.md names the framework by its path from the project root,
+# so it is not written, and the run says why.
 #
 # Still not installed here, deliberately: branch protection. It mutates shared
 # repository settings through the GitHub API and needs an authenticated `gh`;
@@ -530,7 +544,242 @@ else
 fi
 echo
 
-# 3. Report the Coverage Checklist items this script cannot complete, so they
+# 3. THE PROJECT'S CONTRACT AND ITS STATE FILE, FROM INSTALLATION (issue #560,
+#    WU-IAENG-468).
+#
+#    The first project to adopt v0.0.16 worked for a day and a half with no
+#    CLAUDE.md and no .ia-engineering/SESSION_STATE.md. Its contract was an
+#    ordinary Pull Request, queued behind product work; nothing created the
+#    state file. Claude Code loaded no contract, and sixteen questions for the
+#    Director and eleven deviations in force lived only in the context. So
+#    the installation writes both, and the adoption commit carries the
+#    contract.
+#
+#    CLAUDE.md is MINIMAL, not a page of placeholders: the sections of the
+#    template's block that need no answer about the project (Framework, Main
+#    Agent, Working Method, Director, Domain Glossary), word for word but for
+#    one thing: every framework path is written under the framework's path
+#    from the project root, a bare one (`Standards/...`) included, so each
+#    resolves from there; the project's own .ia-engineering/ is never
+#    rewritten. Then a To Complete section that names every other section of
+#    the block. The contract Work Unit (Workflows/ONBOARDING.md Step 1 item 2)
+#    writes those and deletes To Complete. Five whole lines of the block are
+#    replaced, the title and four holding a bracketed field; if the block no
+#    longer holds each of them, and each kept section, exactly once, nothing
+#    is written and the run fails, as create-session-state.sh does for its
+#    two lines.
+#
+#    NEVER OVERWRITTEN, --force included: a project mid-work holds its own
+#    contract and its own state. An existing file is left byte for byte and
+#    one line says so. Nor is a CLAUDE.md written where the project's contract
+#    is .claude/CLAUDE.md (a second contract beside it), or where it has an
+#    AGENTS.md: Claude Code stops reading AGENTS.md once a CLAUDE.md exists
+#    (Templates/PROJECT_CLAUDE.md, A project with an AGENTS.md and no
+#    CLAUDE.md), and the contract Work Unit imports it.
+#
+#    The state file is create-session-state.sh's, run with --at-install: the
+#    installation precedes the adoption commit. It is never committed:
+#    install.sh, run above, appends its .gitignore rule, the helper refuses a
+#    path git does not ignore, and the pre-commit hook refuses it by name.
+echo "--- Project contract and state ---"
+FRAMEWORK_DIR="$(cd "$ADAPTERS_DIR/.." && pwd)"
+FW_REL="$(relpath "$(pwd)" "$FRAMEWORK_DIR")"
+CLAUDE_TEMPLATE="$FRAMEWORK_DIR/Templates/PROJECT_CLAUDE.md"
+CLAUDE_FILE="CLAUDE.md"
+STATE_FILE=".ia-engineering/SESSION_STATE.md"
+CONTRACT_MARK="# To Complete"
+CONTRACT_PROBLEMS=""
+contract_problem() {
+  CONTRACT_PROBLEMS="$CONTRACT_PROBLEMS$1"$'\n'
+  echo "  ! $1" >&2
+}
+
+# claude_md_content — the minimal contract into $CLAUDE_TMP; on failure, the
+# reason in CLAUDE_FAIL and a non-zero status. Called as a command, never in
+# a command substitution, so CLAUDE_FAIL reaches the caller. The block is read as
+# create-session-state.sh reads its own: the fence after "# Template", line
+# ending CRs dropped. Every value reaches awk through ENVIRON, never -v, so a
+# name holding a backslash is written as typed.
+CLAUDE_FAIL=""
+claude_md_content() {
+  local block name
+  if [ ! -r "$CLAUDE_TEMPLATE" ]; then
+    CLAUDE_FAIL="template not found or unreadable: $CLAUDE_TEMPLATE"
+    return 1
+  fi
+  if ! block="$(awk '
+    { sub(/\r$/, "") }
+    /^# Template$/              { t = 1; next }
+    t && !f && /^````markdown$/ { f = 1; next }
+    f && /^````$/               { done = 1; exit }
+    f                           { print }
+    END { if (!done) exit 3 }
+  ' "$CLAUDE_TEMPLATE")"; then
+    CLAUDE_FAIL="no complete \`\`\`\`markdown block under \"# Template\" in $CLAUDE_TEMPLATE"
+    return 1
+  fi
+  name="$(basename "$(pwd)")"
+  name="${name//[[:cntrl:]]/ }"
+  CLAUDE_FAIL="$(
+    O1='# [Project Name]' N1="# $name" \
+    O2="> [One sentence: what this project is for, in the Director's words.]" \
+    N2="> This project's contract, minimal as the IA Engineering installer wrote it. To Complete, at the end, says what the contract Work Unit adds." \
+    O3='[Name or role.] The Director makes all final decisions.' \
+    N3='The Director makes all final decisions.' \
+    O4='Enforcement installed here: [git hooks via `core.hooksPath`; the CI checks' \
+    N4='Enforcement installed here: git hooks via `core.hooksPath`; the CI checks' \
+    O5='`Adapters/ai-runtimes/<runtime>/`]. In every fresh clone, and on every' \
+    N5='`Adapters/ai-runtimes/<runtime>/`. In every fresh clone, and on every' \
+    FW="$FW_REL" awk '
+      # fwpath — each framework path in s, written under the framework path
+      # from the project root: "ia-engineering/" after neither "." nor a name
+      # character (".ia-engineering/" is the project'"'"'s own directory, never
+      # rewritten), and a framework directory cited bare just after a backtick
+      # (`Standards/...`), which does not resolve from the project root. The
+      # leading space lets a path at the start of the line match too.
+      function fwpath(s,   r, m) {
+        r = ""
+        s = " " s
+        while (match(s, /[^.A-Za-z0-9_-]ia-engineering\/|`(Adapters|Core|Standards|Templates|Workflows)\//)) {
+          m = substr(s, RSTART, RLENGTH)
+          r = r substr(s, 1, RSTART) fw "/"
+          if (m !~ /ia-engineering\/$/) r = r substr(m, 2)
+          s = substr(s, RSTART + RLENGTH)
+        }
+        return substr(r s, 2)
+      }
+      BEGIN {
+        nk = split("Framework|Main Agent|Working Method|Director|Domain Glossary", kn, "|")
+        for (i = 1; i <= nk; i++) keep[kn[i]] = 1
+        fw = ENVIRON["FW"]
+      }
+      {
+        line = $0
+        if (line ~ /^```/) fence = !fence
+        if (!fence && line ~ /^# /) {
+          h++
+          name = substr(line, 3)
+          if (h == 1) sec = ""
+          else { sec = name; if (name in keep) seen[name]++; else todo[++nt] = name }
+        }
+        for (i = 1; i <= 5; i++) if (line == ENVIRON["O" i]) { line = ENVIRON["N" i]; hit[i]++ }
+        if (h == 1 || (sec in keep)) out[++no] = fwpath(line)
+      }
+      END {
+        bad = ""
+        for (i = 1; i <= 5; i++) if (hit[i] != 1) bad = bad "\n  the line: " ENVIRON["O" i]
+        for (i = 1; i <= nk; i++) if (seen[kn[i]] != 1) bad = bad "\n  the section: # " kn[i]
+        if (bad != "") { print "the block of the template changed shape; it no longer holds, once:" bad > "/dev/stderr"; exit 3 }
+        for (i = 1; i <= no; i++) print out[i]
+        print "# To Complete"
+        print ""
+        print "The IA Engineering installer wrote this file from the block of"
+        print "`" fw "/Templates/PROJECT_CLAUDE.md`, with the sections that need no"
+        print "answer about this project. The contract Work Unit completes it"
+        print "(`" fw "/Workflows/ONBOARDING.md` Step 1 item 2). It adds each section"
+        print "below from that block, answered from the Project Charter and the Stack"
+        print "Decision ADR, or, in an existing project, from its code, its documents"
+        print "and the Director. It writes the Director'"'"'s name or role at the start of"
+        print "`# Director`. Then it deletes this section."
+        print ""
+        for (i = 1; i <= nt; i++) print "- `# " todo[i] "`"
+        print ""
+        print "Until then, nothing in this file says what this project is for: ask the"
+        print "Director, and never assume it."
+      }
+    ' <<< "$block" 2>&1 >"$CLAUDE_TMP"
+  )" || { CLAUDE_FAIL="${CLAUDE_FAIL:-could not fill the template block} (Templates/PROJECT_CLAUDE.md changed shape; update setup-project-bootstrap.sh with it)"; return 1; }
+  CLAUDE_FAIL=""
+}
+
+# found_ci <path> — the entry at <path>, whatever the case of its file name,
+# printed as it is named; nothing when there is none. On a case-sensitive file
+# system Claude.md is not CLAUDE.md to `[ -e ]`, yet a project with one must
+# not get a second contract beside it: the two collide on a Windows or macOS
+# checkout. The exact name is still tested last, link or dangling link
+# included, so this only widens what counts as present.
+found_ci() {
+  local d b hit
+  d="$(dirname -- "$1")"
+  b="$(basename -- "$1")"
+  hit="$(
+    shopt -s nocaseglob nullglob
+    set -- "$d"/["${b:0:1}"]"${b:1}"
+    if [ "$#" -gt 0 ]; then printf '%s' "${1#./}"; fi
+  )"
+  if [ -z "$hit" ] && { [ -e "$1" ] || [ -L "$1" ]; }; then hit="$1"; fi
+  [ -n "$hit" ] && printf '%s\n' "$hit"
+}
+
+CLAUDE_NOTE=""
+AGENTS_FOUND=""
+for a in AGENTS.md .claude/AGENTS.md; do
+  if [ -z "$AGENTS_FOUND" ]; then AGENTS_FOUND="$(found_ci "$a" || true)"; fi
+done
+# An AGENTS.md below the root, tracked or not yet (a new project before its
+# first add), in any case; the framework's own files are not the project's.
+if [ -z "$AGENTS_FOUND" ]; then
+  AGENTS_SPEC=(':(icase)AGENTS.md' ':(icase)*/AGENTS.md')
+  case "$FW_REL" in .|..|../*) ;; *) AGENTS_SPEC+=(":(exclude)$FW_REL") ;; esac
+  AGENTS_FOUND="$(git ls-files --cached --others --exclude-standard -- "${AGENTS_SPEC[@]}" 2>/dev/null | head -n 1 || true)"
+fi
+CLAUDE_FOUND="$(found_ci "$CLAUDE_FILE" || true)"
+DOT_CLAUDE_FOUND="$(found_ci .claude/CLAUDE.md || true)"
+if [ -n "$CLAUDE_FOUND" ]; then
+  CLAUDE_NOTE=own
+  if awk -v m="$CONTRACT_MARK" '{ sub(/\r$/, "") } $0 == m { f = 1; exit } END { exit !f }' "$CLAUDE_FOUND" 2>/dev/null; then
+    CLAUDE_NOTE=minimal
+  fi
+  echo "  = $CLAUDE_FOUND already exists: left as it is, byte for byte."
+elif [ -n "$DOT_CLAUDE_FOUND" ]; then
+  CLAUDE_NOTE=dotclaude
+  echo "  = $CLAUDE_FILE not written: $DOT_CLAUDE_FOUND is this project's contract, left as it is."
+elif [ -n "$AGENTS_FOUND" ]; then
+  CLAUDE_NOTE=agents
+  echo "  = $CLAUDE_FILE not written: this project has an AGENTS.md ($AGENTS_FOUND), which Claude Code stops reading once a CLAUDE.md exists."
+else
+  case "$FW_REL" in
+    .|..|../*)
+      CLAUDE_NOTE=failed
+      contract_problem "$CLAUDE_FILE not written: the framework ($FRAMEWORK_DIR) is not inside this project, and the contract names it by its path from the project root." ;;
+    *)
+      CLAUDE_TMP="$(mktemp)"
+      trap 'rm -f "$INSTALL_REPORT" "$CLAUDE_TMP"' EXIT
+      if ! claude_md_content; then
+        CLAUDE_NOTE=failed
+        contract_problem "$CLAUDE_FILE not written: $CLAUDE_FAIL"
+      elif [ "$DRY_RUN" -eq 1 ]; then
+        CLAUDE_NOTE=dry
+        echo "  [dry-run] write $CLAUDE_FILE (minimal contract, from the block of Templates/PROJECT_CLAUDE.md)"
+      # noclobber: a file that appeared since the test above is not overwritten.
+      elif ( set -C; cat "$CLAUDE_TMP" > "$CLAUDE_FILE" ) 2>/dev/null; then
+        CLAUDE_NOTE=written
+        echo "  + $CLAUDE_FILE (minimal contract, from the block of Templates/PROJECT_CLAUDE.md — commit it; its To Complete section says what the contract Work Unit adds)"
+      else
+        CLAUDE_NOTE=failed
+        contract_problem "$CLAUDE_FILE not written: it exists now, or the directory is not writable."
+      fi ;;
+  esac
+fi
+
+STATE_NOTE=""
+if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
+  STATE_NOTE=present
+  echo "  = $STATE_FILE already exists: left as it is, byte for byte."
+elif [ "$DRY_RUN" -eq 1 ]; then
+  STATE_NOTE=dry
+  echo "  [dry-run] write $STATE_FILE (create-session-state.sh --at-install; gitignored)"
+elif CSS_OUT="$(bash "$SCRIPT_DIR/create-session-state.sh" --at-install 2>&1)"; then
+  STATE_NOTE=written
+  echo "  + $STATE_FILE (gitignored, never committed: install.sh's .gitignore rule; the pre-commit hook refuses it)"
+else
+  STATE_NOTE=failed
+  contract_problem "$STATE_FILE not written: $(printf '%s\n' "$CSS_OUT" | head -n 1)"
+  printf '%s\n' "$CSS_OUT" | sed '1d; s/^/    /' >&2
+fi
+echo
+
+# 4. Report the Coverage Checklist items this script cannot complete, so they
 #    are visible rather than assumed done. PROJECT_BOOTSTRAP.md's Exit Criteria
 #    requires every checklist item, and the items below need a decision, a
 #    Director, or an authenticated API call — not a file copy.
@@ -538,8 +787,9 @@ echo
 #    Three items depend on the project as found (issue #453, WU-IAENG-436). An
 #    EXISTING REPOSITORY with main already on a remote cannot push main again:
 #    pre-push refuses every update of an existing main, so the line that tells
-#    a new project to push it names the adoption route instead, and
-#    SESSION_STATE.md waits for the merge that route ends with. The evidence is
+#    a new project to push it names the adoption route instead. (The state
+#    file no longer waits for that route's merge: step 3 writes it, issue
+#    #560.) The evidence is
 #    a remote-tracking main, <remote>/main exactly, so a branch such as
 #    origin/feature/main is not taken for it. `|| true` keeps a directory that
 #    is not a repository, or has no such ref, on the new-project lines. And a
@@ -602,22 +852,37 @@ echo "                         Workflows/ARCHITECTURE_DECISION.md"
 echo "  Risk Map               .ia-engineering/risk-map.yml — the starter covers the installed"
 echo "                         files only; map your own zones and account for all eight"
 echo "                         categories (Templates/RISK_MAP.md), then run check-risk-map.sh"
-if [ -f CLAUDE.md ] || [ -f .claude/CLAUDE.md ]; then
-  echo "  CLAUDE.md              already present: merge the Template block of Templates/PROJECT_CLAUDE.md"
-  echo "                         into it, never copy the block over it (that file's section \"A project"
-  echo "                         that already has a CLAUDE.md\"; Workflows/ONBOARDING.md Step 1 item 2)"
+# CLAUDE.md and SESSION_STATE.md: what step 3 above did (WU-IAENG-468).
+case "$CLAUDE_NOTE" in
+  own)
+    echo "  CLAUDE.md              already present: merge the Template block of Templates/PROJECT_CLAUDE.md"
+    echo "                         into it, never copy the block over it (that file's section \"A project"
+    echo "                         that already has a CLAUDE.md\"; Workflows/ONBOARDING.md Step 1 item 2)" ;;
+  dotclaude)
+    echo "  CLAUDE.md              not written, $DOT_CLAUDE_FOUND is the contract: merge the Template block"
+    echo "                         of Templates/PROJECT_CLAUDE.md into $DOT_CLAUDE_FOUND, never copy the block"
+    echo "                         over it (that file's section \"A project that already has a CLAUDE.md\";"
+    echo "                         Workflows/ONBOARDING.md Step 1 item 2)" ;;
+  agents)
+    echo "  CLAUDE.md              not written, the project has an AGENTS.md: the contract Work Unit writes"
+    echo "                         it and imports each AGENTS.md (Templates/PROJECT_CLAUDE.md, A project with"
+    echo "                         an AGENTS.md and no CLAUDE.md; Workflows/ONBOARDING.md Step 1 item 2)" ;;
+  failed)
+    echo "  CLAUDE.md              NOT written (the ! line above says why): fix the cause, then run this"
+    echo "                         script again; it writes what is missing and overwrites nothing" ;;
+  *)
+    echo "  CLAUDE.md              minimal, from Templates/PROJECT_CLAUDE.md: commit it with the files this run installed."
+    echo "                         The contract Work Unit completes it as its To Complete section says,"
+    echo "                         before Onboarding Step 4 (Workflows/ONBOARDING.md Step 1 item 2)" ;;
+esac
+if [ "$STATE_NOTE" = failed ]; then
+  echo "  SESSION_STATE.md       NOT written (the ! line above says why): once fixed, run"
+  echo "                         ./$(relpath "$(pwd)" "$SCRIPT_DIR")/create-session-state.sh --at-install"
 else
-  echo "  CLAUDE.md              from Templates/PROJECT_CLAUDE.md, before Onboarding Step 4"
-  echo "                         (Workflows/ONBOARDING.md Step 1 item 2)"
+  echo "  SESSION_STATE.md       $STATE_FILE, gitignored, never committed: keep Blocked On"
+  echo "                         (what waits on the Director) and Governance Deviations in Force"
+  echo "                         current from now (Workflows/ONBOARDING.md Step 1 item 3)"
 fi
-if [ -n "$REMOTE_MAIN" ] || [ -n "$NOT_MAIN_DEFAULT" ]; then
-  echo "  SESSION_STATE.md       once the adoption's Pull Request is merged and develop pulled:"
-  echo "                         ./$(relpath "$(pwd)" "$SCRIPT_DIR")/create-session-state.sh"
-else
-  echo "  SESSION_STATE.md       after the adoption commit: ./$(relpath "$(pwd)" "$SCRIPT_DIR")/create-session-state.sh"
-fi
-echo "                         writes the Template block of Templates/SESSION_STATE.md, dated"
-echo "                         (Workflows/ONBOARDING.md Step 1 item 3; gitignored)"
 echo "  Adoption commit        signed Employee: DevOps Engineer; registers an adoption Work Unit"
 echo "                         and carries a RISK: record (milestone: Bootstrap;"
 echo "                         Workflows/PROJECT_BOOTSTRAP.md Step 4 item 5)"
@@ -672,6 +937,10 @@ if [ "$INSTALL_RC" -ne 0 ]; then
     echo "  Other problem(s):" >&2
     printf '%s\n' "$OTHER_FAULTS" | sed 's/^/    /' >&2
   fi
+  if [ -n "$CONTRACT_PROBLEMS" ]; then
+    echo "  Project contract and state:" >&2
+    printf '%s' "$CONTRACT_PROBLEMS" | sed 's/^/    /' >&2
+  fi
   if [ -z "$DIFFERS_ROWS" ] && [ "$HOOK_FAULTS" -eq 0 ] && [ -z "$OTHER_FAULTS" ]; then
     echo "  install.sh recorded no cause for this exit status: scroll up to its" >&2
     echo "  '!' lines. Nothing here is known to be current." >&2
@@ -679,6 +948,18 @@ if [ "$INSTALL_RC" -ne 0 ]; then
   echo >&2
   echo "Review the copied workflows and ./Dockerfile, then commit them." >&2
   exit "$INSTALL_RC"
+fi
+
+# install.sh passed, but CLAUDE.md or the state file could not be written:
+# exit 0 would claim the project scaffolded as reported.
+if [ -n "$CONTRACT_PROBLEMS" ]; then
+  echo "--- Problems reported ---" >&2
+  echo "  Project contract and state:" >&2
+  printf '%s' "$CONTRACT_PROBLEMS" | sed 's/^/    /' >&2
+  echo "  Fix the cause, then run this script again: it writes what is missing and overwrites nothing." >&2
+  echo >&2
+  echo "Review the copied workflows and ./Dockerfile, then commit them." >&2
+  exit 1
 fi
 
 echo "Review the copied workflows and ./Dockerfile, then commit them."

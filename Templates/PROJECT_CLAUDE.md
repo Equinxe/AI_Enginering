@@ -15,6 +15,7 @@
 | Objective, users, stack, architecture, active roster, dispatch triggers, standards in force, git workflow, Director — things that change when the **contract** changes | **`CLAUDE.md`** — committed |
 | Where things stand today, next step, what is blocked, deviations in force, the journal — things that change every session | `.ia-engineering/SESSION_STATE.md` — **never committed** (`Templates/SESSION_STATE.md`) |
 | What the project's domain terms mean, as settled | `.ia-engineering/DOMAIN_GLOSSARY.md` — committed, created when the first domain term is settled (`Templates/PROJECT_GLOSSARY.md`) |
+| What the Director decided, word for word: the source of each rule this file states | `.ia-engineering/DIRECTOR_DECISIONS.md` — committed, created with the first decision (`Templates/DIRECTOR_DECISIONS.md`) |
 | The operator's cross-project preferences and method lessons | The AI runtime's own memory — not repository content |
 
 A fact lives in exactly one of them. Progress never goes in `CLAUDE.md`; a copy of the contract never goes in the runtime's memory.
@@ -31,7 +32,7 @@ An existing project that uses Claude Code usually has a `CLAUDE.md` already, hol
 
 **Who does it, and when.** The Main Agent dispatches the DevOps Engineer, through an Employee Brief (`Templates/EMPLOYEE_BRIEF.md`), to carry out steps 1 to 6 and make the commit. The Main Agent relays the Director's step 3 decisions. It never writes the file or signs the commit itself (`Core/MAIN_AGENT_CONDUCT.md`, Dispatch Discipline). Run the procedure after the adoption commit, and before any other commit. The adoption commit then holds none of the merge, and `HEAD` still holds the project's original instruction files, which step 5 compares against.
 
-1. **Keep one contract file, at the project root.** Claude Code reads project instructions from `CLAUDE.md` or `.claude/CLAUDE.md` ([memory documentation](https://code.claude.com/docs/en/memory)). The framework's session-start hook checks only the root `CLAUDE.md`.
+1. **Keep one contract file, at the project root.** Claude Code reads project instructions from `CLAUDE.md` or `.claude/CLAUDE.md` ([memory documentation](https://code.claude.com/docs/en/memory)). The framework's session-start hook and its installer take either one as the contract, whatever the letter case of its name, and the installer writes no second contract beside it.
    - If the project's file is `.claude/CLAUDE.md`, move it with `git mv .claude/CLAUDE.md CLAUDE.md`.
    - If the project has both files, merge `.claude/CLAUDE.md` into `CLAUDE.md` as well, then remove it with `git rm .claude/CLAUDE.md`.
 
@@ -249,6 +250,11 @@ action without Director approval. Merging an approved Pull Request into
 Critical risks stop and wait for a confirmation that names the action
 (`Standards/RISK_STANDARD.md`).
 
+The Director's decisions are lines of `.ia-engineering/DIRECTOR_DECISIONS.md`
+(`ia-engineering/Templates/DIRECTOR_DECISIONS.md`), created with the first one.
+A rule the Director gives is a line there first; this file states it and cites
+the line's identifier, and a brief cites the identifier, never the conversation.
+
 ---
 
 # Domain Glossary
@@ -303,6 +309,7 @@ direction. Move an answered one into the body of this file and delete it here.]
 | `Templates/SESSION_STATE.md` | The other half of the memory split: dated state, never committed |
 | `Templates/DOMAIN_EMPLOYEE.md` | The Domain Employees this file lists and gives triggers for |
 | `Templates/PROJECT_GLOSSARY.md` | The project domain glossary this file points to |
+| `Templates/DIRECTOR_DECISIONS.md` | The log of the Director's decisions that this file's rules cite |
 | `Core/AGENT_CONDUCT.md` | Read First — this file is the first document read |
 
 ---
@@ -311,7 +318,7 @@ direction. Move an answered one into the body of this file and delete it here.]
 
 Owner: IA Engineering
 
-Version: 0.0.18
+Version: 0.0.19
 
 Status: Draft
 

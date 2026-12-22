@@ -349,7 +349,7 @@ if [ "$PRINT" -eq 1 ]; then
   exit 0
 fi
 
-HOOK_LIST="SessionStart read-first, PreToolUse escape-hatch and inline-suppression blocks, PostToolUse lint, Stop gate, Stop usage-dashboard refresh (never blocks; opt-out in hooks/README.md), context alert on UserPromptSubmit and PostToolBatch (never blocks; hooks/README.md, Context Alert); statusLine recording the context % and running your own status line (hooks/README.md, Context Status Line); and permissions.deny \"PowerShell\", so every shell command goes through the Bash tool, where the guards read it (hooks/README.md, Shell Commands Go Through Bash)."
+HOOK_LIST="SessionStart read-first, PreToolUse escape-hatch, inline-suppression and generic-dispatch blocks (the last refuses a subagent dispatch of an empty type, general-purpose or fork; hooks/README.md, Generic Dispatch Guard), PostToolUse lint, Stop gate, Stop usage-dashboard refresh (never blocks; opt-out in hooks/README.md), context alert on UserPromptSubmit and PostToolBatch (never blocks; hooks/README.md, Context Alert); statusLine recording the context % and running your own status line (hooks/README.md, Context Status Line); and permissions.deny \"PowerShell\", so every shell command goes through the Bash tool, where the guards read it (hooks/README.md, Shell Commands Go Through Bash)."
 
 DEST="$PROJECT/.claude/settings.json"
 

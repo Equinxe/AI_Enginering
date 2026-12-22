@@ -381,7 +381,7 @@ case "$DRIFT" in *"silently off"*) bad "#415: ... and does not say the guard is 
 # line names the human remedy, from a terminal (Prompt Engineer M1, PR #502).
 expect_drift "the Director runs it from a terminal and follows ia-engineering/Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md, entry C" "#415: a guard that refuses every call: the line sends its command to the Director, in a terminal, with entry C"
 Q_OUT="$("${QUICK[@]}" 2>&1)"
-case "$Q_OUT" in *"path${TAB}broken${TAB}scripts/hooks/my-guard.sh${TAB}not found; its entry has \"onFailure\": \"block\", so Claude Code refuses every call it guards (Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md, entry C); named by .claude/settings.json (hooks.PreToolUse.2.hooks.0.command)."*) ok "#415: the check's own record names that outcome, then where the entry is" ;; *) bad "#415: the check's own record names that outcome, then where the entry is" "$Q_OUT" ;; esac
+case "$Q_OUT" in *"path${TAB}broken${TAB}scripts/hooks/my-guard.sh${TAB}not found; its entry has \"onFailure\": \"block\", so Claude Code refuses every call it guards (Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md, entry C); named by .claude/settings.json (hooks.PreToolUse.3.hooks.0.command)."*) ok "#415: the check's own record names that outcome, then where the entry is" ;; *) bad "#415: the check's own record names that outcome, then where the entry is" "$Q_OUT" ;; esac
 jq '.hooks.Stop[0].hooks += [{"type":"command","command":"bash .claude/hooks/stop-gone.sh","onFailure":"block"}]' "$T/settings.json" | sed $'s/\r$//' > .claude/settings.json
 hook "$AD"
 expect_drift ".claude/hooks/stop-gone.sh (not found; the hook fails, so its check is silently off)" "#415: onFailure block on Stop has no effect: its check is silently off"
@@ -718,7 +718,7 @@ PRV_456=.github/workflows/pr-validation.yml
 cp "$CPG_456" "$T/cpg-456.yml"; cp "$PRV_456" "$T/prv-456.yml"
 echo "# the project's own line" >> "$CPG_456"
 echo "# the project's own line" >> "$PRV_456"
-W_HOOKS_456="it holds the Claude Code hook entries, the two PreToolUse guards among them"
+W_HOOKS_456="it holds the Claude Code hook entries, the three PreToolUse guards among them"
 W_CPG_456="the Control Path Guard workflow, which holds every control path to the Director's label"
 W_PRV_456="the PR Validation workflow, the server-side half of the commit-msg hook among its required checks"
 # target TAB the reason its arm of the list gives

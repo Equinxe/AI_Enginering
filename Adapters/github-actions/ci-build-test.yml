@@ -63,12 +63,24 @@ on:
     branches: [main, develop]
     types: [opened, edited, synchronize, reopened]
 
+# A newer event on the same Pull Request cancels the run it replaces (WU-IAENG-467).
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
     name: Build & Test
     runs-on: ubuntu-latest
     steps:
+      # The submodule is fetched because the next step looks for the framework
+      # under ia-engineering/. Without it that directory is empty in an
+      # adopting project, and this check was red on every one of its Pull
+      # Requests with "Could not locate Adapters/scripts/resolve-stack.sh"
+      # (WU-IAENG-466, issue #558).
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Resolve project stack
         id: detect

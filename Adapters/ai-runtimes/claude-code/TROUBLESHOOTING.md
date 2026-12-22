@@ -29,6 +29,7 @@ Search this table for the start of the message you see, then go to its entry.
 | Your own status line no longer shows | B |
 | On Windows, Claude no longer runs PowerShell commands, `/permissions` lists `PowerShell` under Deny, or a PowerShell call is refused | F |
 | `install-hooks.sh` warns `these rules allow a tool, or ask before it, that the framework's settings deny`, or `--check` prints a `permission near-miss` record | F |
+| An account name in a workstation path, or a person's name from a document's metadata, was pushed or posted by mistake; or `data-policy: REFUSED` with `absolute user-profile path` | G |
 
 Where a human runs a command that a guard refused, and why an Employee stops instead of rewording it, is in `DAILY_USE.md`, Where a Human Runs a Refused Command.
 
@@ -128,7 +129,7 @@ Audience: the operator, with the guards installed by `install-hooks.sh` since WU
 
 **Symptom.** Claude Code refuses every Bash call, or every Edit and Write, in one checkout. The refusal does not carry the framework's `iaeng: BLOCKED —` line naming a rule. It may come about two minutes after the call.
 
-**Cause.** The two guards, `block-escape-hatches.sh` (Bash) and `block-inline-suppression.sh` (Edit, Write, MultiEdit), are installed with `"onFailure": "block"` and a 120 s `timeout`. A failed guard then blocks the call, as exit code 2 would ([Block the action when a hook fails](https://code.claude.com/docs/en/hooks.md#block-the-action-when-a-hook-fails), Claude Code 2.1.295 or later). The page counts these as failures: the hook cannot start, it exits with a code other than 0 or 2, it reaches its timeout, or it prints JSON that cannot be parsed. In practice, check these in order:
+**Cause.** The three guards, `block-escape-hatches.sh` (Bash), `block-inline-suppression.sh` (Edit, Write, MultiEdit) and, since WU-IAENG-475, `block-generic-dispatch.sh` (Agent, named Task before Claude Code 2.1.63), are installed with `"onFailure": "block"` and a 120 s `timeout`. A failed guard then blocks the call, as exit code 2 would ([Block the action when a hook fails](https://code.claude.com/docs/en/hooks.md#block-the-action-when-a-hook-fails), Claude Code 2.1.295 or later). The page counts these as failures: the hook cannot start, it exits with a code other than 0 or 2, it reaches its timeout, or it prints JSON that cannot be parsed. In practice, check these in order:
 
 1. **The hook files are missing in this checkout.** The usual case is a Claude Code session started inside a `git worktree` of the project whose framework submodule was never initialised (issue #368). The hooks then resolve from that worktree, the command in `.claude/settings.json` names a script that does not exist, and the hook cannot start. A subagent that Claude Code runs in a worktree is not affected. Observed on 29 October 2026 (WU-IAENG-414): its hooks ran with `$CLAUDE_PROJECT_DIR` set to the main checkout, so they resolved from the main checkout's initialised framework.
 2. **The machine is too loaded for the guard to finish in 120 s.** On Windows, a guard's latency is mostly process creation, and it grows with the number of agents working in parallel. The framework's **parallel-agent cap** limits them per machine (`Core/ORCHESTRATION.md`, Step 4, Dispatch Rules; Director decision D3, 17 November 2026):
@@ -173,7 +174,7 @@ iaeng: BLOCKED — <reason>
   If the Director has decided this action, a human runs it by hand — the hook never learns exceptions.
 ```
 
-**Cause.** One of the framework's two guards refused the call. `block-escape-hatches.sh` reads every Bash command, and `block-inline-suppression.sh` reads every Edit, Write and MultiEdit (`hooks/README.md`). The first line gives the reason, and the second gives the rule and what to do instead. The tables below list every reason the two guards print.
+**Cause.** One of the framework's three guards refused the call. `block-escape-hatches.sh` reads every Bash command, `block-inline-suppression.sh` reads every Edit, Write and MultiEdit, and `block-generic-dispatch.sh` reads every subagent dispatch (`hooks/README.md`). The first line gives the reason, and the second gives the rule and what to do instead. The tables below list every reason the first two guards print. `block-generic-dispatch.sh`, read on 21 December 2026, refuses a dispatch with no `subagent_type`, or with `general-purpose`, `fork` or `claude`, in one line that names `Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline`: dispatch the named Employee instead (`hooks/README.md`, Generic Dispatch Guard).
 
 **Remedy.**
 
@@ -296,6 +297,28 @@ Audience: the operator on Windows, with the settings `install-hooks.sh` writes s
 
 **Prevention.** Do not remove the rule to get the tool back: the guards read Bash commands only, and the next `install-hooks.sh` run adds the rule again. `install-hooks.sh --check` reports a `settings.json` without it as `permission absent` (exit 3). `check-framework-drift.sh`, without `--quick`, reports it as drift: `config absent permissions.deny: PowerShell`, with the remedy to re-run `install-hooks.sh`.
 
+## G. A personal datum was pushed, or posted, by mistake
+
+Audience: the Director, the Main Agent, and the Employee who pushed it. Pages checked on 21 December 2026.
+
+**Symptom.** A pushed commit, a Pull Request body, or a review or QA comment holds a personal datum. Variants:
+
+- An absolute workstation path that names the account: `C:\Users\<name>\…`, `/c/Users/<name>/…`, `/Users/<name>/…`, `/home/<name>/…`, and the less common `\\<host>\c$\Users\<name>\…`, `\\wsl$\<distro>\home\<name>\…`, `/mnt/c/Users/<name>/…`, `C:\Documents and Settings\<name>\…`, `/var/home/<name>/…`.
+- A real person's name copied from a document's metadata (author, company, last editor).
+- `data-policy: REFUSED  <file>:<line>` with `added line holds an absolute user-profile path` in the **Data Policy** check of a Pull Request.
+
+**Cause.** An Employee pasted evidence as it came: a tool's output, a stack trace, a document's properties. `data-policy-scan.sh` refuses such a path in a commit (`--staged`, from the pre-commit hook) and in a Pull Request's commits (`--history`, in CI). It reads files and commits only: a Pull Request body, a comment or a review never passes through it. In those, the rule is the author's (`Templates/WORK_UNIT_REPORT.md`, What a report never carries).
+
+**Remedy.** When no pushed commit holds the datum, and it is only in a Pull Request body, a comment or a review, steps 1 to 3 do not apply: go straight to step 4.
+
+1. **Stop pushing** to the branch. Every new push adds commits on top of the datum; none removes it.
+2. **Redo the branch from a clean base.** Make a new branch from `origin/develop` and bring the work over without the datum: `git cherry-pick` the old branch's commits that do not hold it, and write the rest again as new commits. Never rebase or amend the old branch: that rewrites a pushed branch, and its old commits stay reachable on GitHub all the same (step 3). Open a new Pull Request. Close the old one, and say in a comment that it was replaced, by its number only, without repeating the datum.
+3. **Deleting the old branch is the Director's.** The deletion is irreversible and visible outside the workstation, so it is his gesture (`Standards/RISK_STANDARD.md`). The framework guard, `block-escape-hatches.sh`, refuses the deletion of a protected branch only (`main`, `develop`, `release/*`), so an agent is not stopped by it on a feature branch: the agent still leaves the deletion to him. Deleting the branch and closing the Pull Request do not purge the commits: they stay reachable "through any pull requests that reference them", and "commits are still reachable to users who know the commit SHA". A full purge goes through GitHub Support, which "may remove only the internal references to affected pull requests": the Pull Request and its conversation can remain, its old commits and diffs no longer viewable through it ([Removing sensitive data from a repository, Fully removing the data from GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository#fully-removing-the-data-from-github), checked on 21 December 2026). Asking Support is the Director's too.
+4. **Correct each comment** with `gh api`, for example `gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@corrected.md` for a Pull Request or issue comment, `pulls/comments/<id>` for a line comment of a review, and `gh pr edit <number> --body-file corrected.md` for the Pull Request body. GitHub keeps every earlier version in the comment's edit history. "Comment authors and anyone with write access to a repository can delete sensitive information" there: open the comment's **edited** menu, select the revision, then **Options**, **Delete revision from history**. Who edited and when stays visible; the content does not ([Tracking changes in a comment, Deleting sensitive information from a comment's history](https://docs.github.com/en/communities/moderating-comments-and-conversations/tracking-changes-in-a-comment#deleting-sensitive-information-from-a-comments-history)). That deletion is the Director's, on the web page.
+5. **Never rewrite shared history without the Director.** A force-push or a rewritten commit on `develop`, `main` or a release branch is Critical (`Standards/RISK_STANDARD.md`; `Standards/GIT_STANDARD.md`, Escape Hatches): escalate, and wait for his words.
+
+**Prevention.** Paths in reports, briefs, commits, Pull Request bodies and comments are relative to the repository, or carry a placeholder (`<you>`, `$USER`, `%USERNAME%`). Tests use invented names. A document's metadata is never copied (`Standards/DATA_PROTECTION_STANDARD.md`). The scanner's placeholder list and the shapes it refuses are in the header of `Adapters/scripts/data-policy-scan.sh`.
+
 ---
 
 # Adding an Entry
@@ -320,7 +343,7 @@ Follow `Governance/TROUBLESHOOTING.md`, "Adding an Entry", with one more rule. E
 
 Owner: IA Engineering
 
-Version: 0.0.19
+Version: 0.0.20
 
 Status: Draft
 

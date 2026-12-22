@@ -102,7 +102,7 @@ for tool in jq git; do
     exit 2
   }
 done
-HOOK_NAMES="block-escape-hatches.sh block-inline-suppression.sh post-edit-lint.sh session-start.sh stop-gate.sh context-statusline.sh"
+HOOK_NAMES="block-escape-hatches.sh block-inline-suppression.sh block-generic-dispatch.sh post-edit-lint.sh session-start.sh stop-gate.sh context-statusline.sh"
 for h in $HOOK_NAMES; do
   [ -f "$HOOKS/$h" ] || { echo "own-dir.sh: $HOOKS/$h is missing" >&2; exit 2; }
 done
@@ -242,6 +242,12 @@ suite() {
   refused "$l: refuses a directive in a .py file, by its own patterns"
   hook "$how" block-inline-suppression.sh "$(jq -n --arg f "$W/tests/x.py" --arg c "$SUPPRESSED" '{tool_name:"Write",tool_input:{file_path:$f,content:$c}}')"
   refused "$l: refuses a directive under the working directory's tests/ (only its own tests/ is exempt)"
+
+  l="block-generic-dispatch.sh ($how)"
+  hook "$how" block-generic-dispatch.sh '{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","prompt":"x"}}'
+  not_used "$l" lib.sh
+  all_found "$l"
+  refused "$l: refuses a general-purpose dispatch"
 
   l="post-edit-lint.sh ($how)"
   hook "$how" post-edit-lint.sh "$(jq -n --arg f "$T/bad.sh" '{tool_name:"Write",tool_input:{file_path:$f}}')"

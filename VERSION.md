@@ -2,11 +2,11 @@
 
 Current Version
 
-**v0.0.16**
+**v0.0.17**
 
 Codename
 
-**Usage**
+**Premier déploiement**
 
 Status
 
@@ -66,7 +66,7 @@ Status
 
 ---
 
-### Templates (15)
+### Templates (16)
 
 - [x] Work Unit
 - [x] Work Unit Report
@@ -83,6 +83,7 @@ Status
 - [x] Domain Employee
 - [x] Risk Map
 - [x] Root Cause Analysis
+- [x] Director Decisions
 
 ---
 
@@ -288,6 +289,16 @@ The milestone that made the framework usable day to day on a project other than 
 - [x] The Check Convention follow-ups -- a carriage return removed only at a line end and printed visibly, the `Employee:` trailer key variants refused, the claims of a merge `commit-msg` cannot classify checked, paths read NUL-delimited, a `grep` pattern after `--` held by the validator (WU-IAENG-395, 396, 397, 405, 406, 407, 428, 429, 442, 446, 461)
 - [x] Main Agent conduct and the release -- No Direct Research reworded, this bump (WU-IAENG-451, 462)
 
+### Premier déploiement (v0.0.17)
+
+The milestone that took what the framework's first deployment on a real project taught. A new project installs in one command, and the installation writes the project's contract and its state file, so no project works for days without either; the CI the framework installs is green on an adopter and bills about 4 job-minutes per push instead of about 19; the conduct is re-read after every compaction and an Employee reads its own first; the Director's decisions have one versioned log and the gestures reserved to the Director are asked in one list; every generated Employee caps its own context, and a generic dispatch is refused; and a workstation profile path is refused in what a change adds.
+
+- [x] Installation -- `/ia-init` and `setup-project.sh`, the contract and state file written at installation, the warning when the contract is missing, the stop gate before the adoption commit (WU-IAENG-465, 468, 469, 470)
+- [x] Installed CI -- `Build & Test` fetches the submodule, `Shellcheck Adapters` checks the project's own scripts, nine checks in one `PR Checks` job, protection updated by `setup-branch-protection.sh --only` (WU-IAENG-466, 467)
+- [x] Conduct and the Director -- the conduct re-read after compaction and `Core/AGENT_CONDUCT.md` read first, the Director's decision log, the gestures reserved to the Director (WU-IAENG-471, 472, 473)
+- [x] Cost and data -- the agents' context cap and the generic-dispatch guard, profile paths refused by the data-policy check (WU-IAENG-474, 475)
+- [x] The milestone and the release -- the milestone named, this bump (WU-IAENG-464, 477)
+
 ---
 
 ## Versioning Policy
@@ -300,13 +311,13 @@ The full, authoritative versioning policy — segment semantics, the `.FIX` vs. 
 
 ## Planned
 
-- TBD — the next milestone is not named yet. The Director names it after the framework's first deployment on a real project, which decides its scope (Director decision, 1 Dec 2026). The known issues listed in `CHANGELOG.md` for v0.0.16 are carried to v0.0.17. Several open issues exist as individual maintenance/tech-debt items, but none alone constitutes the next milestone.
-- Usage rehearsed the existing-repository route and the daily loop on fabricated projects, with a real headless Main Agent dispatching Employees into worktrees (`Governance/DISPATCH_IN_PRACTICE.md`). No project other than the framework has adopted it yet; `Governance/TROUBLESHOOTING.md` exists for what the first one finds.
+- TBD — the next milestone is not named yet. The Director names it. The known issues listed in `CHANGELOG.md` for v0.0.17 are carried to the next version. Several open issues exist as individual maintenance/tech-debt items, but none alone constitutes the next milestone.
+- Premier déploiement took the findings of the framework's first deployment on a real project (issues #558 to #579, filed as `adoption-finding`). The findings it did not take stay open as issues.
 
 ---
 
 ## Next Milestone
 
-TBD — not named yet: the Director names it after the framework's first deployment on a real project (decision of 1 Dec 2026). Its Work Units will be registered under that name in `Registry/work-units.yml`.
+TBD — not named yet: the Director names it. Its Work Units will be registered under that name in `Registry/work-units.yml`.
 
-v0.0.12 carried two milestones under one number: Automation and Convergence both completed on `develop` before either shipped, so both are named in that release's `CHANGELOG.md` heading. A number is not reserved for a milestone that never had a release of its own — so nothing was skipped: Portability took **0.0.13**, Precision **0.0.14**, Adoption **0.0.15** and Usage **0.0.16**. `Governance/VERSIONING_POLICY.md` records why v0.0.12's two milestones shipped together, and why that is not the naming shortcut the same document forbids.
+v0.0.12 carried two milestones under one number: Automation and Convergence both completed on `develop` before either shipped, so both are named in that release's `CHANGELOG.md` heading. A number is not reserved for a milestone that never had a release of its own — so nothing was skipped: Portability took **0.0.13**, Precision **0.0.14**, Adoption **0.0.15**, Usage **0.0.16** and Premier déploiement **0.0.17**. `Governance/VERSIONING_POLICY.md` records why v0.0.12's two milestones shipped together, and why that is not the naming shortcut the same document forbids.
