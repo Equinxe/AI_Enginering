@@ -2015,6 +2015,12 @@ work_units:
     milestone: Usage
     delivers: CHANGELOG.md, Registry/work-units.yml
 
+  - id: WU-IAENG-478
+    employee: DevOps Engineer
+    title: "This repository runs on the framework tier defaults (Director decision of 22 Dec 2026, replacing the 5 Oct 2026 all-Opus choice) - .ia-engineering/tier-map map= returns to strategic=opus, standard=sonnet, lightweight=haiku, frontier=fable, the comment records the decision; the generator defaults are unchanged; .claude/agents/ is not regenerated here (the Main Agent does it after the merge)"
+    milestone: TBD
+    delivers: .ia-engineering/tier-map, changelog.d/WU-IAENG-478.md, Registry/work-units.yml
+
   - id: WU-IAENG-464
     employee: Release Manager
     title: Name the next milestone, Premier déploiement, targeting v0.0.17 (Director decision of 2 Dec 2026) - VERSION.md Next Milestone and its Planned line name it with its scope, what the framework's first deployment on a real project teaches (a one-command installation for an adopting project, issue 554; the adoption findings of that deployment as they are filed; the known issues carried from v0.0.16; the hardening items already deferred to v0.0.17), completed by the Director as the deployment progresses; CLAUDE.md's Next line and README's Planned section name it in the form validate-framework.sh section 21 reads; this Work Unit's own fragment is an exemption

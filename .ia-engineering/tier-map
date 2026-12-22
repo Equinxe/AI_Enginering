@@ -7,15 +7,15 @@
 # the script are unchanged — they remain what an adopting project gets until
 # it records its own choice here.
 #
-# Recorded 5 Oct 2026. Director decision, 5 Oct 2026: every Employee of this
-# repository runs on Opus 5.5 — Strategic Judgment and Standard Execution alike,
-# and Lightweight Execution when a Work Unit is overridden down to it.
-# Strategic Judgment keeps effort high (Director decision, 25 Sep 2026); the
-# other tiers inherit the runtime's default effort.
+# Recorded 22 Dec 2026. Director decision, 22 Dec 2026: this repository uses the
+# framework defaults (Strategic Judgment on Opus with high effort, Standard
+# Execution on Sonnet, Lightweight on Haiku). The 5 Oct 2026 decision (every
+# Employee on Opus 5.5) is replaced. A Work Unit that needs more is upgraded per
+# dispatch (Core/CAPABILITY_TIERS.md, Tier Override).
 #
 # Frontier is NOT a default and this file does not make it one: no generated
 # agent is ever written with the frontier= model. Running a Work Unit at
 # Frontier remains a per-use Tier Override that the Director approves each
 # time (Core/CAPABILITY_TIERS.md, Frontier Override).
-map=strategic=claude-opus-5-5,standard=claude-opus-5-5,lightweight=claude-opus-5-5,frontier=fable
+map=strategic=opus,standard=sonnet,lightweight=haiku,frontier=fable
 effort-map=strategic=high,standard=,lightweight=,frontier=
