@@ -94,6 +94,7 @@ Example: `feat(auth): add POST /auth/login endpoint with JWT response`
 **Assigned by:** [Main Agent — or Engineering Manager, for multi-pole work]
 **Assigned on:** [date]
 **Due:** [date or sprint]
+**Estimated cost:** [order of magnitude in tokens, from the Employees dispatched, their tiers and the expected rounds: about 0.3 M for one review and one round, up to about 1.8 M for two reviewers and three rounds (#578 E2); an estimate, not a quote]
 
 ---
 

@@ -66,7 +66,7 @@ Before this workflow begins:
 
 **Handoff to:** Step 2 (each Employee works their assigned Work Unit independently).
 
-This step is the Main Agent's own planning, not a dispatch, and its plan is the one `Core/ORCHESTRATION.md` Step 3 presents to the Director before anything is dispatched. When the feature is multi-pole work — the Director has mandated it under `Workflows/AUTONOMOUS_DELIVERY.md`, which the Main Agent never decides alone — the Main Agent dispatches the Engineering Manager to define the Work Units instead, and the run continues under that Workflow (`Core/AGENT_CHAINS.md`, Work Unit Decomposition).
+This step is the Main Agent's own planning, not a dispatch, and its plan is the one `Core/ORCHESTRATION.md` Step 3 presents to the Director before anything is dispatched. That plan states the estimated token cost of each Work Unit, as set out in Economy Rules, rule 5. When the feature is multi-pole work — the Director has mandated it under `Workflows/AUTONOMOUS_DELIVERY.md`, which the Main Agent never decides alone — the Main Agent dispatches the Engineering Manager to define the Work Units instead, and the run continues under that Workflow (`Core/AGENT_CHAINS.md`, Work Unit Decomposition).
 
 ---
 
@@ -183,12 +183,13 @@ When the Main Agent executes this merge, an approval given before a merge of `de
 
 # Economy Rules
 
-A Work Unit costs tokens at every dispatch. These four rules keep that cost proportionate to the change. They add no step and drop no gate: the participants and approvals above stay as they are (Director decision, 23 December 2026, issue #578 findings E2, E3 and E7).
+A Work Unit costs tokens at every dispatch. These five rules keep that cost proportionate to the change. They add no step and drop no gate: the participants and approvals above stay as they are (Director decision, 23 December 2026, issue #578 findings E2, E3 and E7).
 
 1. **Model by task.** The Main Agent sets the model from the tier the task needs (`Core/CAPABILITY_TIERS.md`, Tier Override), mapped by the project's own tier map (`Adapters/ai-runtimes/README.md`). The author and the first review of a change to a hook, a check or a security control run at Strategic Judgment. A delta re-review, a document review and QA run at Standard Execution. A mechanical step, such as commit or merge plumbing, runs at Lightweight Execution.
 2. **Review size follows the change.** A Pull Request that does not change executable behaviour (Step 7) gets one review at Standard Execution and no QA, except on the Express Path, where that section's tier applies. QA runs only when executable behaviour changes. `Core/AGENT_CHAINS.md` and Step 7 already say so; this rule adds nothing to them.
 3. **A correction round reuses its reviewer.** The Main Agent resumes the reviewer who asked for the correction and gives it only the delta, rather than starting a fresh reviewer that reads everything again. Exception: when that reviewer's context is already large, about 150,000 tokens (the condensation threshold of `Adapters/ai-runtimes/claude-code/hooks/README.md`), a fresh reviewer with a short brief of the delta costs less.
 4. **No Employee waits more than five minutes on its own context.** For CI, a test suite or a review, it hands back with what it is waiting for, and the Main Agent resumes it when the result is there. A context that waits longer expires from the prompt cache and is written again at about 25 times the price of reading it (a factor measured on one model, #578 E7, not stated for every model).
+5. **The plan states its estimated cost.** Every plan presented to the Director before a Work Unit is launched gives that Work Unit's estimated token cost (Director decision, 23 December 2026, "cost announced first"). The estimate is built from what drives cost: the number of Employees dispatched (author, reviewers, QA), the tier each runs at, and the rounds expected. The measured reference is the range of #578 finding E2: about 0.3 M tokens for one review and one round, up to about 1.8 M for two reviewers and three rounds. The estimate is an order of magnitude, not a quote. When the measured cost of the finished Work Unit is known, its Work Unit Report may compare it with the estimate; this is optional and needs no new mechanism or script.
 
 ---
 
