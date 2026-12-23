@@ -2107,6 +2107,11 @@ work_units:
     title: "An unedited upgrade's .claude/settings.json is current, not customized (#551, Director decision 23 December 2026) - install-hooks.sh --check compares the file to the template with jq == and sets aside only the framework's top-level $comment, which the merge on upgrade keeps; the detail says only its $comment differs and check-framework-drift.sh passes it on; any other difference, a nested $comment included, stays customized, and so does a file that repeats a key at any depth (CR-487-01); a file that is not JSON or a missing jq stays a fault; each new test shown red before the fix"
     milestone: Économie
     delivers: Registry/work-units.yml, Adapters/ai-runtimes/claude-code/install-hooks.sh, Adapters/scripts/check-framework-drift.sh, Adapters/scripts/tests/run.sh, changelog.d/WU-IAENG-487.md
+  - id: WU-IAENG-493
+    employee: Technical Writer
+    title: "The documents no longer describe CLAUDE.md and SESSION_STATE.md as created after the adoption commit (#582) - ONBOARDING Step 1 items 2 and 3, PROJECT_BOOTSTRAP Step 7 and Coverage Checklist, PROJECT_CLAUDE, SESSION_STATE, README Getting Started and the create-project skill say the installer writes both and the DevOps Engineer completes the contract; no script, hook or Core file changed"
+    milestone: Économie
+    delivers: Registry/work-units.yml, Workflows/ONBOARDING.md, Workflows/PROJECT_BOOTSTRAP.md, Templates/PROJECT_CLAUDE.md, Templates/SESSION_STATE.md, README.md, Adapters/ai-runtimes/claude-code/skills/create-project/SKILL.md, changelog.d/WU-IAENG-493.md
   - id: WU-IAENG-486
     employee: Technical Writer
     title: "Core/ORCHESTRATION.md Step 3 lists the estimated token cost among what the plan gives for each Work Unit (#578 E2, Director's exact words 23 December 2026) - one bullet, Give the estimated token cost (Workflows/FEATURE_DEVELOPMENT.md, Economy Rules); no other Core word changed"

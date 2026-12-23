@@ -6,7 +6,7 @@
 
 `CLAUDE.md` at a project's root is the **stable contract** between the project and every AI session that works on it. It is the first thing read on every resume (`Core/AGENT_CONDUCT.md`, Read First) and the one file that tells a session what this project is, who works on it, and which rules are in force.
 
-`Workflows/ONBOARDING.md` Step 1 creates it; Step 4 fills in the roster; Step 7 confirms it. Until this template existed, that instruction said "adapted from the IA Engineering `CLAUDE.md`" and every adopter improvised the single most important file in the project.
+The installation writes a minimal one from the block below; `Workflows/ONBOARDING.md` Step 1 completes it; Step 4 fills in the roster; Step 7 confirms it. Until this template existed, that instruction said "adapted from the IA Engineering `CLAUDE.md`" and every adopter improvised the single most important file in the project.
 
 ## What belongs in it — and what does not
 
@@ -52,7 +52,7 @@ An existing project that uses Claude Code usually has a `CLAUDE.md` already, hol
    Present every contradiction to the Director, through the Main Agent, with the three outcomes below. Change none of those lines until the Director has chosen:
    - **The project's rule is stricter** than the framework's: it stays, under `# Standards in Force`.
    - **The framework's rule applies**: delete the project's line from the file that holds it.
-   - **The project keeps a looser rule for now**: that is a deviation. Delete the line from the file that holds it. Record the deviation, with the condition that ends it, in this Work Unit's Work Unit Report (`Templates/WORK_UNIT_REPORT.md`), and file it as an Issue. `.ia-engineering/SESSION_STATE.md` is created only after this commit. When the Main Agent creates it, it copies each deviation into the file's Governance Deviations in Force section (`# Standards in Force` in the block below; `Workflows/ONBOARDING.md` Step 1 item 3).
+   - **The project keeps a looser rule for now**: that is a deviation. Delete the line from the file that holds it. Record the deviation, with the condition that ends it, in this Work Unit's Work Unit Report (`Templates/WORK_UNIT_REPORT.md`), and file it as an Issue. `.ia-engineering/SESSION_STATE.md` already exists, written by the installation. Copy each deviation into the file's Governance Deviations in Force section (`# Standards in Force` in the block below; `Workflows/ONBOARDING.md` Step 1 item 3).
 
    Delete without asking a project line that restates a framework rule exactly. The template's section already points to the rule, and two copies drift apart. A line that differs at all is a contradiction or a stricter rule: settle it as above.
 4. **Fill or delete every bracketed field** (How to fill it in, above). An existing project has no Project Charter and no Stack Decision ADR. Answer from the existing file, the code and the Director (`Workflows/ONBOARDING.md` Steps 2 and 3). If nobody can answer a field yet, delete it and add the question under `# Open Questions`. Never guess an answer.
