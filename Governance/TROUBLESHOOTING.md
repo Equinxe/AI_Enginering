@@ -489,6 +489,18 @@ To see what a branch requires (read-only): `gh api repos/<owner>/<repo>/branches
 
 ---
 
+## AG. A check stays displayed "in progress" although it succeeded
+
+**Symptom.** A check of a Pull Request is listed as in progress (a yellow dot) long after it should have ended, and waiting on the checks, with `gh pr checks --watch` or the merge box, never returns. The log of the job, opened by hand, shows every step finished and the job green (journal entry D4 of the first deployment, issue #574).
+
+**Cause.** Not established. The status shown on the Pull Request is not the one the job's run holds, and the journal does not say why they diverged. What is established is the state, not the mechanism: the run completed, and the Pull Request kept the earlier state of its check.
+
+**Remedy.** First tell this case from a real wait. `gh run view <run-id> --json status,conclusion` says whether the run completed. A run whose status is `in_progress` or `queued` is waiting for real, and nothing is wrong. A run whose status is `completed` and conclusion `success`, under a check still shown in progress, is this case: re-run that job with `gh run rerun <run-id> --job <job-id>` (the job id is the job's `databaseId`: read it with `gh run view <run-id> --json jobs --jq '.jobs[] | {name, databaseId}'`), and read the new result. Re-run the whole run with `gh run rerun <run-id>` only when the job id cannot be found. A re-run that ends red is a real failure, handled as any failed check. Only a completed green run counts as a pass (`Workflows/FEATURE_DEVELOPMENT.md`, Step 8).
+
+**Prevention.** None in the framework, because the cause is not known. Step 8 of `Workflows/FEATURE_DEVELOPMENT.md` already sends a required check that GitHub cut or that never completed to a re-run, and this entry adds the case where the run completed and the display did not. An Employee that waits on checks hands back after five minutes (Economy Rule 4) and names this entry when the run is complete.
+
+---
+
 # Adding an Entry
 
 1. The Work Unit that fixes the incident adds the entry — same commit, or the fix is not complete (`Governance/CONTRIBUTING.md`, Section 7).
