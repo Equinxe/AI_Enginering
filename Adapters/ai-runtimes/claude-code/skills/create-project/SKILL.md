@@ -32,6 +32,13 @@ Two points it makes that are easy to skip under time pressure, repeated here onl
 - **Phase A question 12 — what constitutes PROOF** for this project's domain. Its answer is what decides whether the project needs a Domain Employee (`Templates/DOMAIN_EMPLOYEE.md`). A project that never answers it discovers the gap much later, when an Employee produces domain output nobody can verify.
 - **The confidential-data question is asked at inception**, not after the first file exists. `Standards/DATA_PROTECTION_STANDARD.md` is structural: the local data directory and the ignore rules have to exist before there is anything to protect.
 
+Four more points, each stated in full in the Workflow and listed here so the first minute of the session goes right:
+
+- **Open with what already exists.** The first thing you ask is whether a specification, mock-ups, a brief or any other document already exists, not question 1. Read what the Director gives you, then ask only what it does not settle, in one numbered batch (Step 1, Before the questions).
+- **A short project gets a short framing.** When the Director says the project is small or due in days, or asks for fewer questions, do not run the rounds one by one: propose a default answer to each question in one block and let the Director correct it. A default is a proposal: nothing is recorded as decided until the Director has replied (Step 1, Short framing).
+- **One order.** Install first (`/ia-init`, or the manual route of the README, which asks the stack), then `/create-project`: Phase A, then Phase B, which confirms the declared stack in the Stack Decision ADR. Say this order at the start, so the Director knows where the session stands (Step 2, Order with the installation).
+- **Propose the roles the workflows require.** Besides what the scope calls for, propose by default the Release Manager and the Engineering Manager: `Workflows/RELEASE.md` needs both, and a project that left them out finds out on the eve of its first release. Say also that an agent is installed for every Employee, but only the roster written in `CLAUDE.md` is active on the project: an agent absent from that list is installed and not yet proposed, not missing (Step 7, Active roster).
+
 ## 3. Run the mechanical half
 
 Three commands, from the project root:
