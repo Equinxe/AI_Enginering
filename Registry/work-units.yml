@@ -2117,6 +2117,11 @@ work_units:
     title: "The plan presented to the Director states each Work Unit's estimated token cost (#578 E2, Director decision 23 December 2026) - built from the Employees dispatched, their tiers and the expected rounds, with the measured 0.3 M to 1.8 M range as reference; rule 5 of Economy Rules in Workflows/FEATURE_DEVELOPMENT.md and one Estimated cost field in Templates/WORK_UNIT.md, no Core file changed"
     milestone: Économie
     delivers: Registry/work-units.yml, Workflows/FEATURE_DEVELOPMENT.md, Templates/WORK_UNIT.md, changelog.d/WU-IAENG-485.md
+  - id: WU-IAENG-494
+    employee: Technical Writer
+    title: "Step 8 of the development workflow states what to do with a required check that GitHub cut (#604) - re-run it with gh run rerun <run-id> --failed, never merge through it, never count it as a pass; a re-run that fails on a real test failure is a real failure; no tolerance for a red check (#567 is the Director's decision)"
+    milestone: Économie
+    delivers: Registry/work-units.yml, Workflows/FEATURE_DEVELOPMENT.md, changelog.d/WU-IAENG-494.md
   - id: WU-IAENG-484
     employee: Technical Writer
     title: "The development workflow states the token-economy rules the Director set on 23 December 2026 (#578 E2, E3, E7) - model by task, one Standard-tier review and no QA for a change that alters no executable behaviour, a correction round resumes its reviewer unless the context is about 150,000 tokens, no Employee waits more than five minutes on its own context; one new section of Workflows/FEATURE_DEVELOPMENT.md, no Core file changed"
