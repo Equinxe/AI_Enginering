@@ -765,7 +765,7 @@ ss_tier_block() {
   # One pass over the output, in the shell: no process per line read. The
   # map lines, the quick check's records, its summary and its command.
   TIER_MAP=""; TIER_SRC=""; TIER_EFFORT=""
-  A_SUM=""; A_CMD=""; A_WHY=""; A_MISS=(); A_STALE=(); A_OLD=(); A_NOREAD=()
+  A_SUM=""; A_CMD=""; A_WHY=""; A_MISS=(); A_STALE=(); A_OLD=(); A_NOREAD=(); A_OWN=()
   while IFS= read -r t_l; do
     case "$t_l" in
       map=*) [ -n "$TIER_MAP" ] || TIER_MAP="$t_l" ;;
@@ -781,7 +781,10 @@ ss_tier_block() {
         # only sorts a stale agent: its framework commit is not the one in
         # use (#471), git gives no commit for this framework (no upgrade is
         # needed for that: a copied framework, or a checkout git refuses to
-        # read), or its framework root is not this framework.
+        # read), its path holds something that is not a generated agent (the
+        # project's own file, or an entry that is not a regular file, which
+        # a generation never replaces: #526), or its framework root is not
+        # this framework.
         a_r="${t_l#agent$'\t'}"; a_s="${a_r%%$'\t'*}"; a_r="${a_r#*$'\t'}"
         a_p="${a_r%%$'\t'*}"; a_d=""
         case "$a_r" in *$'\t'*) a_d="${a_r#*$'\t'}" ;; esac
@@ -790,6 +793,7 @@ ss_tier_block() {
           missing:*) A_MISS+=("$a_p") ;;
           'stale:it was generated from framework commit '*', and git gives no commit for this framework'*) A_NOREAD+=("$a_p") ;;
           'stale:it was generated from framework commit '*|'stale:it records no framework commit'*) A_OLD+=("$a_p") ;;
+          'stale:not a generated agent: '*) A_OWN+=("$a_p") ;;
           stale:*) A_STALE+=("$a_p") ;;
         esac ;;
       *) [ -n "$A_WHY" ] || A_WHY="$t_l" ;;
@@ -861,7 +865,7 @@ ss_tier_block() {
       [ "${#A_WHY}" -gt 160 ] && A_WHY="${A_WHY:0:160}..."
       echo "IA Engineering agents: not checked (${A_WHY:-the check gave no result}). Until the check passes, dispatch no Employee, and never a generic agent in its place, and report the cause to the Director. Check them by hand: bash $A_GEN --check --quick"
       echo
-    elif [ "${#A_MISS[@]}" -gt 0 ] || [ "${#A_STALE[@]}" -gt 0 ] || [ "${#A_OLD[@]}" -gt 0 ] || [ "${#A_NOREAD[@]}" -gt 0 ]; then
+    elif [ "${#A_MISS[@]}" -gt 0 ] || [ "${#A_STALE[@]}" -gt 0 ] || [ "${#A_OLD[@]}" -gt 0 ] || [ "${#A_NOREAD[@]}" -gt 0 ] || [ "${#A_OWN[@]}" -gt 0 ]; then
       # a_list <items...> — "a, b, c and 2 more".
       a_list() {
         local out="" i=0 x
@@ -885,6 +889,10 @@ ss_tier_block() {
       if [ "${#A_NOREAD[@]}" -gt 0 ]; then
         a_cmd "$ROOT"
         A_TXT="${A_TXT:+$A_TXT; }${#A_NOREAD[@]} of $A_N agents are stale ($(a_list "${A_NOREAD[@]}")): each records a framework commit, but git gives none for this framework: it was copied in rather than checked out, or git refuses to read its checkout (git -C $A_CMD_WORD rev-parse --show-toplevel says which)"
+      fi
+      # Last: it ends on what to do before the command that follows.
+      if [ "${#A_OWN[@]}" -gt 0 ]; then
+        A_TXT="${A_TXT:+$A_TXT; }${#A_OWN[@]} of $A_N agent paths hold something that is not a generated agent ($(a_list "${A_OWN[@]}")): the project's own file, or an entry that is not a regular file, which a generation never replaces, so its Employee has no agent until the path is free. Before regenerating, rename the project's agent (its file, and the name: in its frontmatter) or move it elsewhere"
       fi
       a_flat "$A_CMD"; A_CMD="$A_FLAT"
       echo "IA Engineering agents: $A_TXT. Agents are generated in each clone and never committed. Regenerate them before dispatching any Employee: ${A_CMD:-bash $A_GEN}"
