@@ -77,6 +77,7 @@ For each Work Unit:
 - Define the Definition of Done
 - Identify the applicable Standards
 - Write the expected commit message
+- Give the estimated token cost (Workflows/FEATURE_DEVELOPMENT.md, Economy Rules)
 
 Work Units must be atomic: one independently reviewable engineering task each.
 
