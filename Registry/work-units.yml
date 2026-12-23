@@ -2122,6 +2122,11 @@ work_units:
     title: "The development workflow states the token-economy rules the Director set on 23 December 2026 (#578 E2, E3, E7) - model by task, one Standard-tier review and no QA for a change that alters no executable behaviour, a correction round resumes its reviewer unless the context is about 150,000 tokens, no Employee waits more than five minutes on its own context; one new section of Workflows/FEATURE_DEVELOPMENT.md, no Core file changed"
     milestone: Économie
     delivers: Registry/work-units.yml, Workflows/FEATURE_DEVELOPMENT.md, changelog.d/WU-IAENG-484.md
+  - id: WU-IAENG-504
+    employee: Technical Writer
+    title: "Texts of #587 - four sentences that called a check a CI job say check (hooks README, TROUBLESHOOTING entry B, Registry/README.md, Templates/DOMAIN_EMPLOYEE.md), and README Which ref to pin has the adopter compare the pinned commit with the tag before git add; entry AF unchanged, its open point needs a real repository"
+    milestone: Économie
+    delivers: Registry/work-units.yml, Adapters/ai-runtimes/claude-code/hooks/README.md, Governance/TROUBLESHOOTING.md, Registry/README.md, Templates/DOMAIN_EMPLOYEE.md, README.md, changelog.d/WU-IAENG-504.md
   - id: WU-IAENG-483
     employee: Technical Writer
     title: "The documents agree that the installer keeps writing the state file where it writes no CLAUDE.md (#589 item 1, Director decision 22 December 2026) - Templates/SESSION_STATE.md, Workflows/ONBOARDING.md, Adapters/README.md and the hooks README state the exception to the order contract first; no script or hook changed"
