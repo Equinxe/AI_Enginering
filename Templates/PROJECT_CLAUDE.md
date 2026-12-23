@@ -52,7 +52,7 @@ An existing project that uses Claude Code usually has a `CLAUDE.md` already, hol
    Present every contradiction to the Director, through the Main Agent, with the three outcomes below. Change none of those lines until the Director has chosen:
    - **The project's rule is stricter** than the framework's: it stays, under `# Standards in Force`.
    - **The framework's rule applies**: delete the project's line from the file that holds it.
-   - **The project keeps a looser rule for now**: that is a deviation. Delete the line from the file that holds it. Record the deviation, with the condition that ends it, in this Work Unit's Work Unit Report (`Templates/WORK_UNIT_REPORT.md`), and file it as an Issue. `.ia-engineering/SESSION_STATE.md` already exists, written by the installation. Copy each deviation into the file's Governance Deviations in Force section (`# Standards in Force` in the block below; `Workflows/ONBOARDING.md` Step 1 item 3).
+   - **The project keeps a looser rule for now**: that is a deviation. Delete the line from the file that holds it. Record the deviation, with the condition that ends it, in this Work Unit's Work Unit Report (`Templates/WORK_UNIT_REPORT.md`), and file it as an Issue. Copy each deviation into `.ia-engineering/SESSION_STATE.md`, which the installation wrote (where it did not, create it first: `Workflows/ONBOARDING.md` Step 1 item 3), in its Governance Deviations in Force section (`# Standards in Force` in the block below; `Workflows/ONBOARDING.md` Step 1 item 3).
 
    Delete without asking a project line that restates a framework rule exactly. The template's section already points to the rule, and two copies drift apart. A line that differs at all is a contradiction or a stricter rule: settle it as above.
 4. **Fill or delete every bracketed field** (How to fill it in, above). An existing project has no Project Charter and no Stack Decision ADR. Answer from the existing file, the code and the Director (`Workflows/ONBOARDING.md` Steps 2 and 3). If nobody can answer a field yet, delete it and add the question under `# Open Questions`. Never guess an answer.
@@ -61,7 +61,7 @@ An existing project that uses Claude Code usually has a `CLAUDE.md` already, hol
    - Every build, test and run command of the original files is still in `CLAUDE.md` or in a file it imports, unchanged. `git show HEAD:CLAUDE.md` prints the original root file, and `git show HEAD:.claude/CLAUDE.md` the original `.claude/CLAUDE.md`. Check each original the project had, both when it had both.
    - Every `@` import in `CLAUDE.md` names a file that exists. `grep -noE '(^|[[:space:]])@[^[:space:]]+' CLAUDE.md` lists them, and `ls <path>`, run from the root, finds each one. It also lists matches that are not imports, such as `@types/node` in `npm install @types/node` or a handle such as `@alice`: leave those lines untouched.
    - `grep -nF '[' CLAUDE.md` lists every line that holds a bracket. Each listed line is a link or the project's own text, never a template placeholder.
-6. **Commit it**, as the dispatched DevOps Engineer, in its own commit after the adoption commit. Sign it `Employee: DevOps Engineer`. Give it a `Work Unit:` line naming a Work Unit registered in `Registry/work-units.yml` in that same commit, for example `WU-<PREFIX>-002` (`Workflows/PROJECT_BOOTSTRAP.md` Step 4 item 5). The `commit-msg` hook refuses an unregistered id, but it does not require the line (issue #384), so check that the line is there.
+6. **Commit it**, as the dispatched DevOps Engineer, in its own commit after the adoption commit, which already carries the minimal `CLAUDE.md` the installation wrote (Director decision, 23 December 2026); this commit holds the completed or merged contract. Sign it `Employee: DevOps Engineer`. Give it a `Work Unit:` line naming a Work Unit registered in `Registry/work-units.yml` in that same commit, for example `WU-<PREFIX>-002` (`Workflows/PROJECT_BOOTSTRAP.md` Step 4 item 5). The `commit-msg` hook refuses an unregistered id, but it does not require the line (issue #384), so check that the line is there.
 
 **A project with an `AGENTS.md` and no `CLAUDE.md`.** By default, Claude Code reads `AGENTS.md` only while there is no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` (memory documentation, above). Creating the contract therefore stops it reading every `AGENTS.md`: the root one, `.claude/AGENTS.md`, and those in subdirectories.
 - Create `CLAUDE.md` from the block as for a new project, with the same dispatch and the same commit as above.
@@ -263,7 +263,7 @@ Domain terms mean what `.ia-engineering/DOMAIN_GLOSSARY.md` says they mean
 (`ia-engineering/Templates/PROJECT_GLOSSARY.md`). Use a term in that meaning
 and cite its entry where the meaning matters. The file is created when the
 first domain term is settled; until then, a domain word whose meaning matters
-is an Open Question below. A domain word with no entry is a question, never a
+goes under `# Open Questions` once the contract is completed. A domain word with no entry is a question, never a
 guess.
 
 ---

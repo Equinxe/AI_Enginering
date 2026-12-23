@@ -300,8 +300,8 @@ someone starts it: replace its `on:` block, the four lines down to
 `tags: ['v*']`, with the line `on: workflow_dispatch`. The drift check reads
 only that the file exists.
 
-Make the adoption commit: the submodule and the installed tooling, without
-`CLAUDE.md`, signed `Employee: DevOps Engineer`
+Make the adoption commit: the submodule, the installed tooling and the minimal
+`CLAUDE.md` the installation wrote, signed `Employee: DevOps Engineer`
 (`Workflows/PROJECT_BOOTSTRAP.md` Step 4), with a `Work Unit:` line naming the
 adoption Work Unit, registered in `Registry/work-units.yml` in that same commit.
 Its message also carries a `RISK:` record (`Standards/RISK_STANDARD.md`, The
