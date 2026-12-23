@@ -2104,7 +2104,7 @@ work_units:
     delivers: Registry/work-units.yml, Adapters/ai-runtimes/claude-code/hooks/README.md, Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md, Governance/TROUBLESHOOTING.md, changelog.d/WU-IAENG-480.md, Core/CONTEXT_BUDGET.md, VERSION.md, CLAUDE.md, README.md
   - id: WU-IAENG-487
     employee: DevOps Engineer
-    title: "An unedited upgrade's .claude/settings.json is current, not customized (#551, Director decision 23 December 2026) - install-hooks.sh --check compares the file to the template with jq == and sets aside only the framework's top-level $comment, which the merge on upgrade keeps; the detail says only its $comment differs and check-framework-drift.sh passes it on; any other difference, a nested $comment included, stays customized, and a file that is not JSON or a missing jq stays a fault; each new test shown red before the fix"
+    title: "An unedited upgrade's .claude/settings.json is current, not customized (#551, Director decision 23 December 2026) - install-hooks.sh --check compares the file to the template with jq == and sets aside only the framework's top-level $comment, which the merge on upgrade keeps; the detail says only its $comment differs and check-framework-drift.sh passes it on; any other difference, a nested $comment included, stays customized, and so does a file that repeats a key at any depth (CR-487-01); a file that is not JSON or a missing jq stays a fault; each new test shown red before the fix"
     milestone: Économie
     delivers: Registry/work-units.yml, Adapters/ai-runtimes/claude-code/install-hooks.sh, Adapters/scripts/check-framework-drift.sh, Adapters/scripts/tests/run.sh, changelog.d/WU-IAENG-487.md
   - id: WU-IAENG-486

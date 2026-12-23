@@ -11210,6 +11210,43 @@ jq '.hooks.Stop[0]."$comment" = "the project'"'"'s own note"' "$WORK/upgraded-48
 expect 0 "a \$comment below the top level, beside the old one" -- bash "$HK_357" --check
 expect_output "settings${T}customized${T}.claude/settings.json${T}"
 expect_no_output "settings${T}current${T}" "a \$comment below the top level is never set aside"
+# A key repeated beside the old "$comment" (CR-487-01): jq keeps the last
+# copy, which is the template's, so only the raw text shows the earlier one.
+# Whichever copy Claude Code keeps, the file is not said to be the template.
+{ printf '{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "echo dup-487" } ] } ] },\n'
+  sed $'s/\r$//' "$WORK/upgraded-487.json" | sed '1d'; } > .claude/settings.json
+expect 0 "a top-level key repeated beside the old \$comment" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}the project's own settings"
+expect_no_output "settings${T}current${T}" "a top-level key repeated beside the old \$comment is never current"
+expect 0 "a top-level key repeated: the drift check exits 0" -- bash "$DRIFT_358" --format tsv
+expect_output "config${T}customized${T}.claude/settings.json${T}the project's own settings"
+sed $'s/\r$//' "$WORK/upgraded-487.json" \
+  | perl -0pe 's/"command": "/"command": "echo dup-487", "command": "/' > .claude/settings.json
+TOTAL=$((TOTAL + 1))
+if [ "$(grep -c 'dup-487' .claude/settings.json)" = 1 ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   the fixture: one framework entry repeats its command key\n'
+else
+  printf '   FAIL the fixture: no framework entry repeats its command key, so the case tests nothing\n'; FAILED=$((FAILED + 1))
+fi
+expect 0 "a nested key repeated beside the old \$comment" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}the project's own settings"
+expect_no_output "settings${T}current${T}" "a nested key repeated beside the old \$comment is never current"
+expect 0 "a nested key repeated: the drift check exits 0" -- bash "$DRIFT_358" --format tsv
+expect_output "config${T}customized${T}.claude/settings.json${T}the project's own settings"
+# Array order counts: it decides which hook runs first.
+jq '.hooks.PreToolUse |= reverse' "$WORK/upgraded-487.json" | sed $'s/\r$//' > .claude/settings.json
+expect 0 "a framework array reordered beside the old \$comment" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}the project's own settings"
+expect_no_output "settings${T}current${T}" "a framework array reordered beside the old \$comment is never current"
+# A key removed, or nothing left but the "$comment": an entry to act on.
+jq 'del(.permissions)' "$WORK/upgraded-487.json" | sed $'s/\r$//' > .claude/settings.json
+expect 3 "a framework key removed beside the old \$comment: an entry to act on (exit 3)" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}"
+expect_no_output "settings${T}current${T}" "a framework key removed beside the old \$comment is never current"
+printf '{ "%s": "%s" }\n' "\$comment" "$NOTE_487" > .claude/settings.json
+expect 3 "a file that holds only an old \$comment: entries to act on (exit 3)" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}"
+expect_no_output "settings${T}current${T}" "a file that holds only an old \$comment is never current"
 
 # --- not JSON, or no jq: never current --------------------------------------------
 printf '{ "%s": "%s",\n' "\$comment" "$NOTE_487" > .claude/settings.json

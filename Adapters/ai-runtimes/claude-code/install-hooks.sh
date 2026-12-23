@@ -111,7 +111,8 @@
 #                  (current: the template rendered for this project, line
 #                  endings aside, or its settings with only another
 #                  top-level "$comment", said in the detail, which then
-#                  begins: only its "$comment" differs (issue #551);
+#                  begins: only its "$comment" differs (issue #551), and
+#                  no key repeated at any depth;
 #                  customized: the project's own settings
 #                  beside the framework's entries; disabled: that file sets
 #                  "disableAllHooks": true; a fault on path .claude: it is
@@ -531,9 +532,21 @@ settings_current() { [ "$(sed $'s/\r$//' "$DEST")" = "$RENDERED" ]; }
 # is not this case: it stays customized. Called by --check only, on a file
 # settings_mergeable accepted (one JSON object, jq present); a run already
 # leaves such a file as it is, every entry present.
+# A key repeated at any depth rules the case out (CR-487-01): jq keeps the
+# last copy, so an earlier one, a hook command among them, would compare
+# equal unseen, and which copy Claude Code keeps is not checked here. jq
+# --stream reads the text as written, every copy of every key, one event per
+# scalar or empty value; the parsed file has one leaf per such value once the
+# repeated keys are dropped. The two counts are equal only when no key is
+# repeated; on any doubt, a count jq cannot give included, the file stays
+# customized.
 settings_comment_only() {
-  jq -e --argjson tpl "$RENDERED" \
-    'del(."$comment") == ($tpl | del(."$comment")) and ."$comment" != $tpl."$comment"' \
+  local raw
+  raw="$(jq -n --stream '[inputs | select(length == 2)] | length' < "$DEST" 2>/dev/null)" || return 1
+  raw="${raw%$'\r'}"
+  jq -e --argjson tpl "$RENDERED" --argjson raw "$raw" \
+    '([paths(if type == "object" or type == "array" then length == 0 else true end)] | length) == $raw
+     and del(."$comment") == ($tpl | del(."$comment")) and ."$comment" != $tpl."$comment"' \
     < "$DEST" >/dev/null 2>&1
 }
 # settings_mergeable: one JSON object whose 'hooks' is an object, absent or
