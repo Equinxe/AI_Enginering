@@ -2102,6 +2102,11 @@ work_units:
     title: "Documentation follow-ups of v0.0.17 (#589) - the 87 registry titles holding ' #' in Registry/work-units.yml quoted so YAML no longer reads the rest as a comment, each read back to its exact text with PyYAML; the hooks README and claude-code TROUBLESHOOTING entry D say the dispatch guard covers the Agent and Task tool only, not a skill with context: fork, a background session or claude -p; Governance TROUBLESHOOTING entry Y says git submodule update --remote also needs protocol.file.allow=always after adding from a local clone; the Core/CONTEXT_BUDGET.md Read First paragraph and rule 3 size updated as the Director approved; the next milestone named Économie in VERSION.md, CLAUDE.md, README.md and the registry"
     milestone: Économie
     delivers: Registry/work-units.yml, Adapters/ai-runtimes/claude-code/hooks/README.md, Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md, Governance/TROUBLESHOOTING.md, changelog.d/WU-IAENG-480.md, Core/CONTEXT_BUDGET.md, VERSION.md, CLAUDE.md, README.md
+  - id: WU-IAENG-486
+    employee: Technical Writer
+    title: "Core/ORCHESTRATION.md Step 3 lists the estimated token cost among what the plan gives for each Work Unit (#578 E2, Director's exact words 23 December 2026) - one bullet, Give the estimated token cost (Workflows/FEATURE_DEVELOPMENT.md, Economy Rules); no other Core word changed"
+    milestone: Économie
+    delivers: Registry/work-units.yml, Core/ORCHESTRATION.md, changelog.d/WU-IAENG-486.md
   - id: WU-IAENG-485
     employee: Technical Writer
     title: "The plan presented to the Director states each Work Unit's estimated token cost (#578 E2, Director decision 23 December 2026) - built from the Employees dispatched, their tiers and the expected rounds, with the measured 0.3 M to 1.8 M range as reference; rule 5 of Economy Rules in Workflows/FEATURE_DEVELOPMENT.md and one Estimated cost field in Templates/WORK_UNIT.md, no Core file changed"
