@@ -51,7 +51,9 @@ command runs the four installation scripts of the manual route below, in
 their order, and passes on every refusal they make. It stops at the first
 that fails, names it and says how to resume, and never uses `--force`.
 Nothing is written under `~/.claude` and nothing is committed. Then start a
-new session and type `/create-project`. An existing repository is not
+new session and type `/create-project`: it asks the project questions and
+confirms the stack that `/ia-init` declared (`Workflows/PROJECT_BOOTSTRAP.md`,
+Step 2). An existing repository is not
 automated: `/ia-init` says so and stops, and the route below applies.
 
 **Open Claude Code in the repository folder.** The guards and the commands
