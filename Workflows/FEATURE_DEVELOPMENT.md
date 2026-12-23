@@ -181,6 +181,17 @@ When the Main Agent executes this merge, an approval given before a merge of `de
 
 ---
 
+# Economy Rules
+
+A Work Unit costs tokens at every dispatch. These four rules keep that cost proportionate to the change. They add no step and drop no gate: the participants and approvals above stay as they are (Director decision, 23 December 2026, issue #578 findings E2, E3 and E7).
+
+1. **Model by task.** The Main Agent sets the model from the tier the task needs (`Core/CAPABILITY_TIERS.md`, Tier Override), mapped by the project's own tier map (`Adapters/ai-runtimes/README.md`). The author and the first review of a change to a hook, a check or a security control run at Strategic Judgment. A delta re-review, a document review and QA run at Standard Execution. A mechanical step, such as commit or merge plumbing, runs at Lightweight Execution.
+2. **Review size follows the change.** A Pull Request that does not change executable behaviour (Step 7) gets one review at Standard Execution and no QA, except on the Express Path, where that section's tier applies. QA runs only when executable behaviour changes. `Core/AGENT_CHAINS.md` and Step 7 already say so; this rule adds nothing to them.
+3. **A correction round reuses its reviewer.** The Main Agent resumes the reviewer who asked for the correction and gives it only the delta, rather than starting a fresh reviewer that reads everything again. Exception: when that reviewer's context is already large, about 150,000 tokens (the condensation threshold of `Adapters/ai-runtimes/claude-code/hooks/README.md`), a fresh reviewer with a short brief of the delta costs less.
+4. **No Employee waits more than five minutes on its own context.** For CI, a test suite or a review, it hands back with what it is waiting for, and the Main Agent resumes it when the result is there. A context that waits longer expires from the prompt cache and is written again at about 25 times the price of reading it (a factor measured on one model, #578 E7, not stated for every model).
+
+---
+
 # Trivial / Mechanical Changes (Express Path)
 
 For a typo, a one-line fix, or a doc tweak, this workflow does not change. Every participant and every gate above still applies: Business Analyst (Prerequisites), Architect impact review (Prerequisites), Code Reviewer (Step 6), QA Validation (Step 7) when the Pull Request changes executable behaviour as Step 7 defines it, and the Director delivery gate at the end of the Feature Chain (`Core/AGENT_CHAINS.md`). A doc tweak changes none, so it needs no QA Validation — that is Step 7's own condition, not a relaxation made here. No participant is dropped, no gate is skipped, and no step here is made conditional by this section.
