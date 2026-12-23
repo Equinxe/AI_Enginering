@@ -173,8 +173,9 @@ Upgrading is a deliberate `git -C ia-engineering checkout <newer tag>` followed
 by `git add ia-engineering`, reviewed like any other change. Before the
 `git add`, check that the tag resolved to the commit the framework's repository
 holds for it: `git -C ia-engineering rev-parse HEAD` and
-`git -C ia-engineering ls-remote origin 'refs/tags/<tag>^{}'` must print the
-same commit (the `^{}` reads the commit an annotated tag points at). If they
+`git -C ia-engineering ls-remote origin 'refs/tags/<tag>^{}' 'refs/tags/<tag>'` must
+print the same commit: take the `^{}` line when it is present (an annotated tag),
+otherwise the plain line (a lightweight tag). If they
 differ, stop and do not record the pin. Then re-run
 `setup-project-bootstrap.sh <stack>` (the value in `.ia-engineering/stack`)
 **without `--force`**: it adds what the new version needs, appends missing
