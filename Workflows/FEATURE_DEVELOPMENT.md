@@ -155,7 +155,7 @@ A Pull Request **changes executable behaviour** when it changes anything a progr
 
 1. Pull the feature branch.
 2. Validate the implementation against the acceptance criteria defined in the Work Unit, and for each falsifiable criterion replay at least one red run the Work Unit Report pastes (`Standards/TESTING_STANDARD.md`, Falsifiability): a sample, not every test. A replay that does not fail as reported is a defect.
-3. Execute the test plan for the feature.
+3. Execute the test plan for the feature. For every list or table view the Pull Request adds or changes, run the on-screen acceptance of the Test Plan (`Templates/TEST_PLAN.md`, Test Environment) with a realistic volume of data, several dozen rows at least, and at the users' real screen size. A run with a few rows does not pass it.
 4. Report findings:
    - If all criteria pass: sign off.
    - If criteria fail: open a defect and return to Step 3.

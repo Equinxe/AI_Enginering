@@ -8,6 +8,8 @@ A Test Plan defines what will be tested, how, by whom, and what constitutes a pa
 
 Test Plans are created by the QA Engineer before testing begins — not after. Testing without a plan is manual exploration, not validation.
 
+An acceptance run of a screen with few rows hides the defects that only show with a realistic volume: a very wide table whose horizontal scroll bar could only be reached at the bottom of the page passed an acceptance and a review, and the Director found it on delivery (issue #571, C42). For every list or table view, the Test Plan's Test Environment names the number of rows loaded and the users' real screen size, and the run is made with them.
+
 A Test Plan is required for:
 - Every feature with a QA validation step in the Feature Development Workflow.
 - Every release acceptance test in the Release Workflow.
@@ -44,6 +46,11 @@ A Test Plan is required for:
 **Branch / version:** [branch name or version tag]
 **Dependencies:** [external services, databases, or configurations required]
 **Test data:** [how test data will be set up and cleaned up]
+**On-screen acceptance** (for every list or table view; write "no list or table view" when there is none):
+
+| View | Rows loaded | Screen size | Checked |
+|---|---|---|---|
+| [view name] | [a realistic volume: several dozen rows at least, the volume the users will really have, never the three rows of a demo] | [the users' real screen size and zoom, not the developer's monitor] | [the page scrolls as a whole; the horizontal scroll bar of a wide table is reachable without scrolling to the bottom; headers and the actions stay visible; nothing is cut off] |
 
 ---
 
