@@ -42,6 +42,16 @@ The Business Analyst writes and updates the entries: documenting domain vocabula
 - **Cite the entry.** Where the meaning matters, name the file and the term, for example: (`.ia-engineering/DOMAIN_GLOSSARY.md`, "Active customer"). The Employee Brief lists the entries a Work Unit relies on (`Templates/EMPLOYEE_BRIEF.md`, What You Need to Know), so an Employee reads those entries rather than the whole file.
 - **A missing or conflicting term is a question, not a guess.** A domain word the Work Unit needs that has no entry, or that the brief uses in another sense, is missing information: stop and request it (`Core/DECISION_TREE.md`). Never pick a meaning and carry on.
 
+## A term with several meanings
+
+A word often means one thing on one screen, report or process and another elsewhere: a "lot" on the tender screen is a tender lot, on the stock screen a batch. Both meanings are settled, and neither is wrong. Two entries with the same term would let a reader stop at the first, and a single definition that tries to hold both decides no borderline case.
+
+- **One `###` section for the term, one scope block for each meaning.** Each block names its **Scope**, then carries its own Definition, Source, Settled and Previously. A term with one meaning keeps the single form of the template and needs no Scope.
+- **A scope is something a reader can point at:** a screen, a report, a document, a process step, a role. "Sometimes" and "in general" are not scopes. Where one meaning is the default, its Scope line says so ("every screen not listed above"), so a use outside the named scopes is not left unplaced.
+- **A use that fits no scope is a question,** as a missing term is (How Employees use it): stop and request it.
+- **Cite the scope with the term,** for example (`.ia-engineering/DOMAIN_GLOSSARY.md`, "Lot", scope "stock screen"). The Employee Brief lists the entry and the scope a Work Unit relies on.
+- **Each meaning is changed on its own.** A change to one scope moves that block's old definition to its own **Previously** line and leaves the others as they are.
+
 ## Changing a meaning
 
 A meaning that changes is edited in place, with the new source and date. The old definition moves to a **Previously** line with the date it stopped applying, because specifications, tests and data written before that date still carry it. The change is a requirement change: the Business Analyst assesses its impact (its Process, step 7) before the entry changes.
@@ -78,6 +88,52 @@ document with its version.]
 date it stopped applying. Otherwise delete this line.]
 ```
 
+A term that means different things in different places keeps one section and repeats the four fields under each scope, in the form below. Leave this form out of the file when no term needs it.
+
+```markdown
+### [Term]
+
+#### Scope: [the screen, report, document or process step where this meaning holds]
+
+**Definition:** [The meaning in this scope.]
+
+**Source:** [What settled it.]
+
+**Settled:** [6 October 2026]
+
+**Previously:** [Only when this meaning changed. Otherwise delete this line.]
+
+#### Scope: [the other place, or "every other use"]
+
+**Definition:** [The meaning in this scope.]
+
+**Source:** [What settled it.]
+
+**Settled:** [6 October 2026]
+```
+
+An invented example, with a synthetic domain:
+
+```markdown
+### Lot
+
+#### Scope: tender screen
+
+**Definition:** A set of items put to tender together, awarded to one supplier.
+
+**Source:** Director, clarification round 3, question 2
+
+**Settled:** 6 October 2026
+
+#### Scope: stock screen
+
+**Definition:** A batch of goods received on one delivery, with one expiry date.
+
+**Source:** Director, clarification round 3, question 2
+
+**Settled:** 6 October 2026
+```
+
 ---
 
 # Field Reference
@@ -89,6 +145,7 @@ date it stopped applying. Otherwise delete this line.]
 | Source | Shows who decided and where | "Common sense", "standard usage", or blank: an entry with no source is a guess |
 | Settled | Dates the meaning, so older work can be read in its own terms | A relative date ("yesterday"); the date the file was edited instead of the date the meaning was decided |
 | Previously | Keeps older specifications and data readable | Deleting the old meaning, which leaves earlier tests and data unexplained |
+| Scope | Says where one of several meanings of a term holds. Only on a term that has more than one | A scope nobody can point at ("in general"); two entries for the same term instead of two scopes; a scope on a term that has one meaning |
 
 ---
 

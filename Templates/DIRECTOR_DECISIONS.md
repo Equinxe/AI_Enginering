@@ -121,7 +121,7 @@ Three lines of an invented project, to show a replacement. The second decision c
 | The Director's words | The decision itself, as said | A paraphrase; a translation; a third party's answer filed as the Director's; a `\|` left unescaped, which splits the row |
 | Status | `in force`, `replaced` or `withdrawn` | A line deleted instead of marked; a status changed with no new line that explains it |
 | Replaced by | The line that replaced or withdrew this one, or `—` | Left at `—` on a line marked `replaced` or `withdrawn` |
-| Where said | Lets a reviewer find the source | "In conversation", with no date; a path on a workstation |
+| Where said | Lets a reviewer find the source. Round numbers run continuously across the whole project: the next round is one more than the highest round already cited in this column or in the state file's Journal, whatever Work Unit asks it, so "round 14, question 2" names one question for good | A round numbered from 1 again in each Work Unit; "In conversation", with no date; a path on a workstation |
 
 ---
 

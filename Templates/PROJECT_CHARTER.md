@@ -6,7 +6,9 @@
 
 A Project Charter is the durable, reviewable record of the business and project answers gathered before any tech-stack discussion begins.
 
-It captures Phase A of the Project Bootstrap Workflow: the business goal, users, scope, success criteria, constraints, compliance, data sensitivity, scale, lifecycle, stakeholders, and assumptions & risks for a new project — before any technology is chosen.
+It captures Phase A of the Project Bootstrap Workflow: the business goal, users, scope, success criteria, constraints, compliance, data sensitivity, scale, lifecycle, stakeholders, assumptions & risks, and what counts as proof for a new project — before any technology is chosen.
+
+It has twelve sections, one for each of the twelve Phase A questions of `Workflows/PROJECT_BOOTSTRAP.md`, in the same order. Section N answers question N. A section is never merged into another and never skipped: a section with no answer yet says so, and its question goes to Section 11 as an open risk.
 
 The Project Charter does not contain technology decisions. The tech-stack decision (Phase B of the Project Bootstrap Workflow) is captured separately as an Architecture Decision Record. Do not add a stack or technical section to this document.
 
@@ -131,6 +133,18 @@ The frameworks named in Section 6 (GDPR, HIPAA, PCI, SOC 2, ISO 27001, etc.) are
 - **Key assumptions:** [what must be true for this to succeed, or "none identified"]
 - **Biggest risk to delivery:** [the single largest risk, and its likely impact]
 - **Other known risks:** [additional risks worth tracking, or "none"]
+
+---
+
+### 12. What Counts as Proof
+
+[For each output the project produces that someone will act on — a report, a total, a classification, a recommendation — what, concretely, shows it is correct. "The pipeline ran without error" is never the answer.]
+
+| Output | What shows it is correct | Reference it is checked against | Who confirms |
+|---|---|---|---|
+| [output 1] | [e.g., a reconciling total, agreement with an authoritative table, sign-off on a named sample] | [the named source of truth] | [domain expert or Employee] |
+
+**Not answerable yet:** [yes — recorded as the first open risk in Section 11 | no]
 ```
 
 ---
@@ -150,6 +164,7 @@ The frameworks named in Section 6 (GDPR, HIPAA, PCI, SOC 2, ISO 27001, etc.) are
 | Lifecycle | Sets maintenance and investment expectations | Treating every project as a permanent product |
 | Stakeholders & Decision Authority | Establishes who approves what | No named Director or escalation path |
 | Assumptions & Risks | Surfaces what must be true for success and the biggest threat to delivery | Skipping this because "everything is uncertain at inception" — that is precisely why it must be captured |
+| What Counts as Proof | Names, for each output someone will act on, what shows it is correct. It decides whether the project needs a Domain Employee (`Templates/DOMAIN_EMPLOYEE.md`) and what that Employee reconciles against | "The pipeline ran without error"; a proof nobody has agreed to; leaving the section out because the project is "only a tool" |
 
 ---
 
@@ -163,11 +178,11 @@ Phase B — the tech-stack decision — is recorded separately using the ADR Tem
 
 # Storage Convention
 
-Project Charters are stored in: `Governance/charters/` within the project repository.
+The Project Charter is stored in `.ia-engineering/PROJECT_CHARTER.md`, committed.
 
-File naming: `PROJECT_CHARTER-[kebab-case-project-name].md`
-
-Example: `PROJECT_CHARTER-shop-checkout-service.md`
+- **One place for the framing documents.** The Project Charter, the domain glossary (`Templates/PROJECT_GLOSSARY.md`) and the Director decision log (`Templates/DIRECTOR_DECISIONS.md`) all sit in `.ia-engineering/`, beside the declared stack, the Risk Map and the roster. The framework creates no other root folder for them, so a brief, a review or a search names each file without asking where this project put it.
+- **One file.** A repository holds one project, so its charter has one fixed name. A repository that holds two projects (`Workflows/PROJECT_BOOTSTRAP.md`, Project Profiles) keeps one charter per project, each named `PROJECT_CHARTER-[kebab-case-project-name].md` in the same folder.
+- **A project that already keeps a charter** keeps it where it is. Its `CLAUDE.md` names that path in place of this one: a second copy here would be two copies of the same fact, which drift.
 
 ---
 

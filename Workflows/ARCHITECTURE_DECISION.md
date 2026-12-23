@@ -59,7 +59,7 @@ Before this workflow begins:
 
 1. Define the problem that requires an architectural decision.
 2. Confirm the decision meets the ADR threshold (difficult to reverse, cross-cutting, long-term impact).
-3. Notify the Engineering Manager that an ADR process is being initiated.
+3. Notify the Engineering Manager that an ADR process is being initiated. Where no Engineering Manager is active yet (the Stack Decision ADR of `Workflows/PROJECT_BOOTSTRAP.md`, Step 2, which is decided before `Workflows/ONBOARDING.md` Step 4 activates the roster), notify no one: the role does not exist for this project until that decision is made. The Main Agent holds the notice, and the ADR reaches the Engineering Manager as part of the brief it receives at Onboarding Step 4.
 
 **Output:** Decision scope defined. Engineering Manager notified.
 
@@ -140,7 +140,7 @@ No ADR is marked as Accepted without Director approval.
 
 **Actor:** Engineering Manager
 
-1. Distribute the accepted ADR to all engineers affected by the decision.
+1. Distribute the accepted ADR to all engineers affected by the decision. For the Stack Decision ADR of a new project, no Employee is active yet to receive it: the Main Agent keeps it as the input of Onboarding Step 4, which activates the roster from it and briefs the Engineering Manager with it. Nobody is informed before that step, and no step of this workflow waits on a role that step has not yet activated.
 2. Update the architecture documentation index with the new ADR.
 3. Ensure all Work Units affected by this decision reference the ADR.
 

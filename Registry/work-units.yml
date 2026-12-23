@@ -2112,6 +2112,11 @@ work_units:
     title: "Core/ORCHESTRATION.md Step 3 lists the estimated token cost among what the plan gives for each Work Unit (#578 E2, Director's exact words 23 December 2026) - one bullet, Give the estimated token cost (Workflows/FEATURE_DEVELOPMENT.md, Economy Rules); no other Core word changed"
     milestone: Économie
     delivers: Registry/work-units.yml, Core/ORCHESTRATION.md, changelog.d/WU-IAENG-486.md
+  - id: WU-IAENG-503
+    employee: Technical Writer
+    title: "Framing templates and workflows (#571 F11, F12, F13, F14, C42) - the Project Charter has twelve sections, Section 12 What Counts as Proof added, and is stored in .ia-engineering/PROJECT_CHARTER.md beside the glossary and the decision log; the glossary template allows a term with several scopes; the architecture decision workflow informs no role activated after the decision; rounds of questions are numbered continuously across the project; the on-screen acceptance of a list or table uses several dozen rows and the users' real screen size"
+    milestone: Économie
+    delivers: Registry/work-units.yml, Templates/PROJECT_CHARTER.md, Templates/PROJECT_GLOSSARY.md, Templates/DIRECTOR_DECISIONS.md, Templates/TEST_PLAN.md, Workflows/ARCHITECTURE_DECISION.md, Workflows/PROJECT_BOOTSTRAP.md, Workflows/ONBOARDING.md, Workflows/FEATURE_DEVELOPMENT.md, changelog.d/WU-IAENG-503.md
   - id: WU-IAENG-485
     employee: Technical Writer
     title: "The plan presented to the Director states each Work Unit's estimated token cost (#578 E2, Director decision 23 December 2026) - built from the Employees dispatched, their tiers and the expected rounds, with the measured 0.3 M to 1.8 M range as reference; rule 5 of Economy Rules in Workflows/FEATURE_DEVELOPMENT.md and one Estimated cost field in Templates/WORK_UNIT.md, no Core file changed"
