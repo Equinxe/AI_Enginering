@@ -2254,6 +2254,20 @@ ss_check_has  "session-start: no tier-map — prints the target defaults, said s
 ss_check_has  "session-start: no tier-map — names the default Lightweight model" yes "lightweight=haiku,"
 ss_check_has  "session-start: tiers on different models — no same-model line" no "an override between them changes no model"
 
+# The same generator call checks the Employees' agents (WU-IAENG-434). A path
+# of .claude/agents/ that holds the project's own file, without the generated
+# header, or an entry that is not a regular file, is never replaced by a
+# generation: it is named in a clause of its own, with what frees the path,
+# never as an agent whose framework root is another framework (#526).
+AG_OWN="$(ss_repo agents-own)"
+mkdir -p "$AG_OWN/.claude/agents/software-architect.md"
+printf '%s\n' "---" "name: devops-engineer" "description: This project's own DevOps agent, written by hand." "---" "" \
+  "You keep this project's deployments green." > "$AG_OWN/.claude/agents/devops-engineer.md"
+ss_run "$AG_OWN" "$SESSTART" ''
+ss_check_has  "session-start: the project's own agent file — named in a clause of its own (#526)" yes "agent paths hold something that is not a generated agent (software-architect, devops-engineer): the project's own file, or an entry that is not a regular file, which a generation never replaces, so its Employee has no agent until the path is free. Before regenerating, rename the project's agent (its file, and the name: in its frontmatter) or move it elsewhere."
+ss_check_has  "session-start: the project's own agent file — not said to name another framework root (#526)" no "the framework root each one names"
+ss_check_has  "session-start: the project's own agent file — no moved-project clause (#526)" no "If the project moved"
+
 TM_PARTIAL="$(ss_repo tiermap-partial)"
 printf '%s\n' 'map=strategic=big,standard=mid,lightweight=mid,frontier=top' > "$TM_PARTIAL/.ia-engineering/tier-map"
 ss_run "$TM_PARTIAL" "$SESSTART" ''
