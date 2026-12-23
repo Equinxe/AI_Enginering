@@ -48,7 +48,7 @@ Three commands, from the project root:
 
 ## 4. Do not skip the project's own contract
 
-`Templates/PROJECT_CLAUDE.md` becomes the project's `CLAUDE.md`. It is the first thing every future session reads, so a project without one starts every session with no context and no rules.
+The installation writes a minimal `CLAUDE.md` from the block of `Templates/PROJECT_CLAUDE.md`, ending with a To Complete section; the contract Work Unit completes it. It is the first thing every future session reads, so a project without one starts every session with no context and no rules.
 
 ## 5. Stop at the gates
 
