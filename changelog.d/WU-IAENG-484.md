@@ -1,0 +1,3 @@
+### Added
+
+- `Workflows/FEATURE_DEVELOPMENT.md` has a new section, Economy Rules, so every project that uses the workflow receives the token-economy rules the Director set (decision of 23 December 2026, issue #578 findings E2, E3 and E7): the model follows the task's tier; a Pull Request that changes no executable behaviour gets one Standard-tier review and no QA; a correction round resumes its reviewer with only the delta, unless that reviewer's context is about 150,000 tokens, when a fresh reviewer with a short brief costs less; no Employee waits more than five minutes on its own context, because it expires from the prompt cache and is written again at about 25 times the read price. No `Core/` file changed.
