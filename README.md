@@ -317,8 +317,8 @@ someone starts it: replace its `on:` block, the four lines down to
 `tags: ['v*']`, with the line `on: workflow_dispatch`. The drift check reads
 only that the file exists.
 
-Make the adoption commit: the submodule and the installed tooling, without
-`CLAUDE.md`, signed `Employee: DevOps Engineer`
+Make the adoption commit: the submodule, the installed tooling and the minimal
+`CLAUDE.md` the installation wrote, signed `Employee: DevOps Engineer`
 (`Workflows/PROJECT_BOOTSTRAP.md` Step 4), with a `Work Unit:` line naming the
 adoption Work Unit, registered in `Registry/work-units.yml` in that same commit.
 Its message also carries a `RISK:` record (`Standards/RISK_STANDARD.md`, The
@@ -332,10 +332,12 @@ an unregistered Work Unit, but not a missing line. In an existing repository
 it is the first commit of `chore/adopt-ia-engineering`, and both checks read it
 on the Pull Request below.
 
-Then have the Main Agent dispatch the DevOps Engineer to create `CLAUDE.md`
-from the fenced block under **Template** in `Templates/PROJECT_CLAUDE.md` (the
-block's contents only, not the whole file, whose other sections explain how
-to fill it in) and fill it in with your answers. The Main Agent never writes
+The installation has written a minimal `CLAUDE.md` from the fenced block under
+**Template** in `Templates/PROJECT_CLAUDE.md`, ending with a To Complete
+section. Have the Main Agent dispatch the DevOps Engineer to complete it with
+your answers (where the installation wrote none, to create it from the block's
+contents only, not the whole file, whose other sections explain how to fill it
+in). The Main Agent never writes
 the file itself (`Core/MAIN_AGENT_CONDUCT.md`, Dispatch Discipline). If your
 project already has a `CLAUDE.md`, it is kept, and the block is merged into it
 as that template's section **A project that already has a `CLAUDE.md`** says,
@@ -425,7 +427,7 @@ Blocked On section shaped as the template's placeholder, one bracketed text,
 as not filled in, rather than copying it as the step to take, and shows its
 first line. This file is the project's dated operational state,
 read right after `CLAUDE.md` on every resume, and never committed (the install
-gitignores it). Create it **after** those two commits, not before (the installer, `setup-project-bootstrap.sh`, is the exception: it writes the file also where it writes no `CLAUDE.md`, so the session state is never lost): the session-start
+gitignores it). The installer (`setup-project-bootstrap.sh`) has already written it, before the adoption commit, also where it writes no `CLAUDE.md`, so the session state is never lost. Where it did not, create it **after** those two commits, not before: the session-start
 hook compares the file's modification time with the latest commit, so a file
 that predates the first commit is reported as "1 commit(s) behind" on the very
 first session. In an existing repository, create it once `git pull --ff-only`
