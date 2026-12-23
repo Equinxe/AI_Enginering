@@ -198,6 +198,10 @@ The brief names the destination. Two forms are standard:
 - **For a Work Unit that ends in a Pull Request**, the report's substance becomes the PR description — self-contained, per `Standards/PULL_REQUEST_STANDARD.md`, readable by someone with no access to the Employee's working files. The Main Agent's Step 5 verification then works from the PR.
 - **For a Work Unit that does not produce a PR** — research, assessment, a report to the Director — the brief names a file path, and the Employee writes the report there. The chat return is one line: the path.
 
+**The message that announces the report is bounded.** It is at most ten lines: every decision the Director must take **first**, then the verdict, where the report lives, the head commit and the gate result in one line. A long message reaches the Main Agent truncated, and the end is what is lost: in the first deployment, the decisions for the Director sat there (issue #573, finding F33). The detail goes in the report, never in the message.
+
+**A waiting Employee does not send its report again.** A stop to wait for CI, a review or an answer is one line: `Waiting for <what>; report in <where>`. The report is written once, at the end (issue #575, finding F41).
+
 In either case the report is a file or a PR body, not a message in a conversation. Conversations are not durable and are not reviewable by the next Director.
 
 ---

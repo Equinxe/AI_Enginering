@@ -100,6 +100,12 @@ Write it as your final action, in the form of `Templates/WORK_UNIT_REPORT.md`:
 
 **Destination:** [the Pull Request description, or a file path — say which. `Core/AGENT_CONDUCT.md`'s Reporting Contract requires a durable location; a message in a conversation is not one. For an Employee dispatched into a worktree of its own, name the Pull Request description, never a path in the main checkout: see "A report from a worktree", below this template.]
 
+**Start acknowledgement:** your first message, before any work, is one line: `Started WU-<id>`, with the one-line read statement. The Main Agent never relaunches or doubles an Employee on silence alone: it first reads that Employee's last message and the real state (the branch, the worktree, the Pull Request), because a report written on time can reach it late (issue #575, finding C39).
+
+**Message bound:** the message you send when you finish is at most ten lines: the verdict, the Pull Request or file where the report lives, the head commit, the gate result in one line, and every decision for the Director, which comes **first** so that no truncation can remove it. The detail stays in the report, in the Pull Request description or the file named above, never in the message (issue #573, finding F33).
+
+**While you wait:** a stop to wait for CI, a review or an answer sends one line, `Waiting for <what>; report in <where>`, never the report again. A numbered instruction the Main Agent sends meanwhile names the version in force (`Instruction 2 replaces 1`); you apply the latest numbered one (issue #575, finding F41).
+
 It carries a one-word verdict, what was done, **what was not done**, the gate evidence pasted rather than described, any deviation from this brief, your risk records, and this brief's Definition of Done item by item. A bare "Done" is a failed Work Unit: the Main Agent has nothing to verify against, and Step 5 of `Core/ORCHESTRATION.md` will return it.
 
 In the report, and in your commits, test fixtures, Pull Request bodies and review or QA comments, a path is relative to the repository, never an absolute workstation path (`C:\Users\<name>\…`, `/c/Users/<name>/…`, `/home/<name>/…`): that path names your account. A test that needs one uses an invented name. Never copy a document's metadata (author, company, last editor). See `Templates/WORK_UNIT_REPORT.md`, What a report never carries.
@@ -128,6 +134,8 @@ These three bind you whether or not this brief lists them, because their Scope s
 - [e.g., Do not modify the authentication middleware — that is WU-XX scope]
 - [e.g., Do not add new dependencies without Engineering Manager approval]
 - [e.g., The response schema must match the approved contract exactly — no additions]
+
+Whatever this brief adds, this binds every Work Unit whose base branch moves while you work: when the Pull Request is behind its base, or has a conflict, update your branch by **merging** the base branch into it (`git fetch`, then `git merge origin/<base>`), resolve the conflict, and push normally. Never rebase, amend or force-push a branch that has been pushed. "One commit" counts the Work Unit's own commit, not the merge that brings the base in. If the merge needs a decision that is not yours, stop and escalate; never stop silently (issue #573, finding F27).
 
 <!-- Adapters/ai-runtimes/generate-agents.sh copies the list's line that begins "- Run at most one full test suite at a time. " into every generated agent: reword after that beginning freely, but change the beginning there too (ONE_SUITE_PREFIX), or every generation and full --check stops with exit 2. -->
 
@@ -174,6 +182,23 @@ A brief names a framework document by its path from the framework root (`Standar
 A brief never prescribes which model authors the commit. If the runtime adds an optional attribution trailer, it names whichever model actually ran — see `Standards/COMMIT_STANDARD.md`, Runtime attribution trailer.
 
 The test-run limits exist because every Employee shares one machine: on 28 Oct 2026, about ten agents running test suites at once ran the editor out of memory, and a peer framework lost its environment on 26 Oct to three parallel flows running six suites. The required CI checks, not a local full run, are the evidence that every suite passes (`Workflows/FEATURE_DEVELOPMENT.md`, Step 3).
+
+---
+
+# A Short Brief for a Short Gesture
+
+A gesture that is one command or one small edit, with no decision in it (update a branch whose base moved, re-run a check, apply a typo fix the review named, merge an approved Pull Request), gets the **short brief**, not the full template:
+
+```markdown
+## Employee Brief (short) — [WU-ID]
+
+**To:** [Employee]   **Selected by:** "[the rule, quoted]"   **Tier:** [tier]
+**Do:** [the one gesture, in one sentence, naming the exact branch or Pull Request]
+**Done when:** [one checkable fact — e.g. "the Pull Request shows no conflict"]
+**Report:** [the Pull Request, or one line to the Main Agent]. Same start acknowledgement and message bound as the full brief.
+```
+
+The short brief keeps the Employee, its selection rule and the Definition of Done: no gate is dropped, only the sections that have nothing to say. Several gestures of one kind on one branch or one Pull Request, for the same Employee, go in one short brief and one report, not one each. It never applies when the gesture touches a control path, needs a decision, or is `Medium` risk or higher: those take the full brief (issue #573, finding F18).
 
 ---
 
