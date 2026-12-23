@@ -54,6 +54,20 @@ Nothing is written under `~/.claude` and nothing is committed. Then start a
 new session and type `/create-project`. An existing repository is not
 automated: `/ia-init` says so and stops, and the route below applies.
 
+**Open Claude Code in the repository folder.** The guards and the commands
+load from the folder where the session is opened, so open it in the folder that
+holds `.git`, where the submodule was added. If your project folder keeps the
+repository in a subfolder, next to data or documentation folders, opening
+Claude Code one level up loads nothing, and nothing says so.
+
+**A specification received as a Word, Excel or PDF file** cannot enter the
+repository: the data policy refuses `.docx`, `.xlsx` and `.pdf` files at commit.
+Keep the original outside the repository, and write a Markdown version of it in
+`docs/`, which is what the project then reads and versions.
+
+**Duration.** The time the installation takes depends on the load of the
+machine, mostly on the agents it generates. Do not read it as a fixed figure.
+
 **The manual route** is for a runtime other than Claude Code and for an
 existing repository. It is the same installation, command by command.
 
@@ -273,7 +287,10 @@ script refuses and names it. On a private repository on GitHub Free, GitHub
 refuses branch protection. The script says so, changes nothing and exits 1.
 Only the local hooks and the CI checks then enforce the rules, and the checks
 cannot be required ([`Governance/TROUBLESHOOTING.md`](Governance/TROUBLESHOOTING.md)
-entry AD, which also gives their cost in Actions minutes).
+entry AD, which also gives their cost in Actions minutes). What that changes: a
+red check no longer stops a merge, so whoever merges reads the checks first. The
+choices open to the Director, and the merge policy for this case, are the
+subject of issue #567 and are not decided here.
 
 ### The steps that are not commands
 
