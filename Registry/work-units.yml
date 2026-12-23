@@ -2102,6 +2102,11 @@ work_units:
     title: "Documentation follow-ups of v0.0.17 (#589) - the 87 registry titles holding ' #' in Registry/work-units.yml quoted so YAML no longer reads the rest as a comment, each read back to its exact text with PyYAML; the hooks README and claude-code TROUBLESHOOTING entry D say the dispatch guard covers the Agent and Task tool only, not a skill with context: fork, a background session or claude -p; Governance TROUBLESHOOTING entry Y says git submodule update --remote also needs protocol.file.allow=always after adding from a local clone; the Core/CONTEXT_BUDGET.md Read First paragraph and rule 3 size updated as the Director approved; the next milestone named Économie in VERSION.md, CLAUDE.md, README.md and the registry"
     milestone: Économie
     delivers: Registry/work-units.yml, Adapters/ai-runtimes/claude-code/hooks/README.md, Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md, Governance/TROUBLESHOOTING.md, changelog.d/WU-IAENG-480.md, Core/CONTEXT_BUDGET.md, VERSION.md, CLAUDE.md, README.md
+  - id: WU-IAENG-487
+    employee: DevOps Engineer
+    title: "An unedited upgrade's .claude/settings.json is current, not customized (#551, Director decision 23 December 2026) - install-hooks.sh --check compares the file to the template with jq == and sets aside only the framework's top-level $comment, which the merge on upgrade keeps; the detail says only its $comment differs and check-framework-drift.sh passes it on; any other difference, a nested $comment included, stays customized, and so does a file that repeats a key at any depth (CR-487-01); a file that is not JSON or a missing jq stays a fault; each new test shown red before the fix"
+    milestone: Économie
+    delivers: Registry/work-units.yml, Adapters/ai-runtimes/claude-code/install-hooks.sh, Adapters/scripts/check-framework-drift.sh, Adapters/scripts/tests/run.sh, changelog.d/WU-IAENG-487.md
   - id: WU-IAENG-486
     employee: Technical Writer
     title: "Core/ORCHESTRATION.md Step 3 lists the estimated token cost among what the plan gives for each Work Unit (#578 E2, Director's exact words 23 December 2026) - one bullet, Give the estimated token cost (Workflows/FEATURE_DEVELOPMENT.md, Economy Rules); no other Core word changed"

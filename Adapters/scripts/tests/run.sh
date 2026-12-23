@@ -11132,6 +11132,136 @@ expect_output "path${T}broken${T}ia-engineering/Adapters/git-hooks${T}core.hooks
 git config core.hooksPath "$HP0_358"
 expect 0 "clean once more after every single cause" -- bash "$DRIFT_358" --format tsv --strict
 
+section "check-framework-drift.sh — an unedited upgrade that keeps an earlier \$comment in settings.json is current (WU-IAENG-487, #551)"
+
+# A project installs an earlier version, never edits .claude/settings.json,
+# and upgrades by the release notes. The re-run of install-hooks.sh merges the
+# new settings in and keeps the file's top-level "$comment", as it keeps every
+# key of the file. The file then holds the template's settings with the
+# earlier version's note: a fresh install reports it current, so the upgrade
+# reports it current too, and the detail says that only the comment differs.
+# Only that key is set aside: any other difference, a "$comment" below the
+# top level included, is still customized. v1 is the v0.0.15 shape: another
+# "$comment" and no "permissions" (the PowerShell deny came later).
+EX_487="Adapters/ai-runtimes/claude-code/settings.example.json"
+NOTE_487="IA Engineering, an earlier version's note."
+ONLY_487="only its \"\$comment\" differs from the template, rendered for framework root ia-engineering"
+new_repo fw-487
+cp -R "$SCRIPTS/.." ./Adapters
+cp "$SCRIPTS/../../.gitattributes" ./.gitattributes
+jq --arg n "$NOTE_487" '."$comment" = $n | del(.permissions)' "$SCRIPTS/../../$EX_487" | sed $'s/\r$//' > "$EX_487"
+git add -A && git commit -q -m "v1: an earlier settings template" && git tag v1
+cp "$SCRIPTS/../../$EX_487" "$EX_487"
+git add -A && git commit -q -m "v2: the settings template's comment and permissions change" && git tag v2
+FW_487="$PWD"
+
+new_repo drift-487
+git -c protocol.file.allow=always submodule add -q "$FW_487" ia-engineering >/dev/null 2>&1
+git -C ia-engineering checkout -q v1
+bash "$HK_357" >/dev/null 2>&1
+commit_353 "chore(adopt): install the runtime hooks at v1"
+git -C ia-engineering checkout -q v2
+git add ia-engineering && commit_353 "chore(adopt): upgrade the framework to v2"
+expect 0 "the upgrade's re-run of install-hooks.sh merges the new rule into the v1 file" -- bash "$HK_357"
+expect_output "added:   permissions.deny: PowerShell"
+commit_353 "chore(adopt): merge the v2 settings"
+TOTAL=$((TOTAL + 1))
+if [ "$(jq -r '."$comment"' .claude/settings.json | sed $'s/\r$//')" = "$NOTE_487" ] \
+   && ! bash "$HK_357" --print | sed $'s/\r$//' | cmp -s - .claude/settings.json; then
+  [ -n "$VERBOSE" ] && printf '   ok   the fixture: the merged file keeps the v1 %s and is not the template byte for byte\n' "\"\$comment\""
+else
+  printf '   FAIL the fixture: the merged file does not keep the v1 %s, or is the template byte for byte, so the case tests nothing\n' "\"\$comment\""; FAILED=$((FAILED + 1))
+fi
+cp .claude/settings.json "$WORK/upgraded-487.json"
+
+# --- #551: only the framework's "$comment" differs: current, and said -------------
+expect 0 "#551: install-hooks.sh --check after an unedited upgrade exits 0" -- bash "$HK_357" --check
+expect_output "settings${T}current${T}.claude/settings.json${T}$ONLY_487"
+expect_no_output "settings${T}customized${T}" "#551: the unedited upgrade is not called customized by install-hooks.sh --check"
+expect_output "1 settings item(s): 1 current;"
+expect 0 "#551: check-framework-drift.sh after an unedited upgrade exits 0" -- bash "$DRIFT_358" --format tsv
+expect_output "config${T}current${T}.claude/settings.json${T}$ONLY_487"
+expect_no_output "config${T}customized${T}.claude/settings.json" "#551: the unedited upgrade is not called customized by the drift check"
+expect 0 "#551: the text report says it too" -- bash "$DRIFT_358"
+expect_output "only its \"\$comment\" differs"
+expect_no_output "the project's own settings" "#551: the text report does not call it the project's own settings"
+# A file whose "$comment" was removed holds the template's settings all the same.
+jq 'del(."$comment")' "$WORK/upgraded-487.json" | sed $'s/\r$//' > .claude/settings.json
+expect 0 "#551: without its \$comment, the file is current too" -- bash "$HK_357" --check
+expect_output "settings${T}current${T}.claude/settings.json${T}$ONLY_487"
+# A fresh install keeps its own detail: the case above is not said of it.
+bash "$HK_357" --print > .claude/settings.json
+expect 0 "a fresh install is current, with the fresh detail" -- bash "$DRIFT_358" --format tsv
+expect_output "config${T}current${T}.claude/settings.json${T}"
+expect_no_output "\$comment\" differs" "a fresh install is never said to differ in its \$comment"
+
+# --- a real customisation beside the old "$comment": still customized ---------------
+jq '.env = {"IAENG_487": "1"}' "$WORK/upgraded-487.json" | sed $'s/\r$//' > .claude/settings.json
+expect 0 "another key changed beside the old \$comment: install-hooks.sh --check exits 0" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}the project's own settings"
+expect_no_output "settings${T}current${T}" "another key changed beside the old \$comment is never current"
+expect 0 "another key changed beside the old \$comment: the drift check exits 0" -- bash "$DRIFT_358" --format tsv
+expect_output "config${T}customized${T}.claude/settings.json${T}the project's own settings"
+jq '.hooks.Stop[0].hooks[0].timeout = 7' "$WORK/upgraded-487.json" | sed $'s/\r$//' > .claude/settings.json
+expect 3 "a framework entry's field changed beside the old \$comment: an entry to act on (exit 3)" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}"
+# Only the top-level key is the framework's note: one below it is the project's.
+jq '.hooks.Stop[0]."$comment" = "the project'"'"'s own note"' "$WORK/upgraded-487.json" | sed $'s/\r$//' > .claude/settings.json
+expect 0 "a \$comment below the top level, beside the old one" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}"
+expect_no_output "settings${T}current${T}" "a \$comment below the top level is never set aside"
+# A key repeated beside the old "$comment" (CR-487-01): jq keeps the last
+# copy, which is the template's, so only the raw text shows the earlier one.
+# Whichever copy Claude Code keeps, the file is not said to be the template.
+{ printf '{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "echo dup-487" } ] } ] },\n'
+  sed $'s/\r$//' "$WORK/upgraded-487.json" | sed '1d'; } > .claude/settings.json
+expect 0 "a top-level key repeated beside the old \$comment" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}the project's own settings"
+expect_no_output "settings${T}current${T}" "a top-level key repeated beside the old \$comment is never current"
+expect 0 "a top-level key repeated: the drift check exits 0" -- bash "$DRIFT_358" --format tsv
+expect_output "config${T}customized${T}.claude/settings.json${T}the project's own settings"
+sed $'s/\r$//' "$WORK/upgraded-487.json" \
+  | perl -0pe 's/"command": "/"command": "echo dup-487", "command": "/' > .claude/settings.json
+TOTAL=$((TOTAL + 1))
+if [ "$(grep -c 'dup-487' .claude/settings.json)" = 1 ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   the fixture: one framework entry repeats its command key\n'
+else
+  printf '   FAIL the fixture: no framework entry repeats its command key, so the case tests nothing\n'; FAILED=$((FAILED + 1))
+fi
+expect 0 "a nested key repeated beside the old \$comment" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}the project's own settings"
+expect_no_output "settings${T}current${T}" "a nested key repeated beside the old \$comment is never current"
+expect 0 "a nested key repeated: the drift check exits 0" -- bash "$DRIFT_358" --format tsv
+expect_output "config${T}customized${T}.claude/settings.json${T}the project's own settings"
+# Array order counts: it decides which hook runs first.
+jq '.hooks.PreToolUse |= reverse' "$WORK/upgraded-487.json" | sed $'s/\r$//' > .claude/settings.json
+expect 0 "a framework array reordered beside the old \$comment" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}the project's own settings"
+expect_no_output "settings${T}current${T}" "a framework array reordered beside the old \$comment is never current"
+# A key removed, or nothing left but the "$comment": an entry to act on.
+jq 'del(.permissions)' "$WORK/upgraded-487.json" | sed $'s/\r$//' > .claude/settings.json
+expect 3 "a framework key removed beside the old \$comment: an entry to act on (exit 3)" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}"
+expect_no_output "settings${T}current${T}" "a framework key removed beside the old \$comment is never current"
+printf '{ "%s": "%s" }\n' "\$comment" "$NOTE_487" > .claude/settings.json
+expect 3 "a file that holds only an old \$comment: entries to act on (exit 3)" -- bash "$HK_357" --check
+expect_output "settings${T}customized${T}.claude/settings.json${T}"
+expect_no_output "settings${T}current${T}" "a file that holds only an old \$comment is never current"
+
+# --- not JSON, or no jq: never current --------------------------------------------
+printf '{ "%s": "%s",\n' "\$comment" "$NOTE_487" > .claude/settings.json
+expect 1 "an old \$comment in a file that is not JSON is a fault (exit 1)" -- bash "$HK_357" --check
+expect_output "settings${T}fault${T}.claude/settings.json${T}jq cannot read it as JSON ("
+expect 0 "the drift check says it indeterminate" -- bash "$DRIFT_358" --format tsv
+expect_output "config${T}indeterminate${T}.claude/settings.json${T}jq cannot read it as JSON ("
+expect_no_output "config${T}current${T}.claude/settings.json" "a file that is not JSON is never current"
+cp "$WORK/upgraded-487.json" .claude/settings.json
+expect 1 "without jq, the unedited upgrade is a fault, not current (exit 1)" -- env PATH="$NOJQ_358" bash "$HK_357" --check
+expect_output "settings${T}fault${T}.claude/settings.json${T}jq is not installed to read it"
+expect_no_output "settings${T}current${T}" "without jq, the unedited upgrade is never current"
+cp "$WORK/upgraded-487.json" .claude/settings.json
+expect 0 "clean again: the upgraded file restored" -- bash "$HK_357" --check
+
 section "an exported CDPATH does not move a script's own directory (WU-IAENG-365)"
 
 # Every script finds its siblings with SCRIPT_DIR="$(cd "$(dirname ...)" &&
