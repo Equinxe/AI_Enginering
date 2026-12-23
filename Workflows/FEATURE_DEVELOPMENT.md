@@ -122,6 +122,10 @@ This step is the Main Agent's own planning, not a dispatch, and its plan is the 
 2. Open a Pull Request targeting `develop`.
 3. Fill in the PR description: what changed, why, how to test, linked Work Unit.
 4. Assign the Code Reviewer.
+5. Open it ready for review, not as a draft, when its checks are needed. In the first deployment a draft Pull Request started no check, and nothing on the page said so: the Employee waited for results that never came (issue #574, F28). The framework's installed workflows hold no draft condition, so a draft that starts nothing in a project comes from that project's own workflows or settings. When no check appears, look at whether the Pull Request is a draft before anything else, and mark it ready for review.
+6. Do not read a slow start as a failure. Checks started more than 15 minutes after a push in that deployment (#574, F28), and a Pull Request with no check yet is not a Pull Request with a red one. An Employee waiting on them hands back as Economy Rule 4 says and does not poll.
+7. Know what an edit re-runs. Editing the title or description re-runs `PR Checks` and `Framework Validation` only. `Data Policy` and `Control Path Guard` listen to `opened`, `synchronize` and `reopened` (and `Control Path Guard` to the label events), not to `edited`. To re-run all of them, push.
+8. When the Pull Request touches a control path (`Adapters/scripts/check-control-paths.sh` lists them), ask the Director for `control-change/approved` once, when the branch no longer moves: after the last push, the last merge of `develop` into the branch, and the last change to any other label. The Control Path Guard accepts only a `labeled` event for that label, sent by the Director, on the current head commit. Any later push, and any later label added or removed, judges the Pull Request without it and turns the guard red again, so a label asked for early is lost at the next update and has to be asked for again (#574, F24). Registry conflicts make a branch move several times: finish them first.
 
 **Output:** Pull Request open and ready for review.
 
@@ -180,6 +184,19 @@ When the Main Agent executes this merge, an approval given before a merge of `de
 **Output:** Feature merged into `develop`.
 
 **Handoff to:** Release Workflow when the sprint or release cycle concludes.
+
+---
+
+# Stacked Pull Requests
+
+A stack is a Pull Request B whose branch was cut from the branch of an open Pull Request A. Avoid it when the work can be cut into Work Units that each start from `develop`; use it only when B needs A's commits (issue #574, F37). Two Pull Requests of a stack that change the same lines conflict by construction, and the procedure below keeps that cost bounded.
+
+1. **Base.** Open A against `develop`. Open B against A's branch and name A in B's description. Do not open B against `develop` while A is open: its diff would then carry A's commits.
+2. **Checks.** The framework's workflows run on Pull Requests whose base is `main`, `develop` or `release/**`. B, whose base is A's branch, gets no check until it is retargeted (`Governance/TROUBLESHOOTING.md`, entry S). Its author runs the checks locally in the meantime, and nothing is asked of the Director for B before they have run on it.
+3. **Order.** A merges first (Step 8). B is then retargeted to `develop`: GitHub does it when A's branch is deleted after the merge, and `gh pr edit <B> --base develop` does it when it did not. Check the base on the Pull Request page before anything else.
+4. **Update.** Merge `develop` into B's branch and push; never rebase a branch that was pushed. Resolve the conflicts the merge shows, those of `Registry/work-units.yml` and `changelog.d/` first. The push starts B's checks.
+5. **Approvals.** The merge in item 4 is a push: it cancels `control-change/approved` on B, and an approval given before it counts only as `Core/MAIN_AGENT_CONDUCT.md` (Git Execution via Named Employee) allows. B goes to review, and to the Director's label, after its checks are green, once (Step 5 item 8).
+6. **Next.** Repeat items 3 to 5 for each further Pull Request of the stack, one at a time. A stack of n Pull Requests costs n - 1 updates and n label requests, one per Pull Request.
 
 ---
 
