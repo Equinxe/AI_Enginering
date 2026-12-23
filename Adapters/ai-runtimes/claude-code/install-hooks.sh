@@ -109,7 +109,10 @@
 #
 #   settings       current | absent | customized | disabled | fault
 #                  (current: the template rendered for this project, line
-#                  endings aside; customized: the project's own settings
+#                  endings aside, or its settings with only another
+#                  top-level "$comment", said in the detail, which then
+#                  begins: only its "$comment" differs (issue #551);
+#                  customized: the project's own settings
 #                  beside the framework's entries; disabled: that file sets
 #                  "disableAllHooks": true; a fault on path .claude: it is
 #                  a link, and nothing behind it is read)
@@ -514,6 +517,25 @@ finish() {
 # that ends a line is not a difference (a core.autocrlf checkout of the same
 # file); a CR inside a line is one (SEC-IAENG-353-01).
 settings_current() { [ "$(sed $'s/\r$//' "$DEST")" = "$RENDERED" ]; }
+# settings_comment_only (issue #551): the file holds the template's settings
+# for this project, every key and value equal at every depth, and only its
+# top-level "$comment" is another, or absent. An upgrade merges the new
+# entries into a file an earlier version wrote and keeps that file's
+# "$comment", as it keeps every key of the project's (header), so a project
+# that never edited the file ends there.
+# The "$comment" key is the framework's note and Claude Code reads no
+# setting from it; no other key is ignored, nor a "$comment" below the top
+# level, so any real customisation is still customized. Equality is jq's ==,
+# which ignores key order and layout, as the merge's output differs from the
+# template in both. A file that differs only in layout, its "$comment" equal,
+# is not this case: it stays customized. Called by --check only, on a file
+# settings_mergeable accepted (one JSON object, jq present); a run already
+# leaves such a file as it is, every entry present.
+settings_comment_only() {
+  jq -e --argjson tpl "$RENDERED" \
+    'del(."$comment") == ($tpl | del(."$comment")) and ."$comment" != $tpl."$comment"' \
+    < "$DEST" >/dev/null 2>&1
+}
 # settings_mergeable: one JSON object whose 'hooks' is an object, absent or
 # null, or nothing is touched. A project's own settings.json often has no
 # 'hooks' at all: permissions only, a $schema only, or {} (DEF-465-01). The
@@ -822,7 +844,11 @@ if [ "$CHECK" -eq 1 ]; then
   elif ! settings_mergeable; then
     check_fault settings "$REL_DEST" "$(settings_refusal)"
   elif MERGED="$(merge_settings < "$DEST")"; then
-    record settings customized "$REL_DEST" "the project's own settings, with the framework's entries checked one by one"
+    if settings_comment_only; then
+      record settings current "$REL_DEST" "only its \"\$comment\" differs from the template, rendered for framework root $ROOT: an earlier version's note or the project's own, which a run keeps; nothing to act on"
+    else
+      record settings customized "$REL_DEST" "the project's own settings, with the framework's entries checked one by one"
+    fi
   else
     MERGED=""; check_fault settings "$REL_DEST" "the merge computation failed"
   fi

@@ -1306,7 +1306,14 @@ while IFS=$'\t' read -r fam st path detail; do
   case "$fam" in ''|'#'*) continue ;; esac
   case "$fam:$st" in
     settings:absent) SETTINGS_ABSENT=1; rec config absent "$path" "re-run $REL/Adapters/ai-runtimes/claude-code/install-hooks.sh: no framework hook runs in Claude Code" ;;
-    settings:current) rec config current "$path" "" ;;
+    # Current keeps no detail, but the one case that is not the template byte
+    # for byte: only its "$comment" differs (issue #551), said as install-hooks
+    # says it. A prefix match, so the framework root in the detail plays no part.
+    settings:current)
+      case "$detail" in
+        "only its \"\$comment\" differs"*) rec config current "$path" "$detail" ;;
+        *) rec config current "$path" "" ;;
+      esac ;;
     settings:customized) rec config customized "$path" "the project's own settings; the framework entries are checked one by one" ;;
     settings:disabled) rec config disabled "$path" "\"disableAllHooks\": true turns every hook off, the framework's included: remove it" ;;
     hook:present) HOOK_ENTRIES=$((HOOK_ENTRIES + 1)); rec config present "hook: $detail" "" ;;
