@@ -42,6 +42,10 @@ jobs:
   build-and-push:
     name: Build & Push Image
     runs-on: ubuntu-latest
+    # A hang fails in minutes, not at GitHub's 360-minute default (#604).
+    # Conservative: no run of this template is measured here, and an image
+    # build varies by project. Raise it if yours needs more (WU-IAENG-481).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 

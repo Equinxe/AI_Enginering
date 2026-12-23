@@ -163,6 +163,11 @@ jobs:
   checks:
     name: PR Checks
     runs-on: ubuntu-latest
+    # A hang fails in minutes, not at GitHub's 360-minute default (#604).
+    # 3x the longest successful job measured (123 s) is 10. 15 leaves the
+    # steps after a shellcheck timeout (its own, 10, below) time to report:
+    # the hang of #604 was in that step (WU-IAENG-481).
+    timeout-minutes: 15
     # Read-only, the union of what the nine checks used to have; Review
     # Recorded reads the Pull Request's comments. Declaring the block sets
     # every other scope to none: before, the jobs without a block had the
@@ -277,6 +282,12 @@ jobs:
       - name: Run shellcheck on git hooks and scripts
         id: shellcheck
         if: ${{ !cancelled() }}
+        # Its own timeout, under the job's: this step hung for 46 minutes on
+        # 22 Dec 2026 (#604). A step that times out fails, the steps after it
+        # still run, and the report names shellcheck. A job that times out is
+        # cancelled and reports nothing. 3x the longest successful run of this
+        # step measured (106 s), rounded up to 5 (WU-IAENG-481).
+        timeout-minutes: 10
         run: |
           # shellcheck is preinstalled on GitHub-hosted ubuntu-latest runners —
           # no third-party action, no extra install step.
@@ -553,6 +564,9 @@ jobs:
     # does not move the framework pin. An empty decision runs it.
     if: ${{ !cancelled() && needs.checks.outputs.suites != 'false' }}
     runs-on: ubuntu-latest
+    # A hang fails in minutes, not at GitHub's 360-minute default (#604).
+    # 3x the longest successful job measured (261 s), rounded up to 5 (WU-IAENG-481).
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -585,6 +599,9 @@ jobs:
     # Same gate as Script Tests, above.
     if: ${{ !cancelled() && needs.checks.outputs.suites != 'false' }}
     runs-on: ubuntu-latest
+    # A hang fails in minutes, not at GitHub's 360-minute default (#604).
+    # 3x the longest successful job measured (202 s), rounded up to 5 (WU-IAENG-481).
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

@@ -2977,6 +2977,155 @@ GREP_OPERAND_ROOTS=(Adapters/git-hooks Adapters/scripts Adapters/ai-runtimes)
 grep_operand_section "$GREP_OPERAND_ALLOW" "${GREP_OPERAND_ROOTS[@]}"
 
 # ==========================================================================
+section "25. Every CI job sets timeout-minutes"
+# ==========================================================================
+# A job with no timeout-minutes runs until GitHub's default of 360 minutes,
+# and every one of them is billed. On 22 Dec 2026 the PR Checks job hung
+# three times, once with its shellcheck step in progress for 46 minutes
+# (issue #604). WU-IAENG-481 gave every job a timeout chosen from measured
+# durations; this section keeps a new job from arriving without one, in this
+# repository's workflows and in the ones installed in an adopting project.
+#
+# What it reads, at the indentation GitHub's own examples use: the column-0
+# key jobs:, each job as a two-space-indented key under it, and the job's
+# four-space-indented timeout-minutes:, whose value must be a whole number
+# of minutes (a ${{ }} expression is refused: its value cannot be read
+# here). A job that calls a reusable workflow (four-space uses:) cannot set
+# timeout-minutes, so it is counted apart and not refused. A step's own
+# timeout-minutes is deeper and does not count for its job.
+#
+# What it does not read: a quoted job key, a flow-style jobs: { ... } or
+# job, and indentation other than two spaces per level. A two-space line under
+# jobs: that is not a readable job key, a file whose jobs: is never found, and
+# a file under which no job is found are not evaluated rather than passed
+# (convention rule 1); the passing line names the files and jobs read
+# (rule 3).
+#
+# job_timeout_check <file>... — prints "fail<TAB>file:line: ...<TAB>remedy"
+# per job without a usable timeout, "error<TAB>message<TAB>detail" per file
+# it could not evaluate, and a closing "total<TAB>files<TAB>jobs<TAB>reusable".
+# Exits 0 nothing found, 1 a finding, 2 not evaluated. Self-contained,
+# because Adapters/scripts/tests/run.sh extracts and runs it.
+job_timeout_check() {
+  if [ "$#" -eq 0 ]; then
+    printf 'error\tno workflow file was given to read\tNothing was read, which is not a pass.\n'
+    return 2
+  fi
+  awk '
+    function close_job() {
+      if (job != "") {
+        jobs++
+        if (reusable) {
+          reused++
+        } else if (!has_t) {
+          fails++
+          printf "fail\t%s:%d: job %s sets no timeout-minutes\tWithout it a hang runs to GitHub'"'"'s 360-minute default and every minute is billed (#604). Add a job-level timeout-minutes: about 3x the longest successful run of the job, rounded up to 5, at least 10 (WU-IAENG-481).\n", fname, jline, job
+        } else if (tval !~ /^[1-9][0-9]*$/) {
+          fails++
+          printf "fail\t%s:%d: job %s: timeout-minutes is \"%s\", not a whole number of minutes\tWrite the number itself: an expression cannot be read here, and a value of 0 or none is no timeout.\n", fname, tline, job, tval
+        }
+      }
+      job = ""; has_t = 0; tval = ""; reusable = 0
+    }
+    function end_file() {
+      close_job()
+      if (fname == "") return
+      if (!seen) {
+        errors++
+        printf "error\t%s: no column-0 jobs: key was found\tThe file was read and no job was found in it, which is not a pass. If it is a workflow, its jobs: key is outside what this section reads (its header).\n", fname
+      } else if (fjobs == 0) {
+        errors++
+        printf "error\t%s: no job was found under jobs:\tA job is a two-space-indented key under jobs:. None was read, which is not a pass.\n", fname
+      }
+    }
+    FNR == 1 { end_file(); fname = FILENAME; files++; injobs = 0; seen = 0; fjobs = 0 }
+    { sub(/\r$/, "") }
+    /^jobs:[ ]*(#.*)?$/ { injobs = 1; seen = 1; next }
+    /^[^ #]/ { close_job(); injobs = 0; next }
+    !injobs { next }
+    /^  [A-Za-z_][A-Za-z0-9_-]*:[ ]*(#.*)?$/ {
+      close_job()
+      job = $0; sub(/^  /, "", job); sub(/:.*/, "", job)
+      jline = FNR; fjobs++
+      next
+    }
+    /^  [^ #]/ {
+      close_job()
+      errors++
+      printf "error\t%s:%d: a job key this section cannot read\tA quoted key or a flow-style job is not read, and its lines must not count for the job before it. Write the job as an unquoted two-space-indented key with its fields on the lines below.\n", fname, FNR
+      next
+    }
+    job != "" && /^    timeout-minutes:/ {
+      has_t = 1; tline = FNR
+      tval = $0
+      sub(/^    timeout-minutes:[ ]*/, "", tval)
+      sub(/[ ]*#.*$/, "", tval)
+      sub(/[ ]+$/, "", tval)
+      next
+    }
+    job != "" && /^    uses:/ { reusable = 1 }
+    END {
+      end_file()
+      printf "total\t%d\t%d\t%d\n", files, jobs, reused
+      exit (errors ? 2 : (fails ? 1 : 0))
+    }
+  ' "$@"
+}
+
+# job_timeout_section <required>... -- <optional>... — runs job_timeout_check
+# on the files and turns its records into pass, fail and cannot. A required
+# entry that is not a file (a glob that matched nothing is left as its
+# pattern) is not evaluated. An optional entry that is not a file is skipped:
+# GitHub also runs *.yaml workflows, and a directory with none of them is not
+# a missing file. Self-contained apart from pass, fail and cannot, because
+# Adapters/scripts/tests/run.sh extracts and runs it with those stubbed.
+job_timeout_section() {
+  local f out status total="" fails=0 missing="" optional=0
+  local verdict message detail reusable
+  local -a present=()
+  for f in "$@"; do
+    if [ "$f" = "--" ]; then optional=1; continue; fi
+    if [ -f "$f" ]; then
+      present+=("$f")
+    elif [ "$optional" -eq 0 ]; then
+      missing="$missing$f; "
+    fi
+  done
+  if [ -n "$missing" ]; then
+    fails=$((fails + 1))
+    cannot "workflow files to read do not exist: $missing" "A glob that matched nothing is left as its pattern. If these files moved, update JOB_TIMEOUT_FILES."
+  fi
+  if [ "${#present[@]}" -eq 0 ]; then
+    out="$(job_timeout_check)"
+  else
+    out="$(job_timeout_check "${present[@]}")"
+  fi
+  status=$?
+  while IFS=$'\t' read -r verdict message detail reusable; do
+    case "$verdict" in
+      "") ;;
+      fail) fails=$((fails + 1)); fail "$message" "$detail" ;;
+      error) fails=$((fails + 1)); cannot "$message" "$detail" ;;
+      total) total="$detail jobs in $message workflow files, $reusable calling a reusable workflow" ;;
+      *) fails=$((fails + 1)); cannot "job_timeout_check printed a record this section cannot read" "$verdict $message" ;;
+    esac
+  done <<< "$out"
+  if [ "$fails" -eq 0 ] && [ "$status" -eq 0 ] && [ -n "$total" ]; then
+    pass "every CI job sets timeout-minutes: $total"
+  elif [ "$fails" -eq 0 ]; then
+    cannot "the job timeout check produced no verdict" "job_timeout_check exited $status without a finding or its closing 'total' record. Nothing was checked, which is not a pass."
+  fi
+}
+
+# The workflow files the section reads: this repository's own, the ones
+# install.sh copies into an adopting project, and the review bot it documents.
+# The *.yaml globs are optional (job_timeout_section). Adapters/scripts/tests/
+# run.sh reads these two lines.
+JOB_TIMEOUT_FILES=(.github/workflows/*.yml Adapters/github-actions/*.yml Adapters/ai-runtimes/claude-code/review-bot.yml)
+JOB_TIMEOUT_OPTIONAL=(.github/workflows/*.yaml Adapters/github-actions/*.yaml)
+job_timeout_section "${JOB_TIMEOUT_FILES[@]}" -- "${JOB_TIMEOUT_OPTIONAL[@]}"
+
+# ==========================================================================
 # validation_result <checks> <failures> <unevaluated> — prints the result
 # and returns the run's exit code: 0 every check passed, 1 a check found
 # something, 2 at least one check could not be evaluated (the exit codes in
