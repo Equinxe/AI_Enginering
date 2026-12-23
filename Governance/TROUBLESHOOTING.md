@@ -51,7 +51,7 @@ Project-specific incidents belong in the project's own catalog (a `TROUBLESHOOTI
 
 **Remedy.** Fail closed: a roster that cannot be found is a rejection with the paths that were tried.
 
-**Prevention.** `Adapters/git-hooks/commit-msg` fails closed; `install.sh` probes the installed hook with a valid and an invalid trailer and reports "installed but not enforcing" when both pass; the `Employee Trailer` CI job re-validates server-side, since a hook is skippable by `--no-verify` or by never being installed. The same shape applies to `pre-commit`: it fails closed when the scanner cannot be resolved, and `install.sh` probes it against a throwaway index.
+**Prevention.** `Adapters/git-hooks/commit-msg` fails closed; `install.sh` probes the installed hook with a valid and an invalid trailer and reports "installed but not enforcing" when both pass; the `Employee Trailer` check re-validates server-side, since a hook is skippable by `--no-verify` or by never being installed. The same shape applies to `pre-commit`: it fails closed when the scanner cannot be resolved, and `install.sh` probes it against a throwaway index.
 
 ---
 
