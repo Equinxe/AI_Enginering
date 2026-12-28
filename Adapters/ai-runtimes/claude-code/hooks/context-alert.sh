@@ -91,22 +91,32 @@
 # 27 points before the median one: room for a Handoff even when the Work Unit
 # overruns. The alert-to-last-call gap of 10 points is about 64 calls, enough
 # for most Work Units to close. The measurement's own caveat holds: the D+14
-# trial measures the real overshoot.
+# trial measures the real overshoot. Those points are of a 1,000,000-token
+# window. Since Claude Code v2.1.336 the reading is of the auto-compact window
+# (statusline.md, used_percentage), which is the same on a 1M auto-compact
+# window; on a smaller one each point is fewer tokens.
 #
 # THE SESSIONSTART WARNING compares the steps with an ESTIMATE of where
-# auto-compaction may run, as a percentage of the context window the status
-# line measures (Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md, section
-# A, item 5). The median point is window% × (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
-# or 100) / 100, where window% is CLAUDE_CODE_AUTO_COMPACT_WINDOW over an
-# assumed 1,000,000-token context window, or 96 when the variable is unset
-# (the documented ~967K default of a 1M model; 96.8 % measured). The warning
-# uses the FLOOR, 12 points lower: the lowest compaction measured (848,341
-# tokens) came about 120,000 tokens, 12 points of a 1M window, under the
-# median one (968,011), because the reading the status line shows is the last
-# call's, and a large turn can trigger a compaction from there (SRE F3). It
-# warns when the alert is at or above the floor, or else when the last call
+# auto-compaction may run, worked in tokens, then as a percentage of the
+# auto-compact window A, the basis of the status line's reading since
+# v2.1.336 (statusline.md: used_percentage is total_input_tokens as a
+# percentage of the auto-compact window; before, of context_window_size).
+# A is CLAUDE_CODE_AUTO_COMPACT_WINDOW (k or m allowed; under 100,000 read as
+# the 100,000 minimum, over 1,000,000 as 1,000,000), or an assumed 1,000,000
+# when it is unset. The median compaction is BUFFER tokens under A
+# (model-config.md: about 367K on a 400K window, about 967K on 1M), or
+# CLAUDE_AUTOCOMPACT_PCT_OVERRIDE % of A when that is lower (env-vars.md:
+# "higher ones stop at its default threshold"). The warning uses the FLOOR,
+# SPREAD tokens under the median: the lowest compaction measured (848,341
+# tokens) came about 120,000 tokens under the median one (968,011), because
+# the reading the status line shows is the last call's, and a large turn can
+# trigger a compaction from there (SRE F3). A floor at or under 0 tokens is
+# said as 1 %, and the suggestion is then a larger window, not a lower alert.
+# It warns when the alert is at or above the floor, or else when the last call
 # is. Only the environment is read: a window set with /autocompact or the
-# autoCompactWindow setting is not seen. With DISABLE_AUTO_COMPACT or
+# autoCompactWindow setting is not seen, and neither is the model's `auto`
+# window (400K on current 1M models since v2.1.334, model-config.md), so a
+# session on `auto` is estimated as on 1M. With DISABLE_AUTO_COMPACT or
 # DISABLE_COMPACT set there is no auto-compaction to compare with, and no
 # warning. An IAENG_CTX_ALERT_PCT that is not a whole number from 1 to 100 is
 # also said there (the default is used). The payload is not read.
@@ -185,29 +195,43 @@ if [ "$MODE" = session-start ]; then
     case "$v" in ''|0|[Ff][Aa][Ll][Ss][Ee]) ;; *) off=1 ;; esac
   done
   if [ "$off" -eq 0 ]; then
-    WIN_PCT=96
-    SRC="the default window"
+    # In tokens: BUFFER, the documented gap between the auto-compact window
+    # and the compaction (model-config.md); SPREAD, the measured gap between
+    # the median and the lowest compaction (see the header).
+    BUFFER=33000
+    SPREAD=120000
+    A=1000000
+    SRC="an assumed 1,000,000-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW is unset)"
     W="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}"
     if [[ $W =~ ^([0-9]{1,9})([kKmM]?)$ ]]; then
       w=$((10#${BASH_REMATCH[1]}))
       case "${BASH_REMATCH[2]}" in k|K) w=$((w * 1000)) ;; m|M) w=$((w * 1000000)) ;; esac
       [ "$w" -lt 100000 ] && w=100000
       [ "$w" -gt 1000000 ] && w=1000000
-      WIN_PCT=$((w * 100 / 1000000))
-      SRC="CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+      A=$w
+      SRC="a $A-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW)"
     fi
+    C=$((A - BUFFER))
     OV="${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-}"
-    EFF=$WIN_PCT
     if [[ $OV =~ ^[0-9]{1,3}$ ]] && [ "$((10#$OV))" -ge 1 ] && [ "$((10#$OV))" -le 100 ]; then
-      EFF=$((WIN_PCT * 10#$OV / 100))
-      SRC="$SRC and CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+      c=$((A * 10#$OV / 100))
+      [ "$c" -lt "$C" ] && C=$c
+      SRC="$SRC and CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ($((10#$OV)) %)"
     fi
-    FLOOR=$((EFF - 12))
+    EFF=$((C * 100 / A))
+    F=$((C - SPREAD))
+    FLOOR=1
+    [ "$F" -gt 0 ] && FLOOR=$((F * 100 / A))
     [ "$FLOOR" -lt 1 ] && FLOOR=1
+    if [ "$FLOOR" -gt 1 ]; then
+      SUGGEST="suggest an IAENG_CTX_ALERT_PCT below $FLOOR"
+    else
+      SUGGEST="suggest a larger auto-compact window: with this one, a turn as large as the measured spread can reach compaction from any reading"
+    fi
     if [ "$ALERT" -ge "$FLOOR" ]; then
-      MSG="${MSG:+$MSG$'\n'}IA Engineering context alert: the alert threshold ($ALERT %, IAENG_CTX_ALERT_PCT) is at or above where auto-compaction may run: about $EFF % of the context window at the median, and as low as about $FLOOR % (the lowest compaction measured in Governance/CONTEXT_COMPACTION_MEASUREMENT.md came 12 points under the median), estimated from $SRC, assuming a 1,000,000-token window. The alert may come after the compaction it exists to prepare for. Tell the Director in one line, and suggest an IAENG_CTX_ALERT_PCT below $FLOOR (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert)."
+      MSG="${MSG:+$MSG$'\n'}IA Engineering context alert: the alert threshold ($ALERT %, IAENG_CTX_ALERT_PCT) is at or above where auto-compaction may run: about $EFF % of the auto-compact window at the median, and as low as about $FLOOR % (the lowest compaction measured in Governance/CONTEXT_COMPACTION_MEASUREMENT.md came about 120,000 tokens under the median), estimated from $SRC. The alert may come after the compaction it exists to prepare for. Tell the Director in one line, and $SUGGEST (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert)."
     elif [ -n "$LAST" ] && [ "$LAST" -ge "$FLOOR" ]; then
-      MSG="${MSG:+$MSG$'\n'}IA Engineering context alert: the last call ($LAST %) is at or above where auto-compaction may run, as low as about $FLOOR % of the context window (about $EFF % at the median; estimated from $SRC, assuming a 1,000,000-token window); only the first alert, at $ALERT %, is sure to come before it. Tell the Director in one line."
+      MSG="${MSG:+$MSG$'\n'}IA Engineering context alert: the last call ($LAST %) is at or above where auto-compaction may run, as low as about $FLOOR % of the auto-compact window, about $EFF % at the median, estimated from $SRC; only the first alert, at $ALERT %, is sure to come before it. Tell the Director in one line."
     fi
   fi
   # Plain text: session-start.sh prints it among its own lines, and Claude
