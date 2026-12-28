@@ -1518,6 +1518,18 @@ else
   [ -n "$VERBOSE" ] && printf '   ok   --dry-run wrote no Risk Map\n'
 fi
 
+# A stack is one word of VALID_STACKS, compared whole: one argument holding
+# two adjacent stacks, "node web", or a prefix, "nod", is no stack. Refused
+# before anything is written, .ia-engineering/stack included (#557).
+new_repo bs-whole
+echo x > README.md && git add -A && git commit -q -m "seed"
+for v in "node web" "web python" nod "node " ../node; do
+  expect 1 "the bootstrap refuses the stack '$v', exit 1" -- bash "$SCRIPTS/setup-project-bootstrap.sh" "$v"
+  expect_output "Error: unknown stack '$v'."
+done
+expect 1 "... and writes no .ia-engineering/stack" -- test -e .ia-engineering/stack
+expect 0 "... nor anything else: git status is clean" -- test -z "$(git status --porcelain)"
+
 # THE STARTER MUST BE HONEST ABOUT WHAT IT DID NOT DO. Written into a real
 # fixture, it must (a) parse, (b) classify the installed files as intended, and
 # (c) FAIL the check — naming the categories the bootstrap refused to declare
@@ -17734,6 +17746,21 @@ log_is_465() {
   return 1
 }
 
+# no_control_465 <description> — the previous command's output, read byte by
+# byte, holds no control character but its line breaks: no C0, no DEL, and
+# no C1 (C2 80 to C2 9F in UTF-8), whatever the locale this runs in.
+no_control_465() {
+  TOTAL=$((TOTAL + 1))
+  if ! LC_ALL=C grep -q -e '[[:cntrl:]]' -e $'\302''['$'\200''-'$'\237'']' <<< "$LAST_OUTPUT"; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$1"
+  printf '%s\n' "$LAST_OUTPUT" | LC_ALL=C cat -v | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
 VALID_465="$(grep -m1 -- '^VALID_STACKS=' "$SCRIPTS/setup-project-bootstrap.sh")"
 STACKS_465="$(sed -n 's/^VALID_STACKS="\([^"]*\)".*/\1/p' <<< "$VALID_465")"
 
@@ -17834,6 +17861,94 @@ expect_line "setup-project.sh: unknown stack 'node web'. Nothing was run."
 expect 2 "--force: refused, exit 2" -- bash "$CHAIN_465" node --force
 expect_output "setup-project.sh: unknown option '--force'. Nothing was run."
 log_is_465 "... none of the four ran a step"
+
+# flat(), the sanitiser (#557): every control character of a value given to
+# it becomes a space before it is printed, so a refusal stays one line,
+# moves no cursor, sets no title and forges no line. A C1 control (U+009B
+# is ESC [ in one character) is two bytes in UTF-8 and is taken in the C
+# locale too, where bash's [[:cntrl:]] does not see it.
+reset_465
+for c_465 in $'\e' $'\r' $'\t' $'\a' $'\b' $'\v' $'\f' $'\177' $'\302\233' $'\302\205'; do
+  x_465="$(printf '%s' "$c_465" | od -An -tx1 | tr -d ' ')"
+  expect 2 "a control character, byte(s) $x_465, inside the stack: refused, exit 2" -- bash "$CHAIN_465" "node${c_465}web"
+  expect_line "setup-project.sh: unknown stack 'node web'. Nothing was run."
+  expect 2 "... byte(s) $x_465 in the C locale: refused, exit 2" -- env LC_ALL=C bash "$CHAIN_465" "node${c_465}web"
+  expect_line "setup-project.sh: unknown stack 'node web'. Nothing was run."
+  no_control_465 "... and byte(s) $x_465 do not reach the output"
+done
+# What is no control character is kept, in any locale. The second byte of
+# U+015B, C5 9B, is a control in a single-byte locale such as ISO-8859-1,
+# where bash's [[:cntrl:]] would split the letter: flat reads bytes. Where
+# that locale is not installed, bash falls back to C, warns, and this holds.
+NA_465=$'n\303\251\305\233\302\240web'
+for l_465 in "" C en_US.ISO-8859-1; do
+  expect 2 "letters outside ASCII (C3 A9, C5 9B, C2 A0) in the stack, locale '${l_465:-inherited}': refused, exit 2" -- \
+    env LC_ALL="$l_465" bash "$CHAIN_465" "$NA_465"
+  expect_line "setup-project.sh: unknown stack '$NA_465'. Nothing was run."
+done
+expect 2 "escape sequences that clear the screen and set a title: refused, exit 2" -- \
+  bash "$CHAIN_465" $'node\e[2J\e]0;pwned\aweb'
+expect_line "setup-project.sh: unknown stack 'node [2J ]0;pwned web'. Nothing was run."
+no_control_465 "... neither reaches the terminal"
+expect 2 "a carriage return that would overwrite the refusal with a success line: refused, exit 2" -- \
+  bash "$CHAIN_465" $'node\rsetup-project.sh: 4 of 4 steps done. Nothing was committed.'
+expect_line "setup-project.sh: unknown stack 'node setup-project.sh: 4 of 4 steps done. Nothing was committed.'. Nothing was run."
+expect 2 "an option holding an escape sequence: refused, exit 2" -- bash "$CHAIN_465" $'--x\e]0;pwned\a'
+expect_line "setup-project.sh: unknown option '--x ]0;pwned '. Nothing was run."
+expect 2 "a second stack holding a line break and a forged line: refused, exit 2" -- \
+  bash "$CHAIN_465" node $'web\nsetup-project.sh: 4 of 4 steps done.'
+expect_line "setup-project.sh: more than one stack given (node web setup-project.sh: 4 of 4 steps done.). Nothing was run."
+no_control_465 "... on one line"
+# A stack is one word of the list, whole: no prefix, no other case, no blank
+# around it, no path. Each is printed as given, and refused.
+for v_465 in nod Node "node " " node" ./node ../node node/ node/../web ../../../../etc/passwd; do
+  expect 2 "the stack '$v_465': refused, exit 2" -- bash "$CHAIN_465" "$v_465"
+  expect_line "setup-project.sh: unknown stack '$v_465'. Nothing was run."
+done
+# A value is data, never code: its shell metacharacters are printed as they
+# are, and nothing they spell runs. One value a line, read from fd 3.
+while IFS= read -r v_465 <&3; do
+  expect 2 "the stack $v_465: refused, exit 2" -- bash "$CHAIN_465" "$v_465"
+  expect_line "setup-project.sh: unknown stack '$v_465'. Nothing was run."
+done 3<<'EOF'
+$(touch pwned-496)
+`touch pwned-496`
+node;touch pwned-496
+node|touch pwned-496
+node&&touch pwned-496
+*
+node\nweb
+%s%n%x
+${IFS}node
+'node'
+EOF
+expect 1 "... and none of them ran: no file pwned-496" -- test -e pwned-496
+# A very long value: refused whole, on one line, each of its ESC flattened.
+LONG_465=node
+for ((i_465 = 0; i_465 < 3000; i_465++)); do LONG_465+=$'\e[31m'; done
+LONG_465+=web
+expect 2 "a stack of ${#LONG_465} characters holding 3000 escape sequences: refused, exit 2" -- \
+  bash "$CHAIN_465" "$LONG_465"
+expect_line "setup-project.sh: unknown stack '${LONG_465//$'\e'/ }'. Nothing was run."
+no_control_465 "... none of the 3000 reaches the output"
+log_is_465 "... none of these ran a step"
+# A path is flattened too: the framework's own, printed when its
+# VALID_STACKS line cannot be read, and the directory it is run from.
+FWX_465="$WORK/fw"$'\e[31m'"-465"
+mkdir -p "$FWX_465/Adapters/scripts"
+cp "$SCRIPTS/setup-project.sh" "$FWX_465/Adapters/scripts/setup-project.sh"
+stand_in_465 "$FWX_465/Adapters/scripts/setup-project-bootstrap.sh"
+expect 2 "a framework path holding an escape sequence, its VALID_STACKS line unread: refused, exit 2" -- \
+  bash "$FWX_465/Adapters/scripts/setup-project.sh" node
+expect_output " [31m-465/Adapters/scripts/setup-project-bootstrap.sh). Nothing was run."
+no_control_465 "... the path's ESC does not reach the output"
+mkdir -p "$WORK/not-git"$'\e]0;pwned\a'"-465"
+cd "$WORK/not-git"$'\e]0;pwned\a'"-465" || exit 1
+expect 2 "run outside a git work tree from a directory whose name sets a title: refused, exit 2" -- \
+  env GIT_CEILING_DIRECTORIES="$WORK" bash "$P_465/ia-engineering/Adapters/scripts/setup-project.sh" node
+expect_output "not-git ]0;pwned -465 is not inside a git work tree."
+no_control_465 "... the name's ESC and BEL do not reach the output"
+cd "$P_465" || exit 1
 stand_in_465 ia-engineering/Adapters/scripts/setup-project-bootstrap.sh 'VALID_STACKS="node rust"'
 expect 0 "a stack the bootstrap's VALID_STACKS gains is taken: the list is read, not restated" -- bash "$CHAIN_465" rust
 log_is_465 "... and given to the bootstrap" \
@@ -17871,7 +17986,7 @@ cd "$P_465" || exit 1
 git config core.hooksPath .husky/_
 reset_465
 expect 1 "core.hooksPath names the project's own hooks: refused before step 1, exit 1" -- bash "$CHAIN_465" node
-expect_output "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to .husky/_"
+expect_output "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to '.husky/_'"
 log_is_465 "... no step ran"
 git config core.hooksPath "$FW_465/Adapters/git-hooks"
 expect 1 "core.hooksPath names the same hooks in another checkout of the framework: refused, the same directory or nothing" -- \
@@ -17888,13 +18003,37 @@ expect 0 "core.hooksPath names them relative, as install.sh wrote before WU-IAEN
 git config core.hooksPath ""
 reset_465
 expect 1 "core.hooksPath set to an empty value: refused before step 1, exit 1" -- bash "$CHAIN_465" node
-expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to "
+expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to ''"
 git config --unset core.hooksPath
 printf '[core]\n\thooksPath = .husky/_\n' > "$WORK/global-465.gitconfig"
 expect 1 "core.hooksPath set only in the global configuration: refused before step 1, exit 1" -- \
   env GIT_CONFIG_GLOBAL="$WORK/global-465.gitconfig" bash "$CHAIN_465" node
-expect_output "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to .husky/_"
+expect_output "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to '.husky/_'"
 log_is_465 "... neither ran a step"
+# A value read from git config is flattened like any other: a core.hooksPath
+# holding a line break, escape sequences or a very long value is refused on
+# one line, and that line forges no other (#557).
+reset_465
+git config core.hooksPath $'.husky/_\nsetup-project.sh: 4 of 4 steps done. Nothing was committed.'
+expect 1 "core.hooksPath holding a line break and a forged success line: refused before step 1, exit 1" -- \
+  bash "$CHAIN_465" node
+expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to '.husky/_ setup-project.sh: 4 of 4 steps done. Nothing was committed.'"
+no_control_465 "... on one line"
+git config core.hooksPath $'.husky/_\e]0;pwned\a\e[2J'
+expect 1 "core.hooksPath holding escape sequences that set a title and clear the screen: refused, exit 1" -- \
+  bash "$CHAIN_465" node
+expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to '.husky/_ ]0;pwned  [2J'"
+no_control_465 "... neither reaches the terminal"
+LONG_465=.husky/
+for ((i_465 = 0; i_465 < 3000; i_465++)); do LONG_465+=$'\e[31m'; done
+LONG_465+=_
+git config core.hooksPath "$LONG_465"
+expect 1 "a core.hooksPath of ${#LONG_465} characters holding 3000 escape sequences: refused, exit 1" -- \
+  bash "$CHAIN_465" node
+expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to '${LONG_465//$'\e'/ }'"
+no_control_465 "... none of the 3000 reaches the output"
+git config --unset core.hooksPath
+log_is_465 "... none of the three ran a step"
 
 unset STEPS_465_LOG STEPS_465_CTL
 cd "$HERE" || exit 1

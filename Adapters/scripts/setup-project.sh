@@ -91,8 +91,15 @@ usage_line() {
 
 # flat <text> — every control character becomes a space, so a value read
 # from git config or a path can neither split a line nor carry a terminal
-# escape into what this prints.
-flat() { FLAT="${1//[[:cntrl:]]/ }"; }
+# escape into what this prints. It reads bytes, whatever the caller's
+# locale: [[:cntrl:]] takes C0 and DEL there, and a C1 control (U+009B,
+# ESC [ in one character, is one) is taken by its two UTF-8 bytes, C2 80
+# to C2 9F, which bash's class sees only in a UTF-8 locale (#557).
+flat() {
+  local LC_ALL=C
+  FLAT="${1//[[:cntrl:]]/ }"
+  FLAT="${FLAT//$'\302'[$'\200'-$'\237']/ }"
+}
 
 cannot() {
   echo "$ME: $1 Nothing was run." >&2
@@ -134,7 +141,8 @@ for arg in "$@"; do
 done
 
 if [ -z "$STACKS" ]; then
-  cannot "could not read the stacks setup-project-bootstrap.sh takes from its VALID_STACKS line ($BOOTSTRAP_ABS)." \
+  flat "$BOOTSTRAP_ABS"
+  cannot "could not read the stacks setup-project-bootstrap.sh takes from its VALID_STACKS line ($FLAT)." \
     "The framework checkout is incomplete or that line moved. Check the submodule: git submodule status"
 fi
 if [ -z "$STACK" ]; then
@@ -220,7 +228,7 @@ case $? in
     if ! { [ -d "$HP_DIR" ] && [ "$HP_DIR" -ef "$FW/Adapters/git-hooks" ]; }; then
       flat "$HP"
       {
-        echo "$ME: refused before step 1, nothing was run: core.hooksPath is set to $FLAT"
+        echo "$ME: refused before step 1, nothing was run: core.hooksPath is set to '$FLAT'"
         echo "  That is not this framework's Adapters/git-hooks. A project that runs git hooks of its own"
         echo "  from there (husky sets .husky/_, for example) would stop running them with no message:"
         echo "  step 1 runs install.sh, which points core.hooksPath at the framework's hooks."
