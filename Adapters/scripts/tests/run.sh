@@ -14626,6 +14626,23 @@ else
 fi
 ss_434 "$AD_434"
 expect_no_output "IA Engineering agents" "session start: every agent present and naming this framework, not one line"
+# #527 (WU-IAENG-489): another agent of the directory carrying an Employee's
+# name: is said apart. A generation does not change it, so no command is
+# given for it alone, only the rule.
+printf '%s\n' "---" "name: devops-engineer" "---" "" "Ours." > .claude/agents/our-reviewer.md
+ss_434 "$AD_434"
+expect_output "IA Engineering agents: 1 of 3 agents share their name with another agent in .claude/agents/ (devops-engineer): a dispatch to that name may reach the other agent, as the runtime chooses. Give the other agent another name, the name: in its frontmatter (bash '"
+expect_output "' --check --quick names its file); a generation does not change it."
+expect_line "  Until a named Employee can be dispatched, dispatch none, and never a generic agent in its place (Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline)."
+expect_no_output "Regenerate them" "#527: session start gives no command for a name another agent carries"
+# With an agent missing as well, both are said, and the command for the
+# missing one.
+rm -f .claude/agents/devops-engineer.md
+ss_434 "$AD_434"
+expect_output "IA Engineering agents: 1 of 3 roster Employees have no agent in .claude/agents/ (devops-engineer); 1 of 3 agents share their name with another agent in .claude/agents/ (devops-engineer)"
+expect_output "Regenerate them before dispatching any Employee: $REGEN_CMD_434"
+rm -f .claude/agents/our-reviewer.md
+expect 0 "#527: the other agent removed, the Employee's agent regenerated" -- bash "$G_434"
 
 # --- the identity check: a root that exists is not trusted for existing -----
 # A copy of the project: its agents name the ORIGINAL's framework, which is
@@ -17255,6 +17272,27 @@ rm -f "$A_454" 2>/dev/null
 if [ -L "$A_454" ]; then rmdir "$A_454" 2>/dev/null; fi
 rm -rf "$GONE_454"
 
+# --- #532: a FIFO at the agent's path (WU-IAENG-489) -------------------------
+# Both checks opened it: diff, or the quick check's awk, then waited for a
+# writer that never came, and session start with them (SEC-IAENG-454-01). The
+# directory is now listed first and an entry that is not a regular file is
+# never opened. Bounded by timeout, so a regression fails rather than holds the
+# suite.
+block_begin 4 "#532: a FIFO at the agent's path"
+if command -v mkfifo >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 \
+  && mkfifo "$A_454" 2>/dev/null && [ -p "$A_454" ]; then
+  expect 1 "#532: --check returns on a FIFO at the agent's path, and reports it as not a regular file" -- \
+    timeout 180 bash "$GEN_454" --check --format tsv
+  expect_line "agent${T454}stale${T454}${A_454}${T454}${OWN_ENTRY_454}"
+  expect 1 "#532: ... and so does the quick check, which session start runs" -- \
+    timeout 180 bash "$GEN_454" --check --quick --format tsv
+  expect_line "agent${T454}stale${T454}${A_454}${T454}${OWN_ENTRY_454}"
+else
+  skip "$BLOCK_N" "no FIFO can be made here, or no timeout to bound the check"
+fi
+block_end
+rm -f "$A_454"
+
 # The remedy: the project's own agent renamed, its file and its name, then the
 # command the generation printed, run as printed.
 sed 's/^name: devops-engineer$/name: our-devops/' "$WORK/own-454.md" > .claude/agents/our-devops.md
@@ -17263,6 +17301,44 @@ expect 0 "#516: the own agent renamed, the printed command runs as printed" -- e
 generated_454 "$A_454" "#516: ... and writes the Employee's agent"
 same_454 .claude/agents/our-devops.md "$WORK/our-454.md" "#516: ... and leaves the renamed agent as it was"
 expect 0 "#516: --check is green beside the project's own agent" -- bash "$GEN_454" --check --format tsv
+
+# --- #527: the project's own agent renamed, its file but not its name: ------
+# Nothing is replaced, but two agents of the directory carry the name
+# devops-engineer, and which one a dispatch to it reaches is the runtime's
+# choice. Both checks tell it, naming the other file, and exit 1; since a
+# generation does not change it, it is not told as out of date.
+CLASH_454="another agent in its directory carries its name: devops-engineer, in our-devops.md: which of them a dispatch to devops-engineer reaches is the runtime's choice. Give the project's agent another name, the name: in its frontmatter; a generation does not change it"
+cp "$WORK/own-454.md" .claude/agents/our-devops.md
+expect 1 "#527: --check reports the Employee's agent whose name another agent carries" -- \
+  bash "$GEN_454" --check --format tsv
+expect_line "agent${T454}stale${T454}${A_454}${T454}${CLASH_454}"
+expect_line "agent${T454}current${T454}.claude/agents/software-architect.md${T454}"
+expect 1 "#527: --check, text" -- bash "$GEN_454" --check
+expect_output "  1 are current, but another agent in their directory carries the same"
+expect_no_output "out of date with Employees/" "#527: --check does not call it out of date with Employees/"
+expect 1 "#527: the quick check, which session start runs, reports it" -- bash "$GEN_454" --check --quick --format tsv
+expect_line "agent${T454}stale${T454}${A_454}${T454}${CLASH_454}"
+# The name: as the runtime reads it: quoted, a comment after it, CRLF line
+# endings, a byte order mark before the frontmatter.
+printf '\357\273\277---\r\nname: "devops-engineer"  # ours\r\n---\r\n\r\nOurs.\r\n' > .claude/agents/our-devops.md
+expect 1 "#527: a quoted name:, a comment, CRLF and a byte order mark: --check still reports it" -- \
+  bash "$GEN_454" --check --format tsv
+expect_line "agent${T454}stale${T454}${A_454}${T454}${CLASH_454}"
+expect 1 "#527: ... and so does the quick check" -- bash "$GEN_454" --check --quick --format tsv
+expect_line "agent${T454}stale${T454}${A_454}${T454}${CLASH_454}"
+# The Employee's agent missing: told missing, the other agent in its detail.
+rm -f "$A_454"
+expect 1 "#527: the Employee's agent missing: told missing, with the other agent" -- \
+  bash "$GEN_454" --check --format tsv
+expect_line "agent${T454}missing${T454}${A_454}${T454}${CLASH_454}"
+expect 1 "#527: ... and so by the quick check" -- bash "$GEN_454" --check --quick --format tsv
+expect_line "agent${T454}missing${T454}${A_454}${T454}${CLASH_454}"
+# The remedy: another name, even one that begins as the Employee's.
+printf '%s\n' "---" "name: devops-engineer-ours" "---" "" "Ours." > .claude/agents/our-devops.md
+expect 0 "#527: the project's agent given another name, the Employee's agent regenerated" -- bash "$GEN_454"
+expect 0 "#527: ... --check is green" -- bash "$GEN_454" --check --format tsv
+expect 0 "#527: ... and so is the quick check" -- bash "$GEN_454" --check --quick --format tsv
+cp "$WORK/our-454.md" .claude/agents/our-devops.md
 
 # What the generator wrote is still replaced, as before: an agent edited by
 # hand, its header kept, and one with CRLF line endings.

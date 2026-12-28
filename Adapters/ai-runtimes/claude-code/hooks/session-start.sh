@@ -765,7 +765,7 @@ ss_tier_block() {
   # One pass over the output, in the shell: no process per line read. The
   # map lines, the quick check's records, its summary and its command.
   TIER_MAP=""; TIER_SRC=""; TIER_EFFORT=""
-  A_SUM=""; A_CMD=""; A_WHY=""; A_MISS=(); A_STALE=(); A_OLD=(); A_NOREAD=()
+  A_SUM=""; A_CMD=""; A_WHY=""; A_MISS=(); A_STALE=(); A_OLD=(); A_NOREAD=(); A_CLASH=()
   while IFS= read -r t_l; do
     case "$t_l" in
       map=*) [ -n "$TIER_MAP" ] || TIER_MAP="$t_l" ;;
@@ -781,16 +781,22 @@ ss_tier_block() {
         # only sorts a stale agent: its framework commit is not the one in
         # use (#471), git gives no commit for this framework (no upgrade is
         # needed for that: a copied framework, or a checkout git refuses to
-        # read), or its framework root is not this framework.
+        # read), or its framework root is not this framework. Another file
+        # of the directory may also carry its name: (#527): said apart, as a
+        # generation does not change it, alone or after another reason.
         a_r="${t_l#agent$'\t'}"; a_s="${a_r%%$'\t'*}"; a_r="${a_r#*$'\t'}"
         a_p="${a_r%%$'\t'*}"; a_d=""
         case "$a_r" in *$'\t'*) a_d="${a_r#*$'\t'}" ;; esac
         a_p="${a_p##*/}"; a_p="${a_p%.md}"
         case "$a_s:$a_d" in
           missing:*) A_MISS+=("$a_p") ;;
+          'stale:another agent in its directory carries its name: '*) ;;
           'stale:it was generated from framework commit '*', and git gives no commit for this framework'*) A_NOREAD+=("$a_p") ;;
           'stale:it was generated from framework commit '*|'stale:it records no framework commit'*) A_OLD+=("$a_p") ;;
           stale:*) A_STALE+=("$a_p") ;;
+        esac
+        case "$a_d" in
+          'another agent in its directory carries its name: '*|*'; also, another agent in its directory carries its name: '*) A_CLASH+=("$a_p") ;;
         esac ;;
       *) [ -n "$A_WHY" ] || A_WHY="$t_l" ;;
     esac
@@ -854,14 +860,15 @@ ss_tier_block() {
     # Every case where an Employee cannot be dispatched by name ends on the
     # same rule: no generic agent in its place (Core/MAIN_AGENT_CONDUCT.md,
     # Dispatch Discipline), and a failure goes to the Director.
-    A_RULE="Until a named Employee can be dispatched, dispatch none, and never a generic agent in its place (Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline). If the command fails, stop and report it to the Director."
+    A_RULE_ONE="Until a named Employee can be dispatched, dispatch none, and never a generic agent in its place (Core/MAIN_AGENT_CONDUCT.md, Dispatch Discipline)."
+    A_RULE="$A_RULE_ONE If the command fails, stop and report it to the Director."
     if [ -z "$A_N" ]; then
       # No verdict is never silence: the check did not run to its end.
       a_flat "$A_WHY"; A_WHY="$A_FLAT"
       [ "${#A_WHY}" -gt 160 ] && A_WHY="${A_WHY:0:160}..."
       echo "IA Engineering agents: not checked (${A_WHY:-the check gave no result}). Until the check passes, dispatch no Employee, and never a generic agent in its place, and report the cause to the Director. Check them by hand: bash $A_GEN --check --quick"
       echo
-    elif [ "${#A_MISS[@]}" -gt 0 ] || [ "${#A_STALE[@]}" -gt 0 ] || [ "${#A_OLD[@]}" -gt 0 ] || [ "${#A_NOREAD[@]}" -gt 0 ]; then
+    elif [ "${#A_MISS[@]}" -gt 0 ] || [ "${#A_STALE[@]}" -gt 0 ] || [ "${#A_OLD[@]}" -gt 0 ] || [ "${#A_NOREAD[@]}" -gt 0 ] || [ "${#A_CLASH[@]}" -gt 0 ]; then
       # a_list <items...> — "a, b, c and 2 more".
       a_list() {
         local out="" i=0 x
@@ -885,6 +892,19 @@ ss_tier_block() {
       if [ "${#A_NOREAD[@]}" -gt 0 ]; then
         a_cmd "$ROOT"
         A_TXT="${A_TXT:+$A_TXT; }${#A_NOREAD[@]} of $A_N agents are stale ($(a_list "${A_NOREAD[@]}")): each records a framework commit, but git gives none for this framework: it was copied in rather than checked out, or git refuses to read its checkout (git -C $A_CMD_WORD rev-parse --show-toplevel says which)"
+      fi
+      # Another file of .claude/agents/ carrying an Employee's name: (#527).
+      # Only the Employee's name is shown, as for every record: bash $A_GEN
+      # --check --quick names the other file.
+      if [ "${#A_CLASH[@]}" -gt 0 ]; then
+        A_TXT="${A_TXT:+$A_TXT; }${#A_CLASH[@]} of $A_N agents share their name with another agent in .claude/agents/ ($(a_list "${A_CLASH[@]}")): a dispatch to that name may reach the other agent, as the runtime chooses. Give the other agent another name, the name: in its frontmatter (bash $A_GEN --check --quick names its file); a generation does not change it"
+      fi
+      # A name clash alone has no command to run: the rule alone follows.
+      if [ "${#A_MISS[@]}" -eq 0 ] && [ "${#A_STALE[@]}" -eq 0 ] && [ "${#A_OLD[@]}" -eq 0 ] && [ "${#A_NOREAD[@]}" -eq 0 ]; then
+        echo "IA Engineering agents: $A_TXT."
+        echo "  $A_RULE_ONE"
+        echo
+        return 0
       fi
       a_flat "$A_CMD"; A_CMD="$A_FLAT"
       echo "IA Engineering agents: $A_TXT. Agents are generated in each clone and never committed. Regenerate them before dispatching any Employee: ${A_CMD:-bash $A_GEN}"

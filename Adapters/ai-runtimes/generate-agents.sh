@@ -63,6 +63,16 @@
 # its reason, writes the other agents and exits 1 with the command that
 # regenerates, and --check, full or quick, reports it.
 #
+# Neither check opens an entry that is not a regular file (#532): a FIFO at
+# an agent's path held either of them for ever. Both list the directory
+# first, with the shell's own tests, and report such an entry as not a
+# regular file. A project's own agent may also carry an Employee's name in
+# its frontmatter under another file name: reviewer.md with name:
+# code-reviewer (#527). Nothing is replaced then, but a dispatch to that name
+# reaches one of the two, as the runtime chooses. --check, full or quick,
+# reports the Employee's agent as stale, with the other file's name and the
+# remedy: give the project's agent another name.
+#
 # Usage:
 #   ./Adapters/ai-runtimes/generate-agents.sh [options]
 #
@@ -100,7 +110,8 @@
 #                     differs in its mapping only rather than in its Employee
 #                     definition, or is not a generated agent (no generated
 #                     header, or not a readable regular file), which a
-#                     generation never replaces. Ends with
+#                     generation never replaces, or is current while another
+#                     file of the directory carries its name: (#527). Ends with
 #                     the command that regenerates, as it runs from the
 #                     directory --check was run from.
 #   --quick           with --check only: what can be told without generating
@@ -115,7 +126,8 @@
 #                     commit, and one generated before an upgrade are stale.
 #                     Any other content difference (another mapping, an edit)
 #                     needs --check without it. A root that is a network path
-#                     is never opened.
+#                     is never opened. Another file of the directory carrying
+#                     an agent's name: is told, as --check tells it (#527).
 #   --format text|tsv with --check only (default text). tsv is for a caller:
 #                     one record per roster Employee,
 #                       agent TAB <status> TAB <path> TAB <detail>
@@ -702,6 +714,86 @@ own_entry() {
   return 0
 }
 
+# --- What else the agents' directory holds (#532, #527) ----------------------
+#
+# list_agents_dir — what $OUT holds, told by the shell's own tests, which open
+# no entry: AG_FILES the regular files named *.md, in the glob's order,
+# AG_LIST the same names, each after a "/", and AG_NOTREG the name of each
+# entry that is not a regular file (a FIFO, a directory, a dangling link),
+# each after a "/". A file name holds no "/". Read once, before either check
+# opens an agent: a check opens no entry that is not a regular file, as a
+# FIFO would hold it for ever (#532, SEC-IAENG-454-01). An entry that becomes
+# a FIFO between this listing and its read still holds the check: that takes
+# write access to the directory, and the check stays fail-closed.
+list_agents_dir() {
+  AG_FILES=(); AG_LIST=""; AG_NOTREG=""
+  local e b
+  for e in "$OUT"/*; do
+    b="${e##*/}"
+    if [ -f "$e" ]; then
+      case "$b" in *.md) AG_FILES+=("$b"); AG_LIST="$AG_LIST/$b" ;; esac
+    elif [ -e "$e" ] || [ -L "$e" ]; then
+      AG_NOTREG="$AG_NOTREG/$b"
+    fi
+  done
+}
+
+# fm_name(f) — the name: in the frontmatter of the file f, which is the name
+# the runtime dispatches to (#527): the first top-level name: line between a
+# first line "---" (a UTF-8 byte order mark before it is not part of it) and
+# the next one, without its quotes, or without a comment after it. Empty
+# when the file opens no frontmatter, closes none within its first 1,000
+# lines, or names none. Given to both checks, so the two cannot disagree.
+AWK_FMNAME='
+    function fm_name(f,   l, n, v, got, rc, q) {
+      n = 0; v = ""; got = 0
+      while ((rc = (getline l < f)) > 0) {
+        n++
+        sub(/\r$/, "", l)
+        if (n == 1) {
+          sub(/^\357\273\277/, "", l)
+          if (l != "---") break
+          continue
+        }
+        if (l == "---") { close(f); return got ? v : "" }
+        if (n > 1000) break
+        if (!got && l ~ /^name:([ \t]|$)/) {
+          got = 1; v = l; sub(/^name:[ \t]*/, "", v)
+          q = substr(v, 1, 1)
+          if ((q == "\"" || q == "\047") && index(substr(v, 2), q) > 0) {
+            v = substr(v, 2); v = substr(v, 1, index(v, q) - 1)
+          } else {
+            sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
+          }
+        }
+      }
+      close(f)
+      return ""
+    }'
+
+# clash_of <slug> <dest> — CLASH_WHY says which other agents of the directory
+# carry the name <slug> (#527), the name the generated agent at <dest>
+# dispatches to; empty when none does. AG_NAMES holds each AG_FILES file's
+# name:, in the same order, and AG_NAMES_NL the same names, each between two
+# newlines, so that an Employee whose name no file carries costs one match.
+# The agent's own path is not another agent: compared by name, then by -ef,
+# which also tells the agent written <slug>.md on a file system that ignores
+# case. The other file is the project's: a generation never renames it.
+clash_of() {
+  CLASH_WHY=""
+  case "$AG_NAMES_NL" in *$'\n'"$1"$'\n'*) ;; *) return 0 ;; esac
+  local i c=""
+  for i in "${!AG_NAMES[@]}"; do
+    [ "${AG_NAMES[i]}" = "$1" ] || continue
+    [ "${AG_FILES[i]}" = "$1.md" ] && continue
+    [ "$OUT/${AG_FILES[i]}" -ef "$2" ] && continue
+    c="${c:+$c, }${AG_FILES[i]}"
+  done
+  [ -n "$c" ] || return 0
+  CLASH_WHY="another agent in its directory carries its name: $1, in $c: which of them a dispatch to $1 reaches is the runtime's choice. Give the project's agent another name, the name: in its frontmatter; a generation does not change it"
+}
+AG_FILES=(); AG_NAMES=(); AG_NAMES_NL=$'\n'; CLASH_WHY=""; REPORT_ALSO=""
+
 # Both rosters' rows, the framework's first.
 roster_rows() {
   read_roster "$ROSTER" "$ROOT" "$ROSTER"
@@ -739,9 +831,11 @@ flat() {
 # report <status> <dest> [<detail>] — one agent's result. In text, a missing
 # file is "missing:", one that differs "differs:", a current one nothing (as
 # --check always printed). In tsv, one record per agent, its path relative to
-# the project when it is inside it.
+# the project when it is inside it. REPORT_ALSO, when set, is told after the
+# detail, "; also, " between them: another agent carrying its name (#527).
 report() {
   local st="$1" p="$2" d="${3:-}"
+  [ -n "${REPORT_ALSO:-}" ] && d="${d:+$d; also, }$REPORT_ALSO"
   flat "$d"; d="$FLAT"
   if [ "$FORMAT" = tsv ]; then
     case "$p" in "$PROJECT"/*) p="${p#"$PROJECT"/}" ;; esac
@@ -750,7 +844,7 @@ report() {
     return 0
   fi
   case "$st" in
-    missing) echo "  missing: $p" ;;
+    missing) echo "  missing: $p${d:+ ($d)}" ;;
     stale) echo "  differs: $p${d:+ ($d)}" ;;
   esac
   return 0
@@ -969,24 +1063,43 @@ if [ "$QUICK" -eq 1 ]; then
   # was. Its header records the commit it was generated from; one recording
   # another, or none, is stale. The commit in use is read once, and only
   # when an agent gets that far.
+  #
+  # The directory is listed first, by the shell (list_agents_dir), and awk
+  # opens no agent path the listing found not to be a regular file, under
+  # its name or the same name in another case, as a file system that ignores
+  # case reaches it (#532): its line gives \002 as its root, and the path is
+  # told missing, or not a regular file, as the shell sees it then. Before
+  # the agents' lines comes one line per regular *.md file of the directory,
+  # in the listing's order: \003, TAB, the name: in its frontmatter
+  # (fm_name), so that an agent whose name another file carries is told
+  # (#527).
   Q_N=0; Q_PRESENT=0; Q_MISSING=0; Q_STALE=0
   Q_ADOPTER=1
   [ "$ROOT" -ef "$PROJECT" ] && Q_ADOPTER=0
+  list_agents_dir
   while IFS=$'\t' read -r q_dest q_gen q_commit q_root; do
+    if [ "$q_dest" = $'\003' ]; then
+      AG_NAMES+=("$q_gen"); AG_NAMES_NL="$AG_NAMES_NL$q_gen"$'\n'
+      continue
+    fi
     [ "$q_commit" = - ] && q_commit=""
     [ -n "$q_dest" ] || continue
     Q_N=$((Q_N + 1))
-    if [ "$q_root" = $'\001' ] && ! [ -e "$q_dest" ] && ! [ -L "$q_dest" ]; then
+    q_slug="${q_dest##*/}"; q_slug="${q_slug%.md}"
+    clash_of "$q_slug" "$q_dest"
+    REPORT_ALSO="$CLASH_WHY"
+    if { [ "$q_root" = $'\001' ] || [ "$q_root" = $'\002' ]; } && ! [ -e "$q_dest" ] && ! [ -L "$q_dest" ]; then
       Q_MISSING=$((Q_MISSING + 1)); report missing "$q_dest"; continue
     fi
     q_why=""
     if [ "$q_gen" != 1 ] && ! [ -f "$q_dest" ]; then
       q_why="$OWN_WHY_ENTRY"
-    elif [ "$q_gen" != 1 ] && [ "$q_root" != $'\001' ]; then
+    elif [ "$q_gen" != 1 ] && [ "$q_root" != $'\001' ] && [ "$q_root" != $'\002' ]; then
       q_why="$OWN_WHY_FILE"
     else
       case "$q_root" in
         $'\001') q_why="it cannot be read" ;;
+        $'\002') q_why="it was not read: when the directory was listed, an entry of this name, or of this name in another case, was not a regular file. Run the check again; if it says this again, move that entry elsewhere" ;;
         "")
           [ "$ROOT" -ef "$PROJECT" ] \
             || q_why="it names no framework root: it was written before agents named one, or for the framework repository itself" ;;
@@ -1025,16 +1138,32 @@ if [ "$QUICK" -eq 1 ]; then
         fi
       fi
     fi
+    # Present, and another agent carries its name (#527): stale for that
+    # alone, which a generation does not change.
+    if [ -z "$q_why" ] && [ -n "$REPORT_ALSO" ]; then
+      q_why="$REPORT_ALSO"; REPORT_ALSO=""
+    fi
     if [ -n "$q_why" ]; then
       Q_STALE=$((Q_STALE + 1)); report stale "$q_dest" "$q_why"
     else
       Q_PRESENT=$((Q_PRESENT + 1)); report present "$q_dest"
     fi
-  done < <(Q_OUT="$OUT" awk -v hmark="$GEN_HEADER_MARK" -v hgen="$GEN_HEADER_GENERATOR" "$AWK_SLUG$AWK_HEADER"'
-    # The output directory through the environment, not -v: -v reads its
-    # backslashes as escapes, and C:\Users\... is a path this script accepts
-    # (Code Reviewer, PR #467).
-    BEGIN { out = ENVIRON["Q_OUT"] }
+  done < <(Q_OUT="$OUT" Q_FILES="$AG_LIST" Q_NOTREG="$AG_NOTREG" awk -v hmark="$GEN_HEADER_MARK" -v hgen="$GEN_HEADER_GENERATOR" "$AWK_SLUG$AWK_HEADER$AWK_FMNAME"'
+    # The output directory and its listing through the environment, not -v:
+    # -v reads backslashes as escapes, and C:\Users\... is a path this script
+    # accepts (Code Reviewer, PR #467).
+    BEGIN {
+      out = ENVIRON["Q_OUT"]
+      n = split(ENVIRON["Q_FILES"], fl, "/")
+      for (i = 1; i <= n; i++) {
+        if (fl[i] == "") continue
+        reg[fl[i]] = 1
+        nm = fm_name(out "/" fl[i]); gsub(/\t/, " ", nm)
+        print "\003\t" nm
+      }
+      n = split(ENVIRON["Q_NOTREG"], fl, "/")
+      for (i = 1; i <= n; i++) if (fl[i] != "") nr[tolower(fl[i])] = 1
+    }
     # The header, where the commit line is, comes before the root line, so
     # reading up to the root line reads both. Sets c, the commit, to "-"
     # when there is none, and hm and hg through header().
@@ -1055,10 +1184,11 @@ if [ "$QUICK" -eq 1 ]; then
       close(f)
       return r
     }
-    function emit(   d, r) {
+    function emit(   b, d, r) {
       if (name == "") return
-      d = out "/" slug(name) ".md"
-      r = root_of(d)
+      b = slug(name) ".md"; d = out "/" b
+      if ((b in reg) || !(tolower(b) in nr)) r = root_of(d)
+      else { r = "\002"; c = "-"; hm = 0; hg = 0 }
       print d "\t" ((hm && hg) ? 1 : 0) "\t" c "\t" r
     }
     /^  - name: / { emit(); name = $0; sub(/^  - name: /, "", name); gsub(/\015/, "", name); next }
@@ -1409,6 +1539,10 @@ MISSING=0
 # The subset of DIFFERENT whose path holds something a generation never
 # replaces (own_entry, WU-IAENG-454): the project's own, left as it is.
 OWN=0
+# The subset of DIFFERENT that is current, but whose name another agent of
+# the directory carries (clash_of, #527). One that is also missing or stale
+# is counted there, the other agent told in its detail.
+CLASHED=0
 
 # The "Where the Framework Is" section of an adopting project's agents, built
 # once (see "Where an adopting project's agents read the framework" above). The
@@ -1554,6 +1688,13 @@ generate_claude_code() {
   esac
   effort_note=""
   [ -n "$effort" ] && effort_note=", effort: $effort"
+
+  # Another agent of the directory carrying this one's name (#527) is told
+  # with whatever else is said of it.
+  if [ "$CHECK" -eq 1 ]; then
+    clash_of "$slug" "$dest"
+    REPORT_ALSO="$CLASH_WHY"
+  fi
 
   # A missing agent is missing whatever it would contain: said before any
   # generation, which costs it nothing (a fresh clone has none of them).
@@ -1745,9 +1886,19 @@ FOOTER
 
   if [ "$CHECK" -eq 1 ]; then
     local disk_root disk_commit
-    if diff -q "$tmp" "$dest" > /dev/null 2>&1; then
-      UNCHANGED=$((UNCHANGED + 1))
-      report current "$dest"
+    # Compared only when it is a regular file (#532, SEC-IAENG-454-01): diff
+    # waits on a FIFO for ever. Anything else at the path is own_entry's.
+    if [ -f "$dest" ] && diff -q "$tmp" "$dest" > /dev/null 2>&1; then
+      if [ -n "$REPORT_ALSO" ]; then
+        # Current, and another agent carries its name: stale for that alone.
+        DIFFERENT=$((DIFFERENT + 1))
+        CLASHED=$((CLASHED + 1))
+        REPORT_ALSO=""
+        report stale "$dest" "$CLASH_WHY"
+      else
+        UNCHANGED=$((UNCHANGED + 1))
+        report current "$dest"
+      fi
     elif own_entry "$dest"; then
       # Not a generated agent (WU-IAENG-454): a generation leaves it, so no
       # difference below applies to it, and none is reported.
@@ -1871,9 +2022,25 @@ fi
 # Check Convention names (Adapters/README.md) — a report of something that did
 # not happen — and it was introduced and caught in this Work Unit.
 ROWS_SEEN=0
+# --check reads the directory's listing and each regular *.md file's name:
+# once, before the first agent (list_agents_dir, fm_name: #532, #527). One
+# awk process, one name per line, in the listing's order.
+if [ "$CHECK" -eq 1 ]; then
+  list_agents_dir
+  if [ "${#AG_FILES[@]}" -gt 0 ]; then
+    while IFS= read -r fm_n; do
+      AG_NAMES+=("$fm_n"); AG_NAMES_NL="$AG_NAMES_NL$fm_n"$'\n'
+    done < <(Q_OUT="$OUT" Q_FILES="$AG_LIST" awk "$AWK_FMNAME"'
+      BEGIN {
+        n = split(ENVIRON["Q_FILES"], fl, "/")
+        for (i = 1; i <= n; i++) if (fl[i] != "") print fm_name(ENVIRON["Q_OUT"] "/" fl[i])
+      }')
+  fi
+fi
 while IFS=$'\t' read -r name file category tier base roster_label slug; do
   [ -n "$name" ] || continue
   ROWS_SEEN=$((ROWS_SEEN + 1))
+  REPORT_ALSO=""
 
   # A roster entry with no `file:` names an Employee whose definition the
   # generator cannot read. Reported, never silently skipped to a default.
@@ -1920,12 +2087,13 @@ if [ "$CHECK" -eq 1 ]; then
   echo
   echo "Result: $UNCHANGED current, $DIFFERENT stale or missing"
   if [ "$DIFFERENT" -gt 0 ]; then
-    # Five groups that never overlap, so their counts add up to DIFFERENT
+    # Six groups that never overlap, so their counts add up to DIFFERENT
     # (DEF-IAENG-456-01): mapping only (root and commit unchanged), every
     # agent naming another root (with or without a mapping difference),
     # every agent naming this root but another commit (#471, the same), every
     # path holding something a generation never replaces (own_entry,
-    # WU-IAENG-454), and the rest.
+    # WU-IAENG-454), every current agent whose name another agent carries
+    # (#527), and the rest.
     MAPPING_ONLY=$((MAPPING_DRIFT - MAPPING_AND_LOCATION - MAPPING_AND_COMMIT))
     if [ "$MAPPING_ONLY" -gt 0 ]; then
       echo "  $MAPPING_ONLY differ in the tier mapping only (model/effort), not in their"
@@ -1961,8 +2129,15 @@ if [ "$CHECK" -eq 1 ]; then
       echo "  replaces: each one's Employee has no agent until its path is free. See the"
       echo "  reason given with each one above."
     fi
-    if [ "$DIFFERENT" -gt $((MAPPING_ONLY + LOCATION_DRIFT + COMMIT_DRIFT + OWN)) ]; then
-      echo "  $((DIFFERENT - MAPPING_ONLY - LOCATION_DRIFT - COMMIT_DRIFT - OWN)) out of date with Employees/ or the roster, or missing."
+    # A sixth group (#527): current, but another agent carries the name.
+    if [ "$CLASHED" -gt 0 ]; then
+      echo "  $CLASHED are current, but another agent in their directory carries the same"
+      echo "  name: a dispatch to that name may reach the other agent, as the runtime"
+      echo "  chooses. Give the project's agent another name, the name: in its"
+      echo "  frontmatter; a generation does not change it."
+    fi
+    if [ "$DIFFERENT" -gt $((MAPPING_ONLY + LOCATION_DRIFT + COMMIT_DRIFT + OWN + CLASHED)) ]; then
+      echo "  $((DIFFERENT - MAPPING_ONLY - LOCATION_DRIFT - COMMIT_DRIFT - OWN - CLASHED)) out of date with Employees/ or the roster, or missing."
     fi
     echo "  Regenerate, from the directory this check was run from:"
     echo "    $REMEDY"
