@@ -892,7 +892,7 @@ ss_tier_block() {
       fi
       # Last: it ends on what to do before the command that follows.
       if [ "${#A_OWN[@]}" -gt 0 ]; then
-        A_TXT="${A_TXT:+$A_TXT; }${#A_OWN[@]} of $A_N agent paths hold something that is not a generated agent ($(a_list "${A_OWN[@]}")): the project's own file, or an entry that is not a regular file, which a generation never replaces, so its Employee has no agent until the path is free. Before regenerating, rename the project's agent (its file, and the name: in its frontmatter) or move it elsewhere"
+        A_TXT="${A_TXT:+$A_TXT; }${#A_OWN[@]} of $A_N agent paths hold something that is not a generated agent ($(a_list "${A_OWN[@]}")): the project's own file, or an entry that is not a regular file, which a generation never replaces, so its Employee has no agent until the path is free. Before regenerating, rename the project's agent (its file, and the name: in its frontmatter) or move it elsewhere; an entry that is not a regular file can only be moved"
       fi
       a_flat "$A_CMD"; A_CMD="$A_FLAT"
       echo "IA Engineering agents: $A_TXT. Agents are generated in each clone and never committed. Regenerate them before dispatching any Employee: ${A_CMD:-bash $A_GEN}"

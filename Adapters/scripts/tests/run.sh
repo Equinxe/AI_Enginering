@@ -14626,6 +14626,16 @@ else
 fi
 ss_434 "$AD_434"
 expect_no_output "IA Engineering agents" "session start: every agent present and naming this framework, not one line"
+# Every other agent present, and the project's own file at one agent's path:
+# no Employee missing and no agent naming another root, so that path alone
+# opens the agents line (CR-490-01, #526). The generated agent is put back.
+mv .claude/agents/devops-engineer.md "$WORK/devops-engineer-434.md"
+printf '%s\n' "---" "name: devops-engineer" "description: This project's own DevOps agent, written by hand." "---" "" \
+  "You keep this project's deployments green." > .claude/agents/devops-engineer.md
+ss_434 "$AD_434"
+expect_line "IA Engineering agents: 1 of 3 agent paths hold something that is not a generated agent (devops-engineer): the project's own file, or an entry that is not a regular file, which a generation never replaces, so its Employee has no agent until the path is free. Before regenerating, rename the project's agent (its file, and the name: in its frontmatter) or move it elsewhere; an entry that is not a regular file can only be moved. Agents are generated in each clone and never committed. Regenerate them before dispatching any Employee: $REGEN_CMD_434"
+expect_no_output "If the project moved" "session start: only the project's own file at an agent's path, no moved-project clause (#526)"
+mv -f "$WORK/devops-engineer-434.md" .claude/agents/devops-engineer.md
 
 # --- the identity check: a root that exists is not trusted for existing -----
 # A copy of the project: its agents name the ORIGINAL's framework, which is

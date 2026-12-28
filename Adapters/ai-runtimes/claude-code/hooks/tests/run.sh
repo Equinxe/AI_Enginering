@@ -2264,7 +2264,7 @@ mkdir -p "$AG_OWN/.claude/agents/software-architect.md"
 printf '%s\n' "---" "name: devops-engineer" "description: This project's own DevOps agent, written by hand." "---" "" \
   "You keep this project's deployments green." > "$AG_OWN/.claude/agents/devops-engineer.md"
 ss_run "$AG_OWN" "$SESSTART" ''
-ss_check_has  "session-start: the project's own agent file — named in a clause of its own (#526)" yes "agent paths hold something that is not a generated agent (software-architect, devops-engineer): the project's own file, or an entry that is not a regular file, which a generation never replaces, so its Employee has no agent until the path is free. Before regenerating, rename the project's agent (its file, and the name: in its frontmatter) or move it elsewhere."
+ss_check_has  "session-start: the project's own agent file — named in a clause of its own (#526)" yes "agent paths hold something that is not a generated agent (software-architect, devops-engineer): the project's own file, or an entry that is not a regular file, which a generation never replaces, so its Employee has no agent until the path is free. Before regenerating, rename the project's agent (its file, and the name: in its frontmatter) or move it elsewhere; an entry that is not a regular file can only be moved."
 ss_check_has  "session-start: the project's own agent file — not said to name another framework root (#526)" no "the framework root each one names"
 ss_check_has  "session-start: the project's own agent file — no moved-project clause (#526)" no "If the project moved"
 
