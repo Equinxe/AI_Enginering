@@ -17891,7 +17891,7 @@ done
 NA_465=$'n\303\251\305\233\302\240web'
 for l_465 in "" C en_US.ISO-8859-1; do
   if [ "$l_465" = en_US.ISO-8859-1 ] &&
-    ! env LC_ALL="$l_465" bash -c '[[ $1 == *[[:cntrl:]]* ]]' _ $'\233' 2>/dev/null; then
+    ! env LC_ALL="$l_465" bash -c "[[ \$1 == *[[:cntrl:]]* ]]" _ $'\233' 2>/dev/null; then
     not_applicable 2 iso-8859-1-locale \
       "setup-project.sh letters outside ASCII in ISO-8859-1: bash has no en_US.ISO-8859-1 locale here in which [[:cntrl:]] takes 9B."
     continue
