@@ -48,8 +48,12 @@
 #   - the compaction estimate, worked by hand from the Claude Code docs: the
 #     status line's percentage is of the auto-compact window since v2.1.336
 #     (statusline.md), compaction runs about 33,000 tokens under that window
-#     (model-config.md), the override is a share of it (env-vars.md); a
-#     400,000-token window compacts near 91 % and as low as 61 %;
+#     (model-config.md), the window is capped at the model's (model-config.md;
+#     200K under CLAUDE_CODE_DISABLE_1M_CONTEXT, env-vars.md) and is `auto`,
+#     400,000, when nothing sets it (model-config.md, since v2.1.334), the
+#     override is a share of it and makes the model's window the default
+#     (env-vars.md); a 400,000-token window compacts near 91 % and as low as
+#     61 %;
 #   - the checklist's wording: Templates/SESSION_STATE.md, Handoff to a New
 #     Conversation.
 #
@@ -119,7 +123,7 @@ pct() { printf '%s\n' "$2" > "$DIR/$1.pct"; }
 RUN_ENV=()
 run() {
   printf '%s' "$1" | env -u IAENG_CONTEXT_HOOKS -u IAENG_CTX_ALERT_PCT -u IAENG_CTX_LAST_CALL_PCT \
-    -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE \
+    -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE -u CLAUDE_CODE_DISABLE_1M_CONTEXT \
     -u DISABLE_AUTO_COMPACT -u DISABLE_COMPACT \
     TMPDIR="$TMPD" IAENG_CTX_TEST_FALLBACK="$FB" CLAUDE_PROJECT_DIR="$PROJ" ${RUN_ENV[@]+"${RUN_ENV[@]}"} \
     bash "$AL" "${@:2}" > "$T/out" 2> "$T/err"
@@ -494,26 +498,51 @@ echo "== context-alert.sh — SessionStart"
 # of W when that is lower (env-vars.md: higher values stop at the default
 # threshold); the floor 120,000 tokens under it, the spread between the
 # median (968,011) and the lowest (848,341) compaction of
-# Governance/CONTEXT_COMPACTION_MEASUREMENT.md; 1 when that is not above 0.
-# W is 1,000,000 when CLAUDE_CODE_AUTO_COMPACT_WINDOW is unset.
+# Governance/CONTEXT_COMPACTION_MEASUREMENT.md; 1 when that is under 1 %.
+# W is capped at the model's window, 1,000,000, or 200,000 under
+# CLAUDE_CODE_DISABLE_1M_CONTEXT (model-config.md: "Claude Code caps it at the
+# model's context window"). Unset, W is `auto`, 400,000 on current 1M models
+# (model-config.md, since v2.1.334), or the model's window when the override
+# is set (env-vars.md: "it makes the default window 1M").
 #   W 1,000,000: 967,000 = 96 %, floor 847,000 = 84 %
 #   W   800,000: 767,000 = 95 %, floor 647,000 = 80 %
 #   W   400,000: 367,000 = 91 %, floor 247,000 = 61 %
 #   W   200,000: 167,000 = 83 %, floor  47,000 = 23 %
-#   W   100,000:  67,000 = 67 %, floor under 0 = 1 %
-#   override 50 on 1,000,000: 500,000 = 50 %, floor 380,000 = 38 %
+#   W   100,000:  67,000 = 67 %, floor -53,000 = 1 %
+#   unset: W 400,000, so 91 % and 61 %: the last call at 70 is past it
+#   2,000,000 on a 1M model: W 1,000,000, so 96 % and 84 %
+#   400,000 or unset, under CLAUDE_CODE_DISABLE_1M_CONTEXT: W 200,000, 83 % and 23 %
+#   override 50 on 1,000,000 (or unset): 500,000 = 50 %, floor 380,000 = 38 %
 #   override 50 on   400,000: 200,000 = 50 %, floor  80,000 = 20 %
+#   override 50 unset, under CLAUDE_CODE_DISABLE_1M_CONTEXT: W 200,000,
+#     100,000 = 50 %, floor -20,000 = 1 %
 #   override 99 on 1,000,000: 990,000 is past 967,000, so 96 % and 84 %
-run "$(sst)" --session-start
-silent "SessionStart, defaults: alert 60, last call 70, floor 84"
-RUN_ENV=(IAENG_CTX_ALERT_PCT=70); run "$(sst)" --session-start
-silent "SessionStart, alert 70, last call 80: both under the floor 84"
-RUN_ENV=(IAENG_CTX_ALERT_PCT=85); run "$(sst)" --session-start
-says "SessionStart, alert 85 on the default window: past the floor 84 (SRE F3)" text "the alert threshold (85 %" "about 96 % of the auto-compact window at the median" "as low as about 84 %" "below 84" "Tell the Director in one line"
-RUN_ENV=(IAENG_CTX_ALERT_PCT=84); run "$(sst)" --session-start
-says "SessionStart, alert 84: at the floor counts" text "the alert threshold (84 %" "as low as about 84 %"
-RUN_ENV=(IAENG_CTX_ALERT_PCT=75); run "$(sst)" --session-start
-says "SessionStart, alert 75: the last call at 85 passes the floor 84" text "the last call (85 %)" "as low as about 84 %" "only the first alert, at 75 %" "Tell the Director in one line"
+W1M=CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000
+RUN_ENV=("$W1M"); run "$(sst)" --session-start
+silent "SessionStart, a 1,000,000 window: alert 60, last call 70, floor 84"
+RUN_ENV=("$W1M" IAENG_CTX_ALERT_PCT=70); run "$(sst)" --session-start
+silent "SessionStart, a 1,000,000 window, alert 70, last call 80: both under the floor 84"
+RUN_ENV=("$W1M" IAENG_CTX_ALERT_PCT=85); run "$(sst)" --session-start
+says "SessionStart, a 1,000,000 window, alert 85: past the floor 84 (SRE F3)" text "the alert threshold (85 %" "about 96 % of the auto-compact window at the median" "as low as about 84 %" "below 84" "Tell the Director in one line"
+RUN_ENV=("$W1M" IAENG_CTX_ALERT_PCT=84); run "$(sst)" --session-start
+says "SessionStart, a 1,000,000 window, alert 84: at the floor counts" text "the alert threshold (84 %" "as low as about 84 %"
+RUN_ENV=("$W1M" IAENG_CTX_ALERT_PCT=75); run "$(sst)" --session-start
+says "SessionStart, a 1,000,000 window, alert 75: the last call at 85 passes the floor 84" text "the last call (85 %)" "as low as about 84 %" "only the first alert, at 75 %" "Tell the Director in one line"
+RUN_ENV=(); run "$(sst)" --session-start
+says "SessionStart, nothing set: the 400,000 'auto' window, floor 61 %, the last call at 70 comes after" text "the last call (70 %)" "about 91 % at the median" "as low as about 61 %" "an assumed 400000-token auto-compact window" "/autocompact or the autoCompactWindow setting is not seen" "only the first alert, at 60 %"
+RUN_ENV=(IAENG_CTX_ALERT_PCT=50); run "$(sst)" --session-start
+silent "SessionStart, nothing set, alert 50 and last call 60: both before the 'auto' floor 61"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=2000000 IAENG_CTX_ALERT_PCT=85); run "$(sst)" --session-start
+says "SessionStart, a 2,000,000 window is capped at the 1M model's: 96 % and 84 %, not 98 % and 92 %" text "the alert threshold (85 %" "about 96 %" "as low as about 84 %" "below 84" "capped at the model's window"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=2m IAENG_CTX_ALERT_PCT=85); run "$(sst)" --session-start
+says "SessionStart, a 2m window: the same cap" text "about 96 %" "as low as about 84 %"
+RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT=1 CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000); run "$(sst)" --session-start
+says "SessionStart, a 400,000 window under CLAUDE_CODE_DISABLE_1M_CONTEXT is capped at 200,000: 83 %, floor 23 %, the 60 % alert comes after" text "the alert threshold (60 %" "about 83 %" "as low as about 23 %" "below 23" "a 200000-token model window (CLAUDE_CODE_DISABLE_1M_CONTEXT)"
+if grep -qF "only the first alert" <<< "$OUT"; then bad "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT and a 400,000 window: the 60 % alert is not said to come first" "$OUT"; else ok "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT and a 400,000 window: the 60 % alert is not said to come first"; fi
+RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT=1); run "$(sst)" --session-start
+says "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT, nothing else: the model's 200,000 window, floor 23 %" text "the alert threshold (60 %" "about 83 %" "as low as about 23 %" "an assumed 200000-token auto-compact window"
+RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT=0 CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000); run "$(sst)" --session-start
+says "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT=0 keeps the 1M model: a 400,000 window, 91 % and 61 %" text "the last call (70 %)" "about 91 %" "as low as about 61 %"
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000); run "$(sst)" --session-start
 says "SessionStart, a 400,000-token window: median 91 %, floor 61 %, the last call at 70 comes after" text "the last call (70 %)" "about 91 % at the median" "as low as about 61 % of the auto-compact window" "a 400000-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW)" "only the first alert, at 60 %"
 if grep -qF "the alert threshold (60 %" <<< "$OUT"; then bad "SessionStart, a 400,000-token window: the 60 % alert comes before the floor 61" "$OUT"; else ok "SessionStart, a 400,000-token window: the 60 % alert comes before the floor 61"; fi
@@ -537,7 +566,9 @@ if grep -qF "below 1 " <<< "$OUT"; then bad "SessionStart, a 100,000 window: no 
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=50000); run "$(sst)" --session-start
 says "SessionStart, a 50,000 window is read as the 100,000 minimum" text "about 67 %" "a 100000-token auto-compact window"
 RUN_ENV=(CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50); run "$(sst)" --session-start
-says "SessionStart, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50 on the default window: median 50 %, floor 38 %" text "about 50 %" "as low as about 38 %" "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (50 %)"
+says "SessionStart, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50 with no window set, so the model's 1,000,000: median 50 %, floor 38 %" text "about 50 %" "as low as about 38 %" "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (50 %)" "a 1000000-token auto-compact window (the model's"
+RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT=1 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50); run "$(sst)" --session-start
+says "SessionStart, override 50 under CLAUDE_CODE_DISABLE_1M_CONTEXT: the model's 200,000, median 50 %, floor under 1 % said as 1 %" text "about 50 %" "as low as about 1 %" "a 200000-token auto-compact window (the model's" "a larger auto-compact window"
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50); run "$(sst)" --session-start
 says "SessionStart, override 50 on a 400,000 window: median 50 %, floor 20 %" text "about 50 %" "as low as about 20 %"
 RUN_ENV=(CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=99 IAENG_CTX_ALERT_PCT=84); run "$(sst)" --session-start
@@ -556,14 +587,15 @@ RUN_ENV=()
 # there is nothing to warn about.
 ss_with() {
   env -u IAENG_CONTEXT_HOOKS -u IAENG_CTX_ALERT_PCT -u IAENG_CTX_LAST_CALL_PCT -u IAENG_FRAMEWORK \
-    -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE -u DISABLE_AUTO_COMPACT -u DISABLE_COMPACT \
+    -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE -u CLAUDE_CODE_DISABLE_1M_CONTEXT \
+    -u DISABLE_AUTO_COMPACT -u DISABLE_COMPACT \
     CLAUDE_PROJECT_DIR="$PROJ" "$@" bash "$HOOKS/session-start.sh" < /dev/null > "$T/out" 2> "$T/err"
   RC=$?; OUT="$(cat "$T/out")"
 }
 ss_with CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000
 if [ "$RC" -eq 0 ] && grep -qF "the alert threshold (60 %, IAENG_CTX_ALERT_PCT) is at or above" <<< "$OUT"; then ok "session-start.sh prints the warning (a 200,000 window)"; else bad "session-start.sh prints the warning (a 200,000 window)" "rc=$RC $(head -c 400 <<< "$OUT")"; fi
-ss_with IAENG_CTX_ALERT_PCT=60
-if [ "$RC" -eq 0 ] && ! grep -qF "IA Engineering context" <<< "$OUT" && grep -qF "Rules enforced by hooks" <<< "$OUT"; then ok "session-start.sh says nothing of the alert when nothing is wrong"; else bad "session-start.sh says nothing of the alert when nothing is wrong" "rc=$RC"; fi
+ss_with CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000
+if [ "$RC" -eq 0 ] && ! grep -qF "IA Engineering context" <<< "$OUT" && grep -qF "Rules enforced by hooks" <<< "$OUT"; then ok "session-start.sh says nothing of the alert when nothing is wrong (a 1,000,000 window)"; else bad "session-start.sh says nothing of the alert when nothing is wrong (a 1,000,000 window)" "rc=$RC"; fi
 
 # =============================================================================
 echo "== context-alert.sh — no jq"

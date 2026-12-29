@@ -101,22 +101,35 @@
 # auto-compact window A, the basis of the status line's reading since
 # v2.1.336 (statusline.md: used_percentage is total_input_tokens as a
 # percentage of the auto-compact window; before, of context_window_size).
-# A is CLAUDE_CODE_AUTO_COMPACT_WINDOW (k or m allowed; under 100,000 read as
-# the 100,000 minimum, over 1,000,000 as 1,000,000), or an assumed 1,000,000
-# when it is unset. The median compaction is BUFFER tokens under A
+# A is capped at the model's window M (model-config.md: "Claude Code caps it
+# at the model's context window"): M is 200,000 with
+# CLAUDE_CODE_DISABLE_1M_CONTEXT, which holds 1M models to 200K, else taken
+# as 1,000,000. A is CLAUDE_CODE_AUTO_COMPACT_WINDOW (k or m allowed; under
+# 100,000 read as the 100,000 minimum), capped at M. When it is unset, A is M
+# if CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is set (env-vars.md: on native 1M models
+# "it makes the default window 1M"), else the `auto` default, 400,000 on
+# current 1M models since v2.1.334 (model-config.md), or M when M is smaller.
+# The median compaction is BUFFER tokens under A
 # (model-config.md: about 367K on a 400K window, about 967K on 1M), or
 # CLAUDE_AUTOCOMPACT_PCT_OVERRIDE % of A when that is lower (env-vars.md:
 # "higher ones stop at its default threshold"). The warning uses the FLOOR,
 # SPREAD tokens under the median: the lowest compaction measured (848,341
 # tokens) came about 120,000 tokens under the median one (968,011), because
 # the reading the status line shows is the last call's, and a large turn can
-# trigger a compaction from there (SRE F3). A floor at or under 0 tokens is
-# said as 1 %, and the suggestion is then a larger window, not a lower alert.
-# It warns when the alert is at or above the floor, or else when the last call
-# is. Only the environment is read: a window set with /autocompact or the
-# autoCompactWindow setting is not seen, and neither is the model's `auto`
-# window (400K on current 1M models since v2.1.334, model-config.md), so a
-# session on `auto` is estimated as on 1M. With DISABLE_AUTO_COMPACT or
+# trigger a compaction from there (SRE F3). A floor under 1 % is said as 1 %,
+# and the suggestion is then a larger window, not a lower alert. It warns
+# when the alert is at or above the floor, or else when the last call is:
+# with nothing set, the floor on `auto` is 61 %, so the last call at 70 is
+# said. Only the environment is read: a window set with /autocompact or the
+# autoCompactWindow setting is not seen (a session there is estimated on
+# `auto`, so the warning can be wrong either way; setting
+# CLAUDE_CODE_AUTO_COMPACT_WINDOW to the same value makes it seen), and
+# neither is a model whose own window is 200K (it is taken as 1M, so a
+# warning can be missed). The cases where Claude Code runs past 400K on
+# `auto` (a resumed conversation already past it, a system prompt over about
+# 180K, a scheduled or self-hosted session, model-config.md) are not seen
+# either: the floor is then higher than estimated, so the warning may come
+# when nothing is wrong, and is never missed. With DISABLE_AUTO_COMPACT or
 # DISABLE_COMPACT set there is no auto-compaction to compare with, and no
 # warning. An IAENG_CTX_ALERT_PCT that is not a whole number from 1 to 100 is
 # also said there (the default is used). The payload is not read.
@@ -197,31 +210,55 @@ if [ "$MODE" = session-start ]; then
   if [ "$off" -eq 0 ]; then
     # In tokens: BUFFER, the documented gap between the auto-compact window
     # and the compaction (model-config.md); SPREAD, the measured gap between
-    # the median and the lowest compaction (see the header).
+    # the median and the lowest compaction (see the header); M, the model's
+    # window, which caps the auto-compact window (model-config.md).
     BUFFER=33000
     SPREAD=120000
-    A=1000000
-    SRC="an assumed 1,000,000-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW is unset)"
+    M=1000000
+    MSRC="on a model window taken as 1000000 tokens (a 200K model is seen only through CLAUDE_CODE_DISABLE_1M_CONTEXT)"
+    case "${CLAUDE_CODE_DISABLE_1M_CONTEXT:-}" in
+      ''|0|[Ff][Aa][Ll][Ss][Ee]) ;;
+      *) M=200000; MSRC="on a 200000-token model window (CLAUDE_CODE_DISABLE_1M_CONTEXT)" ;;
+    esac
+    OV="${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-}"
+    OVOK=0
+    if [[ $OV =~ ^[0-9]{1,3}$ ]] && [ "$((10#$OV))" -ge 1 ] && [ "$((10#$OV))" -le 100 ]; then
+      OV=$((10#$OV))
+      OVOK=1
+    fi
     W="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}"
     if [[ $W =~ ^([0-9]{1,9})([kKmM]?)$ ]]; then
       w=$((10#${BASH_REMATCH[1]}))
       case "${BASH_REMATCH[2]}" in k|K) w=$((w * 1000)) ;; m|M) w=$((w * 1000000)) ;; esac
       [ "$w" -lt 100000 ] && w=100000
-      [ "$w" -gt 1000000 ] && w=1000000
+      SRC="a $w-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW)"
+      if [ "$w" -gt "$M" ]; then
+        SRC="a $M-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW, $w, capped at the model's window)"
+        w=$M
+      fi
       A=$w
-      SRC="a $A-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW)"
+    elif [ "$OVOK" -eq 1 ]; then
+      A=$M
+      SRC="a $M-token auto-compact window (the model's: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE makes it the default)"
+    else
+      A=400000
+      SRC="an assumed 400000-token auto-compact window, the 'auto' default on current 1M models"
+      if [ "$M" -lt "$A" ]; then
+        A=$M
+        SRC="an assumed $M-token auto-compact window, the model's"
+      fi
+      SRC="$SRC (CLAUDE_CODE_AUTO_COMPACT_WINDOW is unset; a window set with /autocompact or the autoCompactWindow setting is not seen: set that variable to it)"
     fi
     C=$((A - BUFFER))
-    OV="${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-}"
-    if [[ $OV =~ ^[0-9]{1,3}$ ]] && [ "$((10#$OV))" -ge 1 ] && [ "$((10#$OV))" -le 100 ]; then
-      c=$((A * 10#$OV / 100))
+    if [ "$OVOK" -eq 1 ]; then
+      c=$((A * OV / 100))
       [ "$c" -lt "$C" ] && C=$c
-      SRC="$SRC and CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ($((10#$OV)) %)"
+      SRC="$SRC and CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ($OV %)"
     fi
+    SRC="$SRC, $MSRC"
     EFF=$((C * 100 / A))
     F=$((C - SPREAD))
-    FLOOR=1
-    [ "$F" -gt 0 ] && FLOOR=$((F * 100 / A))
+    FLOOR=$((F * 100 / A))
     [ "$FLOOR" -lt 1 ] && FLOOR=1
     if [ "$FLOOR" -gt 1 ]; then
       SUGGEST="suggest an IAENG_CTX_ALERT_PCT below $FLOOR"
