@@ -111,13 +111,17 @@ LABELS="${IAENG_PR_LABELS:-}"
 #   - at least one is still missing: a change set merged in full is measured
 #     as before.
 #
-# NEVER MORE PERMISSIVE FOR A CHANGE SET THAT IS NOT STACKED. When none of its
-# commits is on the tip, its merge base with the tip IS its merge base with
-# <base-ref>, so the switch could change nothing: it is not made, and the
-# measurement is the one before this rule, to the byte. The branch not named,
-# not fetched, rewritten, or a read here failing: <base-ref>, as before. A
-# parent merged by squash or rebase lands as new commits, so its lines are
-# still counted; that change set is split, or the Director decides.
+# NEVER MORE PERMISSIVE FOR A CHANGE SET NONE OF WHOSE COMMITS IS ON THE TIP.
+# Its merge base with the tip IS then its merge base with <base-ref>, so the
+# switch could change nothing: it is not made, and the measurement is the one
+# before this rule, to the byte. A change set that merged its base branch into
+# itself since <base-ref> (a back-merge) does hold such commits, so it switches
+# too: the lines it merged in, already on the branch, are no longer counted,
+# and all of its own still are. The branch not named, not fetched, rewritten,
+# or a read here failing: <base-ref>, as before. A parent merged by squash or
+# rebase lands as new commits, so its lines are still counted; that change set
+# is split, or the Director decides. `[ -n ]` is fail-fast: check-ref-format
+# refuses the empty name too.
 BASE_BRANCH="${IAENG_PR_BASE_BRANCH-${GITHUB_BASE_REF:-}}"
 if [ -n "$BASE_BRANCH" ] &&
    git check-ref-format "refs/remotes/origin/$BASE_BRANCH" &&

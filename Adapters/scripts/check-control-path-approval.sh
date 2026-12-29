@@ -150,26 +150,36 @@ fi
 # paths they touched included, though the base already holds those commits.
 # The listing is the comparison with the branch's current tip instead when,
 # and only when, all of the following hold:
+#   - the branch is still the PR's base, read from the PR now: a re-run after
+#     a retarget (to main, say) keeps the event's base.ref, and the stale
+#     listing is then the PR's own, judged against its new base;
 #   - the event's base is an ancestor of that tip (the compare says "ahead":
 #     the branch moved forward, nobody rewrote it);
 #   - fewer commits of this PR are missing from the tip than from the event's
 #     base: some of them reached the branch;
 #   - at least one is still missing: a PR merged in full has nothing to list;
 #   - the comparison lists under 300 files, the most the compare endpoint
-#     returns, so the list is complete.
+#     returns, so the list is complete. That condition stands in for the
+#     count check of step 5, which this listing skips: `changed_files` is
+#     counted against the event's base, not the tip.
 # Anything else, a read that fails included, is the listing as before.
 #
-# NEVER MORE PERMISSIVE FOR A PR THAT IS NOT STACKED. If none of the PR's
-# commits is on the branch, the common ancestors of the tip and the head are
-# those of the event's base and the head, so both bases leave the same commits
-# missing, and the second condition is false. The listing is then the one
-# before this step. Known limit: a parent merged by squash or rebase lands as
-# new commits, not as the PR's own, so it is still listed as before.
+# NEVER MORE PERMISSIVE FOR A PR NONE OF WHOSE COMMITS IS ON THE BRANCH. Then
+# the common ancestors of the tip and the head are those of the event's base
+# and the head, so both bases leave the same commits missing, and the third
+# condition is false. The listing is then the one before this step. A PR that
+# merged its base branch into itself since the event (a back-merge) does hold
+# such commits, so it switches too: its listing leaves out the files of the
+# commits it merged in, which the branch already holds, and keeps all of its
+# own. Known limit: a parent merged by squash or rebase lands as new commits,
+# not as the PR's own, so it is still listed as before.
 #
 # Returns 0 and leaves the listing in $tmp/files.json when the PR is stacked.
 # Called as an `if` condition, so a failed read returns 1, never the ERR trap.
 list_against_moved_base() {
-  local event_base base_branch base_tip status n_event n_tip
+  local event_base base_branch live_base base_tip status n_event n_tip
+  # Fail-fast: the jq read below refuses the same file, so the decision does
+  # not depend on this line, only the message on stderr does.
   [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -r "$GITHUB_EVENT_PATH" ] || return 1
   event_base="$(jq -r '.pull_request.base.sha // empty' "$GITHUB_EVENT_PATH")" || return 1
   base_branch="$(jq -r '.pull_request.base.ref // empty' "$GITHUB_EVENT_PATH")" || return 1
@@ -178,6 +188,8 @@ list_against_moved_base() {
   # and a path does not misread, with no `..` and no empty segment.
   printf '%s' "$base_branch" | grep -qE '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$' || return 1
   case "$base_branch" in *..*) return 1 ;; esac
+  live_base="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .base.ref)" || return 1
+  [ "$live_base" = "$base_branch" ] || return 1
   base_tip="$(gh api "repos/$REPO/git/ref/heads/$base_branch" --jq .object.sha)" || return 1
   printf '%s' "$base_tip" | grep -qE '^[0-9a-f]{40}$' || return 1
   [ "$base_tip" != "$event_base" ] || return 1
@@ -186,6 +198,7 @@ list_against_moved_base() {
   n_event="$(gh api "repos/$REPO/compare/$event_base...$EVENT_HEAD" --jq .ahead_by)" || return 1
   gh api "repos/$REPO/compare/$base_tip...$EVENT_HEAD" > "$tmp/compare.json" || return 1
   n_tip="$(jq -r .ahead_by "$tmp/compare.json")" || return 1
+  # Fail-fast, as above: the -gt below refuses a non-number too.
   printf '%s' "$n_event" | grep -qE '^[0-9]+$' || return 1
   printf '%s' "$n_tip" | grep -qE '^[0-9]+$' || return 1
   [ "$n_tip" -gt 0 ] && [ "$n_tip" -lt "$n_event" ] || return 1

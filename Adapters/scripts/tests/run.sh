@@ -729,9 +729,10 @@ expect 1 "a change set merged in full is measured against the base on the event"
   env IAENG_PR_BASE_BRANCH=develop bash "$CHECK_SIZE" "$BASE" child
 expect_line "Merge base: $BASE"
 
-# Not stacked: the base branch moved forward with someone else's work only.
-# This is the case that must not move at all, so the measurement is the one
-# before the rule, merge base included, and no switch is reported.
+# Not stacked: the base branch moved forward with someone else's work only,
+# and none of the change set's commits is on it. This is the case that must
+# not move at all, so the measurement is the one before the rule, merge base
+# included, and no switch is reported.
 new_repo size-moved-base
 git checkout -qb develop
 BASE="$(git rev-parse HEAD)"
@@ -748,6 +749,15 @@ expect_line "Lines to review: 2000 (limit 1500)"
 # grep reads the output through expect's own stdin: exit 1 is "not found".
 expect 1 "no switch is reported for a change set that is not stacked" -- \
   grep -qF "Measured against" <<< "$LAST_OUTPUT"
+# Then feature merges develop into itself (a back-merge): the commit it merged
+# in is on the tip, so it switches. That commit's line is no longer counted,
+# and the 2000 of feature's own still are.
+git checkout -q feature
+git merge -q --no-ff develop -m "Merge develop into feature"
+expect 1 "a change set that merged its base branch into itself is measured on its own lines" -- \
+  env IAENG_PR_BASE_BRANCH=develop bash "$CHECK_SIZE" "$BASE" feature
+expect_output "Measured against origin/develop as fetched now ($(git rev-parse develop)), not the base recorded on the event ($BASE): 1 of the 3 commits"
+expect_line "Lines to review: 2000 (limit 1500)"
 
 # The base branch rewritten: the event's base is no longer on it, though the
 # tip holds commits of the change set (side, merged into it, became develop).
@@ -5253,9 +5263,14 @@ cat > "$CPA_BIN/gh" <<'FAKEGH'
 # $CPA_DATA/files.json, or fails when $CPA_DATA/files.fail exists.
 # `api repos/R/git/ref/heads/B --jq .object.sha` prints $CPA_DATA/tip, and
 # `api repos/R/compare/A...B [--jq F]` prints $CPA_DATA/compare/A...B.json
-# (through F); either is a 404 when its file is absent (WU-IAENG-492).
+# (through F); either is a 404 when its file is absent (WU-IAENG-492), and so
+# is `api repos/R/pulls/N --jq .base.ref`, which prints $CPA_DATA/base.
 printf '%s\n' "$*" >> "$CPA_DATA/calls"
 [ "${1:-}" = api ] || exit 90
+if [ "${4:-}" = .base.ref ]; then
+  [ -e "$CPA_DATA/base" ] || { echo "gh: HTTP 404" >&2; exit 1; }
+  exec cat "$CPA_DATA/base"
+fi
 case "${2:-}" in
   */files)
     [ -e "$CPA_DATA/files.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
@@ -5452,11 +5467,12 @@ expect_output "::error::A command failed (exit 4) before the guard could judge t
 # event recorded base B0; the branch's tip is now T. Every case has the PR
 # files endpoint return CPA_CTRL, the stale listing that still holds a parent's
 # control path, so a case that falls back to it is a finding (exit 1) and only
-# the switch can pass. The switch's three reads and the listing it uses:
+# the switch can pass. The switch's four reads and the listing it uses:
 CPA_B0="$(printf '%040d' 0 | tr 0 c)"
 CPA_T="$(printf '%040d' 0 | tr 0 d)"
 CPA_EVENT="$WORK/cpa-event.json"
 CPA_STACK=("${CPA_ENV[@]}" GITHUB_EVENT_PATH="$CPA_EVENT")
+CPA_LIVE="api repos/o/r/pulls/7 --jq .base.ref|"
 CPA_TIPQ="api repos/o/r/git/ref/heads/develop --jq .object.sha|"
 CPA_BT="api repos/o/r/compare/$CPA_B0...$CPA_T --jq .status|"
 CPA_BH="api repos/o/r/compare/$CPA_B0...$CPA_H1 --jq .ahead_by|"
@@ -5466,8 +5482,14 @@ CPA_SWITCH="Listed against develop as it stands now ($CPA_T), not the base recor
 cpa_event() {
   printf '{"pull_request":{"base":{"sha":"%s","ref":"%s"}}}' "$1" "$2" > "$CPA_EVENT"
 }
+# cpa_live <base-ref> — the PR's base as the API returns it now.
+cpa_live() {
+  printf '%s\n' "$1" > "$CPA_DATA/base"
+}
 # cpa_stack <tip> <status B0...tip> <ahead_by B0...H> <ahead_by tip...H> <files tip...H>
+# The PR's base is still develop; a case that retargets it calls cpa_live after.
 cpa_stack() {
+  cpa_live develop
   mkdir -p "$CPA_DATA/compare"
   printf '%s\n' "$1" > "$CPA_DATA/tip"
   printf '{"status":"%s"}' "$2" > "$CPA_DATA/compare/$CPA_B0...$1.json"
@@ -5483,7 +5505,7 @@ cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
 expect 0 "a stacked PR is listed against its base branch as it stands now" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
 expect_output "::notice::$CPA_SWITCH: 2 of the 3 commits ahead of that base are already on develop."
 expect_output "No control path is touched."
-cpa_calls "$CPA_HEAD$CPA_TIPQ$CPA_BT$CPA_BH$CPA_TH$CPA_HEAD" "the stacked listing is the comparison with the tip, and the head is still read after it"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_BT$CPA_BH$CPA_TH$CPA_HEAD" "the stacked listing is the comparison with the tip, and the head is still read after it"
 # A control path in the PR's own commits is still a finding there.
 cpa_api "$CPA_PLAIN" "$CPA_H1"
 cpa_stack "$CPA_T" ahead 3 1 '[{"filename":".github/workflows/x.yml"}]'
@@ -5494,6 +5516,27 @@ cpa_api "$CPA_CTRL" "$CPA_H1" "$CPA_H2"
 cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
 expect 2 "a head moved during a stacked listing fails closed" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
 expect_output "The PR head moved while its files were being listed ($CPA_H1 -> $CPA_H2). Failing closed."
+# A back-merge: the PR merged develop into itself since the event, so the one
+# commit it merged in is on develop too. It switches, and its own files stay.
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 2 '[{"filename":"src/a.c"}]'
+expect 0 "a PR that merged its base branch into itself is listed against the tip" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+expect_output "::notice::$CPA_SWITCH: 1 of the 3 commits ahead of that base are already on develop."
+
+# Retargeted since the event (an edited event, which the guard does not run
+# on), then re-run: the event still says develop, the PR's base is now main.
+# The PR's own listing judges it, its count check included.
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+cpa_live main
+expect 1 "a PR retargeted since the event keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+expect_output "control path touched: .github/workflows/x.yml"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_LIST$CPA_HEAD" "nothing of develop is read once the PR's base is another branch"
+cpa_api "$CPA_PLAIN" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+cpa_live main
+expect 2 "a PR retargeted since the event is held to its count of files" -- "${CPA_STACK[@]}" CHANGED_FILES=3 bash "$CHECK_CPA"
+expect_output "The API listed 2 files but the PR reports 3. Refusing to guess."
 
 # Not stacked: as many commits missing from the tip as from B0. The base moved
 # on without any of them, and the listing is the one before step 4a.
@@ -5501,12 +5544,12 @@ cpa_api "$CPA_CTRL" "$CPA_H1"
 cpa_stack "$CPA_T" ahead 3 3 '[{"filename":"src/a.c"}]'
 expect 1 "a base that moved without any of the PR's commits keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
 expect_output_absent "Listed against"
-cpa_calls "$CPA_HEAD$CPA_TIPQ$CPA_BT$CPA_BH$CPA_TH$CPA_LIST$CPA_HEAD" "the PR files endpoint lists a PR that is not stacked"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_BT$CPA_BH$CPA_TH$CPA_LIST$CPA_HEAD" "the PR files endpoint lists a PR that is not stacked"
 # Each other condition of the switch, false: the PR's listing.
 cpa_api "$CPA_CTRL" "$CPA_H1"
 cpa_stack "$CPA_T" diverged 3 1 '[{"filename":"src/a.c"}]'
 expect 1 "a base branch rewritten since the event keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
-cpa_calls "$CPA_HEAD$CPA_TIPQ$CPA_BT$CPA_LIST$CPA_HEAD" "nothing more is compared once the event's base is not behind the tip"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_BT$CPA_LIST$CPA_HEAD" "nothing more is compared once the event's base is not behind the tip"
 cpa_api "$CPA_CTRL" "$CPA_H1"
 cpa_stack "$CPA_T" ahead 3 0 '[]'
 expect 1 "a PR whose commits are all on the base keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
@@ -5518,11 +5561,17 @@ expect_output_absent "Listed against"
 cpa_api "$CPA_CTRL" "$CPA_H1"
 cpa_stack "$CPA_B0" ahead 3 1 '[{"filename":"src/a.c"}]'
 expect 1 "a base that has not moved keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
-cpa_calls "$CPA_HEAD$CPA_TIPQ$CPA_LIST$CPA_HEAD" "nothing is compared when the tip is the event's base"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_LIST$CPA_HEAD" "nothing is compared when the tip is the event's base"
 # A read that fails, an event that cannot be read, a name that is not a branch.
 cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_live develop
 expect 1 "a base branch the API cannot return keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
-cpa_calls "$CPA_HEAD$CPA_TIPQ$CPA_LIST$CPA_HEAD" "a failed read of the tip falls back to the PR's listing"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_LIST$CPA_HEAD" "a failed read of the tip falls back to the PR's listing"
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+printf 'null\n' > "$CPA_DATA/tip"
+expect 1 "a tip read that is not a commit id keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_LIST$CPA_HEAD" "a tip that is not a commit id is never put in a URL"
 cpa_api "$CPA_CTRL" "$CPA_H1"
 cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
 expect 1 "an event file that cannot be read keeps the PR's listing" -- "${CPA_ENV[@]}" \
@@ -5533,6 +5582,19 @@ cpa_api "$CPA_CTRL" "$CPA_H1"
 cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
 expect 1 "a base ref that is not a plain branch name keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
 cpa_calls "$CPA_HEAD$CPA_LIST$CPA_HEAD" "a base ref holding .. is never put in a URL"
+# develop#x is a valid ref name, which the .. test lets through; the PR's base
+# says the same, so only the character class stops it before a URL.
+cpa_event "$CPA_B0" 'develop#x'
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+cpa_live 'develop#x'
+expect 1 "a base ref outside the characters of a plain branch name keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIST$CPA_HEAD" "a base ref holding # is never put in a URL"
+cpa_event "${CPA_B0:0:7}" develop
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+expect 1 "a recorded base that is not a full commit id keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIST$CPA_HEAD" "a recorded base that is not a commit id is never put in a URL"
 cpa_event "$CPA_B0" develop
 
 # ------------------------- adopter registry and install (WU-IAENG-320) --------
