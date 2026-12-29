@@ -4199,7 +4199,13 @@ wfd_guard() {
 }
 for WFP in "$SCRIPTS"/../github-actions/*.yml "$SCRIPTS"/../../.github/workflows/*.yml; do
   WFP_NAME="${WFP#"$SCRIPTS"/../}"
-  expect 0 "$WFP_NAME: every job declares a permissions block" -- wfd_guard "$WFP"
+  TOTAL=$((TOTAL + 1))
+  if LAST_OUTPUT="$(wfd_guard "$WFP" 2>&1)"; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s: every job declares a permissions block\n' "$WFP_NAME"
+  else
+    FAILED=$((FAILED + 1)); printf '   FAIL %s: every job declares a permissions block\n' "$WFP_NAME"
+    printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  fi
 done
 # The mutant: ci-build-test.yml without its block, the shape before the fix.
 sed -E '/^    permissions:/,/^      contents:/d' "$SCRIPTS/../github-actions/ci-build-test.yml" > "$WORK/wfp-mut/no-permissions.yml"
