@@ -43,6 +43,11 @@
 #   LABELS_JSON     JSON array of the PR's label names on the event
 #   APPROVAL_LABEL  the approval label, control-change/approved
 #   GH_TOKEN        read by gh; read-only (contents, pull-requests)
+#   GITHUB_EVENT_PATH
+#                   set by the runner on every job, not by the `env:` block:
+#                   the event's pull_request.base.sha and .base.ref, read for
+#                   step 4a only. Unset, unreadable or malformed: step 4a is
+#                   skipped and the decision is the one before it.
 #
 # THE DECISION, in order; the first that applies is the verdict:
 #   1. CHANGED_FILES is not an integer, or REPO, PR_NUMBER or APPROVAL_LABEL is
@@ -53,7 +58,13 @@
 #   4. The PR head, read from the API, differs from EVENT_HEAD before the
 #      listing, or after it: exit 2 - a listing is meaningful for one commit
 #      only.
-#   5. The number of files listed differs from CHANGED_FILES: exit 2.
+#   4a. A PR stacked on Pull Requests that have merged since the event is
+#      listed against its base branch as it stands now, not the base the
+#      event recorded (WU-IAENG-492, issue #564; the rule is at the step).
+#      Every other PR is listed as before, by the PR files endpoint.
+#   5. The number of files listed differs from CHANGED_FILES: exit 2. A 4a
+#      listing is not counted against CHANGED_FILES, which the event counted
+#      against the old base; it is complete when it holds under 300 files.
 #   6. check-control-paths.sh -z on every filename and previous_filename:
 #      exit 0 passes; any exit but 0 or 1 fails closed, exit 2.
 #   7. Control paths are touched and DIRECTOR_LOGIN is empty: exit 2, no
@@ -132,7 +143,74 @@ if [ "$head_before" != "$EVENT_HEAD" ]; then
   exit 2
 fi
 
-if ! gh api "repos/$REPO/pulls/$PR_NUMBER/files" --paginate > "$tmp/files.json"; then
+# 4a. A STACKED PULL REQUEST IS LISTED AGAINST ITS BASE BRANCH AS IT STANDS
+# NOW (WU-IAENG-492, issue #564). The event records the base branch's tip
+# when it was sent, and a re-run replays the same event. A PR stacked on
+# others that merged since then was listed with their files as well, control
+# paths they touched included, though the base already holds those commits.
+# The listing is the comparison with the branch's current tip instead when,
+# and only when, all of the following hold:
+#   - the branch is still the PR's base, read from the PR now: a re-run after
+#     a retarget (to main, say) keeps the event's base.ref, and the stale
+#     listing is then the PR's own, judged against its new base;
+#   - the event's base is an ancestor of that tip (the compare says "ahead":
+#     the branch moved forward, nobody rewrote it);
+#   - fewer commits of this PR are missing from the tip than from the event's
+#     base: some of them reached the branch;
+#   - at least one is still missing: a PR merged in full has nothing to list;
+#   - the comparison lists under 300 files, the most the compare endpoint
+#     returns, so the list is complete. That condition stands in for the
+#     count check of step 5, which this listing skips: `changed_files` is
+#     counted against the event's base, not the tip.
+# Anything else, a read that fails included, is the listing as before.
+#
+# NEVER MORE PERMISSIVE FOR A PR NONE OF WHOSE COMMITS IS ON THE BRANCH. Then
+# the common ancestors of the tip and the head are those of the event's base
+# and the head, so both bases leave the same commits missing, and the third
+# condition is false. The listing is then the one before this step. A PR that
+# merged its base branch into itself since the event (a back-merge) does hold
+# such commits, so it switches too: its listing leaves out the files of the
+# commits it merged in, which the branch already holds, and keeps all of its
+# own. Known limit: a parent merged by squash or rebase lands as new commits,
+# not as the PR's own, so it is still listed as before.
+#
+# Returns 0 and leaves the listing in $tmp/files.json when the PR is stacked.
+# Called as an `if` condition, so a failed read returns 1, never the ERR trap.
+list_against_moved_base() {
+  local event_base base_branch live_base base_tip status n_event n_tip
+  # Fail-fast: the jq read below refuses the same file, so the decision does
+  # not depend on this line, only the message on stderr does.
+  [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -r "$GITHUB_EVENT_PATH" ] || return 1
+  event_base="$(jq -r '.pull_request.base.sha // empty' "$GITHUB_EVENT_PATH")" || return 1
+  base_branch="$(jq -r '.pull_request.base.ref // empty' "$GITHUB_EVENT_PATH")" || return 1
+  printf '%s' "$event_base" | grep -qE '^[0-9a-f]{40}$' || return 1
+  # A branch name goes into a URL path: the characters a ref name may hold
+  # and a path does not misread, with no `..` and no empty segment.
+  printf '%s' "$base_branch" | grep -qE '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$' || return 1
+  case "$base_branch" in *..*) return 1 ;; esac
+  live_base="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .base.ref)" || return 1
+  [ "$live_base" = "$base_branch" ] || return 1
+  base_tip="$(gh api "repos/$REPO/git/ref/heads/$base_branch" --jq .object.sha)" || return 1
+  printf '%s' "$base_tip" | grep -qE '^[0-9a-f]{40}$' || return 1
+  [ "$base_tip" != "$event_base" ] || return 1
+  status="$(gh api "repos/$REPO/compare/$event_base...$base_tip" --jq .status)" || return 1
+  [ "$status" = ahead ] || return 1
+  n_event="$(gh api "repos/$REPO/compare/$event_base...$EVENT_HEAD" --jq .ahead_by)" || return 1
+  gh api "repos/$REPO/compare/$base_tip...$EVENT_HEAD" > "$tmp/compare.json" || return 1
+  n_tip="$(jq -r .ahead_by "$tmp/compare.json")" || return 1
+  # Fail-fast, as above: the -gt below refuses a non-number too.
+  printf '%s' "$n_event" | grep -qE '^[0-9]+$' || return 1
+  printf '%s' "$n_tip" | grep -qE '^[0-9]+$' || return 1
+  [ "$n_tip" -gt 0 ] && [ "$n_tip" -lt "$n_event" ] || return 1
+  jq -e '.files | type == "array" and length < 300' "$tmp/compare.json" > /dev/null || return 1
+  jq '.files' "$tmp/compare.json" > "$tmp/files.json" || return 1
+  echo "::notice::Listed against $base_branch as it stands now ($base_tip), not the base recorded on the event ($event_base): $((n_event - n_tip)) of the $n_event commits ahead of that base are already on $base_branch."
+}
+
+stacked=false
+if list_against_moved_base; then
+  stacked=true
+elif ! gh api "repos/$REPO/pulls/$PR_NUMBER/files" --paginate > "$tmp/files.json"; then
   echo "::error::The API did not list the PR's files. Failing closed."
   exit 2
 fi
@@ -151,7 +229,7 @@ if ! listed="$(jq -s 'map(length) | add // 0' "$tmp/files.json")"; then
   echo "::error::The file listing could not be read as JSON. Failing closed."
   exit 2
 fi
-if [ "$listed" -ne "$CHANGED_FILES" ]; then
+if [ "$stacked" = false ] && [ "$listed" -ne "$CHANGED_FILES" ]; then
   echo "::error::The API listed $listed files but the PR reports $CHANGED_FILES. Refusing to guess."
   exit 2
 fi
