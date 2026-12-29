@@ -18623,7 +18623,10 @@ expect_output_absent "not evaluated: "
 
 awk '/^    timeout-minutes: / && !d { d = 1; next } { print }' "$JT481_ROOT/Adapters/github-actions/pr-validation.yml" > "$JT481/pr-validation.yml"
 expect 1 "job_timeout_check: pr-validation.yml with one job's timeout removed is refused" -- bash "$JT481_HARNESS" "$JT481/pr-validation.yml"
-expect_output "pr-validation.yml:163: job checks sets no timeout-minutes"
+# The line of the checks job, read from the file: an edit above the job
+# moves it, and the check must still name the job's own line.
+JT481_CHECKS_LINE="$(grep -n '^  checks:$' "$JT481/pr-validation.yml" | cut -d: -f1)"
+expect_output "pr-validation.yml:${JT481_CHECKS_LINE:-unset}: job checks sets no timeout-minutes"
 
 printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' > "$JT481/none.yml"
 expect 1 "job_timeout_check: a job with no timeout-minutes is refused" -- bash "$JT481_HARNESS" "$JT481/none.yml"
