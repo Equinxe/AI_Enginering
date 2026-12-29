@@ -12259,6 +12259,186 @@ expect 2 "early warning: an unknown base is 'not evaluated', not silence" -- \
 
 cd "$HERE" || exit 1
 
+# ------- release.sh and clean-worktrees.sh: main held, merged worktrees (WU-IAENG-501, #577) ---
+#
+# D2: Step 7 switches to main, and git refuses while another worktree has it
+# checked out; an old one did at publication time. release.sh check names
+# that worktree, and publish says why the switch failed. D3: about eighty
+# merged worktrees had piled up; clean-worktrees.sh lists them, removes only
+# with --remove and never with --force, and says why it keeps each other one.
+# Every path is read back from git's own list, which prints C:/... on Git
+# for Windows where pwd prints /c/... . Uses adopter_447 and FW_447 above.
+
+section "release.sh and clean-worktrees.sh — main held by another worktree, merged worktrees (WU-IAENG-501, #577)"
+
+# wt_501 <dir> — the path git lists for the worktree in directory <dir>.
+wt_501() { git worktree list --porcelain | strip_eol_cr | sed -n "s|^worktree \(.*/$1\)\$|\1|p"; }
+
+adopter_447 rel-501
+rel_447_first_changelog
+git worktree add -q -b feat/rel-501 "$WORK/rel-501-feat" develop 2>/dev/null
+REL_501_FEAT="$(wt_501 rel-501-feat)"
+expect 0 "D2: no other worktree on main, one on another branch: Step 1 passes" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check
+expect_line "   ok    main is not checked out in another worktree (2 worktree(s) listed)"
+git worktree add -q "$WORK/rel-501-main" main 2>/dev/null
+REL_501_HELD="$(wt_501 rel-501-main)"
+expect 1 "D2: a worktree that has main checked out fails Step 1" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check
+expect_line "   FAIL  main is checked out in another worktree: $REL_501_HELD"
+expect_output "Free it first: git worktree remove <path>, never --force"
+expect_output_absent "another worktree: $REL_501_FEAT"
+expect 1 "D2: publish from develop names the worktree that holds main" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh publish v1.0.0
+expect_output "release.sh: refusing — on 'develop', not main."
+expect_line "  main is checked out in another worktree: $REL_501_HELD"
+rm -rf "$WORK/rel-501-main"
+expect 1 "D2: a worktree whose directory is gone still holds main" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh check
+expect_line "   FAIL  main is checked out in another worktree: $REL_501_HELD (its directory is gone)"
+git worktree prune
+expect 1 "D2: publish from develop, main free: no worktree is named" -- \
+  bash ./ia-engineering/Adapters/scripts/release.sh publish v1.0.0
+expect_output "release.sh: refusing — on 'develop', not main."
+expect_output_absent "main is checked out in another worktree"
+# The checkout release.sh runs from is not another worktree, even on main.
+git clone -q "$FW_447" "$WORK/rel-501-fw" 2>/dev/null
+cd "$WORK/rel-501-fw" || exit 1
+expect 1 "D2: release.sh's own checkout on main is not reported as held elsewhere" -- \
+  bash Adapters/scripts/release.sh check
+expect_line "   ok    main is not checked out in another worktree (1 worktree(s) listed)"
+
+# cw_501 <name> — a repository whose main and develop are on a bare origin,
+# ignoring *.log; leaves the shell inside it, on develop.
+cw_501() {
+  new_repo "$1"
+  git init -q --bare "$WORK/$1-origin.git"
+  git remote add origin "$WORK/$1-origin.git"
+  echo '*.log' > .gitignore
+  git add .gitignore && git commit -q -m "ignore logs"
+  git push -q origin main 2>/dev/null
+  git switch -q -c develop
+  git push -q origin develop 2>/dev/null
+}
+
+# cw_501_wt <branch> <dir> [merge] — a worktree in $WORK/<dir> on a new branch
+# from develop holding one commit; with "merge", develop is fast-forwarded to
+# it and pushed. Run from the main checkout.
+cw_501_wt() {
+  git worktree add -q -b "$1" "$WORK/$2" develop 2>/dev/null
+  echo "$1" > "$WORK/$2/$2.txt"
+  git -C "$WORK/$2" add -A && git -C "$WORK/$2" commit -q -m "work on $1"
+  if [ "${3:-}" = merge ]; then
+    git merge -q --ff-only "$1" && git push -q origin develop 2>/dev/null
+  fi
+}
+
+CLEAN_501="$SCRIPTS/clean-worktrees.sh"
+cw_501 cw-501
+CW_501="$PWD"
+CW_501_ORIGIN="$WORK/cw-501-origin.git"
+cw_501_wt feat/merged cw501-merged merge
+git -C "$WORK/cw501-merged" push -q origin feat/merged 2>/dev/null
+echo "a local note" > "$WORK/cw501-merged/notes.log"
+cw_501_wt feat/open cw501-open
+cw_501_wt feat/ahead cw501-ahead merge
+echo more > "$WORK/cw501-ahead/more.txt"
+git -C "$WORK/cw501-ahead" add -A && git -C "$WORK/cw501-ahead" commit -q -m "unmerged work"
+git -C "$WORK/cw501-ahead" push -q origin feat/ahead 2>/dev/null
+git -C "$WORK/cw501-ahead" reset -q --hard HEAD~1
+cw_501_wt feat/dirty cw501-dirty merge
+echo changed > "$WORK/cw501-dirty/cw501-dirty.txt"
+cw_501_wt feat/untracked cw501-untracked merge
+echo new > "$WORK/cw501-untracked/new.txt"
+cw_501_wt feat/locked cw501-locked merge
+git worktree lock --reason "an agent at work" "$WORK/cw501-locked"
+git worktree add -q --detach "$WORK/cw501-detached" develop 2>/dev/null
+cw_501_wt feat/here cw501-here merge
+# Merged into main only: a hotfix.
+git worktree add -q -b fix/hotfix "$WORK/cw501-hotfix" main 2>/dev/null
+echo fix > "$WORK/cw501-hotfix/fix.txt"
+git -C "$WORK/cw501-hotfix" add -A && git -C "$WORK/cw501-hotfix" commit -q -m "a hotfix"
+git -C "$WORK/cw501-hotfix" push -q origin fix/hotfix:main 2>/dev/null
+# An initialised submodule, which git removes only with --force.
+new_repo cw-501-lib
+cd "$CW_501" || exit 1
+cw_501_wt feat/sub cw501-sub
+git -C "$WORK/cw501-sub" -c protocol.file.allow=always submodule add -q "$WORK/cw-501-lib" lib > /dev/null 2>&1
+git -C "$WORK/cw501-sub" commit -q -m "a submodule"
+git merge -q --ff-only feat/sub && git push -q origin develop 2>/dev/null
+CW_501_MAIN="$(git worktree list --porcelain | strip_eol_cr | sed -n '1s/^worktree //p')"
+CW_501_merged="$(wt_501 cw501-merged)"
+CW_501_open="$(wt_501 cw501-open)"
+CW_501_ahead="$(wt_501 cw501-ahead)"
+CW_501_dirty="$(wt_501 cw501-dirty)"
+CW_501_untracked="$(wt_501 cw501-untracked)"
+CW_501_locked="$(wt_501 cw501-locked)"
+CW_501_detached="$(wt_501 cw501-detached)"
+CW_501_here="$(wt_501 cw501-here)"
+CW_501_hotfix="$(wt_501 cw501-hotfix)"
+CW_501_sub="$(wt_501 cw501-sub)"
+CW_501_REFS="$(git -C "$CW_501_ORIGIN" for-each-ref)"
+
+cd "$WORK/cw501-here" || exit 1
+expect 1 "D3: a dry run that finds merged worktrees exits 1 and removes nothing" -- bash "$CLEAN_501"
+expect_output "(dry run: nothing is removed)"
+expect_line "Merged means: an ancestor of origin/develop origin/main"
+expect_line "   kept          $CW_501_MAIN (branch develop): the main checkout"
+expect_line "   kept          $CW_501_here (branch feat/here): the worktree this runs from"
+expect_line "   would remove  $CW_501_merged (branch feat/merged)"
+expect_line "                 with its ignored files: notes.log"
+expect_line "   would remove  $CW_501_hotfix (branch fix/hotfix)"
+expect_line "   kept          $CW_501_open (branch feat/open): not merged into origin/develop origin/main"
+expect_line "   kept          $CW_501_ahead (branch feat/ahead): origin/feat/ahead has commits not merged"
+expect_line "   kept          $CW_501_dirty (branch feat/dirty): 1 uncommitted or untracked change(s)"
+expect_line "   kept          $CW_501_untracked (branch feat/untracked): 1 uncommitted or untracked change(s)"
+expect_line "   kept          $CW_501_locked (branch feat/locked): locked: an agent at work"
+expect_line "   kept          $CW_501_detached: detached HEAD: no branch to compare with origin"
+expect_line "   kept          $CW_501_sub (branch feat/sub): it holds an initialised submodule, which git removes only with --force"
+expect_line "11 worktree(s) listed: 2 merged and clean, 9 kept."
+expect_output "Nothing was removed."
+expect 0 "D3: the dry run left the merged worktree in place" -- test -f "$WORK/cw501-merged/notes.log"
+
+expect 0 "D3: --remove removes the merged and clean worktrees, and only them" -- bash "$CLEAN_501" --remove
+expect_line "   removed       $CW_501_merged (branch feat/merged)"
+expect_line "                 with its ignored files: notes.log"
+expect_line "   removed       $CW_501_hotfix (branch fix/hotfix)"
+expect_line "   kept          $CW_501_dirty (branch feat/dirty): 1 uncommitted or untracked change(s)"
+expect_line "2 removed. Their branches are kept: git branch -d deletes a merged one (Workflows/FEATURE_DEVELOPMENT.md Step 8 item 6)."
+expect 0 "D3: the removed worktree's directory is gone" -- test ! -e "$WORK/cw501-merged"
+expect 0 "D3: the dirty worktree keeps its change" -- grep -qx changed "$WORK/cw501-dirty/cw501-dirty.txt"
+expect 0 "D3: the untracked file is kept" -- test -f "$WORK/cw501-untracked/new.txt"
+expect 0 "D3: the removed worktrees' branches are kept" -- \
+  git show-ref --verify --quiet refs/heads/feat/merged refs/heads/fix/hotfix
+expect 0 "D3: origin's branches are untouched" -- test "$(git -C "$CW_501_ORIGIN" for-each-ref)" = "$CW_501_REFS"
+
+expect 0 "D3: a dry run with nothing left to remove exits 0" -- bash "$CLEAN_501"
+expect_line "9 worktree(s) listed: 0 merged and clean, 9 kept."
+expect_output_absent "Nothing was removed."
+
+rm -rf "$WORK/cw501-open"
+expect 1 "D3: a worktree whose directory is gone is reported, never pruned" -- bash "$CLEAN_501" --remove
+expect_line "   kept          $CW_501_open (branch feat/open): its directory is gone: git worktree prune drops the record"
+expect 0 "D3: --remove left the record of the gone worktree" -- \
+  grep -qxF "worktree $CW_501_open" <<< "$(git worktree list --porcelain | strip_eol_cr)"
+
+git remote set-url origin "$WORK/cw-501-no-such.git"
+expect 1 "D3: origin cannot be fetched: compared with the last fetch" -- bash "$CLEAN_501"
+expect_line "could not fetch origin: compared with the remote-tracking branches as last fetched"
+
+expect 2 "D3: an unknown argument is a usage error" -- bash "$CLEAN_501" --force
+expect_output "Usage: "
+expect 2 "D3: a second argument is a usage error" -- bash "$CLEAN_501" --remove --remove
+new_repo cw-501-alone
+expect 2 "D3: no origin/develop and no origin/main: nothing can be shown merged" -- bash "$CLEAN_501"
+expect_output "neither origin/develop nor origin/main exists"
+mkdir -p "$WORK/cw-501-plain"
+cd "$WORK/cw-501-plain" || exit 1
+expect 2 "D3: outside a git repository" -- env GIT_CEILING_DIRECTORIES="$WORK" bash "$CLEAN_501"
+expect_output "not inside a git working tree"
+
+cd "$HERE" || exit 1
+
 # ------- usage-collect.sh --context-series: numbers only (WU-IAENG-374) -----
 #
 # The Main Agent's occupancy per call, its compactions and drops, and how many

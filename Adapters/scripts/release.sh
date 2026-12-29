@@ -299,6 +299,51 @@ section_accounted_ids() {
   ' | sort -u
 }
 
+# --------------------------------------------------------------- worktrees ----
+
+# The worktrees, other than this one, that have main checked out (#577, D2).
+#
+# Step 7 runs on main, and git checks a branch out in one worktree at a time:
+# `git switch main` fails with "'main' is already used by worktree at ...".
+# An old temporary worktree held main, and the switch failed at publication
+# time, after the Director's approval. Step 1 now names that worktree while
+# freeing it is still a preparation step.
+#
+# Sets WT_COUNT, the number of worktrees git listed, this one included (the
+# denominator, Check Convention rule 3), and WT_MAIN: one line per other
+# worktree on main, its path, then " (its directory is gone)" when git
+# reports it prunable. Returns 2 when git cannot list the worktrees or lists
+# none: unchecked is never reported as free (rule 1).
+#
+# In the porcelain format a blank line ends each worktree's record; the one
+# added after the listing ends the last, which $(...) stripped. -ef, not
+# string equality: git prints C:/... where pwd prints /c/... on Git for
+# Windows.
+worktrees_holding_main() {
+  WT_COUNT=0
+  WT_MAIN=""
+  local listing line wt="" branch="" gone=""
+  listing="$(git worktree list --porcelain 2>/dev/null)" || return 2
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    case "$line" in
+      "worktree "*) wt="${line#worktree }" ;;
+      "branch "*)   branch="${line#branch }" ;;
+      prunable*)    gone=" (its directory is gone)" ;;
+      "")
+        if [ -n "$wt" ]; then
+          WT_COUNT=$((WT_COUNT + 1))
+          if [ "$branch" = "refs/heads/main" ] && ! [ "$wt" -ef "$ROOT" ]; then
+            WT_MAIN="${WT_MAIN}${wt}${gone}"$'\n'
+          fi
+        fi
+        wt="" branch="" gone="" ;;
+    esac
+  done <<< "$listing"$'\n'
+  [ "$WT_COUNT" -gt 0 ] || return 2
+  return 0
+}
+
 # ---------------------------------------------------------------- check ----
 
 cmd_check() {
@@ -330,6 +375,18 @@ cmd_check() {
     ok "working tree is clean"
   else
     bad "working tree has uncommitted changes" "A release is cut from committed state. Anything uncommitted is not in it."
+  fi
+
+  local held
+  if ! worktrees_holding_main; then
+    bad "could not list this repository's worktrees (git worktree list)" "Step 7 switches to main, which git refuses while another worktree has it checked out. That was not checked."
+  elif [ -z "$WT_MAIN" ]; then
+    ok "main is not checked out in another worktree ($WT_COUNT worktree(s) listed)"
+  else
+    while IFS= read -r held; do
+      [ -n "$held" ] || continue
+      bad "main is checked out in another worktree: $held" "Step 7 switches to main, and git refuses while another worktree has it. Free it first: git worktree remove <path>, never --force (Adapters/scripts/clean-worktrees.sh lists the merged ones), git -C <path> switch --detach if that worktree is still in use, or git worktree prune if its directory is gone."
+    done <<< "$WT_MAIN"
   fi
 
   git fetch --quiet origin 2>/dev/null || note "could not fetch origin — the comparison below may be stale"
@@ -1091,6 +1148,15 @@ cmd_publish() {
   branch="$(git rev-parse --abbrev-ref HEAD)"
   if [ "$branch" != "main" ]; then
     echo "release.sh: refusing — on '$branch', not main." >&2
+    # Why `git switch main` may have failed: another worktree has it (#577).
+    local held
+    if worktrees_holding_main && [ -n "$WT_MAIN" ]; then
+      while IFS= read -r held; do
+        [ -n "$held" ] || continue
+        echo "  main is checked out in another worktree: $held" >&2
+        echo "  git refuses to switch to main until it is freed (release.sh check names the commands)." >&2
+      done <<< "$WT_MAIN"
+    fi
     echo "  Step 7 tags the release on main, after Step 5 (Director approval)" >&2
     echo "  and Step 6 (merge via Pull Request). Being on another branch means" >&2
     echo "  at least one of those has not happened, and this script does not" >&2
