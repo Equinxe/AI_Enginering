@@ -658,7 +658,7 @@ section "9. Internal cross-references resolve"
 # Examples/ (ADR-SHOP-007..., docs/api/tasks.md) that name artifacts of a
 # fictional project rather than files of this repository.
 #
-# Three paths are legitimately absent from THIS repository, and each is exempt
+# Two paths are legitimately absent from THIS repository, and each is exempt
 # for a stated reason rather than because the check was inconvenient:
 #
 #   Governance/DEPRECATED.md   Governance/DEPRECATION_POLICY.md states it "is
@@ -666,10 +666,6 @@ section "9. Internal cross-references resolve"
 #                              deprecated", and that "until then, its absence
 #                              itself indicates the framework has deprecated
 #                              nothing". Its absence carries meaning.
-#   Governance/charters/       Templates/PROJECT_CHARTER.md says charters are
-#                              stored there "within the project repository" —
-#                              the adopting project's, not the framework's.
-#                              This repository is not a project with a charter.
 #   Governance/incidents/      Templates/INCIDENT_REPORT.md names it explicitly
 #                              as "a future location [that] is planned but not
 #                              yet available", pointing at docs/incidents/ for
@@ -679,7 +675,6 @@ section "9. Internal cross-references resolve"
 # If one of these ever becomes real, delete its line — the check then starts
 # verifying it like any other path.
 KNOWN_ABSENT="Governance/DEPRECATED.md
-Governance/charters/
 Governance/incidents/"
 
 broken=""
@@ -1485,7 +1480,7 @@ if [ -f Registry/work-units.yml ]; then
     pass "every Work Unit credits a real Employee"
   fi
 else
-  cannot "Registry/work-units.yml is missing" "It existed as of WU-IAENG-146, and the Work Unit Exists CI job resolves every referenced ID against it. Without it that required check fails closed, so this cannot be a pass here."
+  cannot "Registry/work-units.yml is missing" "It existed as of WU-IAENG-146, and the Work Unit Exists check resolves every referenced ID against it. Without it that required check fails closed, so this cannot be a pass here."
 fi
 
 # ==========================================================================
