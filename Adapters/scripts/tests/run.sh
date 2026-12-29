@@ -5891,6 +5891,32 @@ else
   printf '   FAIL validate-framework.sh pipes a variable into grep -q (SIGPIPE under pipefail):\n%s\n' "$SIGPIPE_HITS"
 fi
 
+# ------------- validate-framework.sh section 9 exemptions (WU-IAENG-510) ----
+#
+# Section 9 skips the paths on KNOWN_ABSENT, which are absent from this
+# repository on purpose. Governance/charters/ was one until the Project Charter
+# moved to .ia-engineering/PROJECT_CHARTER.md (WU-IAENG-503, #571). After that
+# no document named it, so the exemption could only hide a reference added
+# later. The real validator runs on a fixture that names the directory, a file
+# under it, and the two paths still exempt. Both charters references must be
+# reported. The other two must not be, which shows the list is still read.
+
+section "validate-framework.sh — section 9 does not exempt Governance/charters/ (WU-IAENG-510)"
+
+new_repo vf510-charters
+mkdir -p Adapters/scripts Core
+cp "$VF" Adapters/scripts/validate-framework.sh
+cat > Core/PROBE.md <<'EOF'
+# Probe
+
+A charter in `Governance/charters/`, as `Governance/charters/PROJECT_CHARTER.md`.
+Still exempt: `Governance/DEPRECATED.md` and `Governance/incidents/`.
+EOF
+git add -A
+# Not a whole framework: most sections cannot evaluate, so the run exits 2.
+expect 2 "validate-framework 9: the fixture run completes" -- bash Adapters/scripts/validate-framework.sh
+expect_line "   FAIL  documents reference paths that do not exist: Governance/charters/; Governance/charters/PROJECT_CHARTER.md; "
+
 # ------ validate-framework.sh chain diagrams vs the Registry (WU-IAENG-335) --
 #
 # Core/AGENT_CHAINS.md draws each chain and Registry/chains.yml records it as
