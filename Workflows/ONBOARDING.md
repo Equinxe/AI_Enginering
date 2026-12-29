@@ -128,7 +128,7 @@ For existing projects:
 **Actor:** Main Agent
 
 1. Confirm the repository has the required branches: `main`, `develop`.
-2. Confirm branch protection is configured on `main` (no direct pushes). On a private repository on GitHub Free, GitHub offers no branch protection, and nothing can make a check required. Only the local git hooks and the CI checks enforce the rules there, and a red check does not block a merge. Record that in `CLAUDE.md`, so whoever merges reads the checks first. The merge policy for this case is issue #567's and is not decided here.
+2. Confirm branch protection is configured on `main` (no direct pushes). On a private repository on GitHub Free, GitHub offers no branch protection, and nothing can make a check required. Only the local git hooks and the CI checks enforce the rules there, and a red check does not block a merge. Record that in `CLAUDE.md`, so whoever merges reads the checks first. The merge policy for this case is in `Core/MAIN_AGENT_CONDUCT.md`, A Check That Cannot Turn Green.
 3. Confirm CI/CD is configured or planned (if applicable).
 4. Document the git workflow confirmation in `CLAUDE.md`.
 
