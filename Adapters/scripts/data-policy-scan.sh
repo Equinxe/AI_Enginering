@@ -38,8 +38,9 @@
 #     generated in each clone: each names the absolute framework root of the
 #     clone that generated it, so a committed one is wrong in every other
 #     clone (and publishes that path, often with a user's name in it).
-#     install.sh's .gitignore rule `.claude/agents/` keeps them out; this
-#     refuses the commit that gets past it (git add -f, a rule removed).
+#     The .gitignore generate-agents.sh writes in .claude/agents/ keeps them
+#     out, each by name (WU-IAENG-491); this refuses the commit that gets past
+#     it (git add -f, a rule removed).
 #     So is an entry standing where .claude/ or .claude/agents/ should be,
 #     such as a symbolic link to a directory holding agents (SEC-IAENG-467-02).
 #     Claude Code reads .claude/agents/ recursively, hence any depth. The
@@ -320,11 +321,11 @@ classify_path() {
   if [ "$kind" != tree ] && agent_path "$p" && [ "${AGENTS_PER_CLONE:-1}" != 0 ]; then
     case "/$p" in
       */.[Cc][Ll][Aa][Uu][Dd][Ee]/[Aa][Gg][Ee][Nn][Tt][Ss]/*.[Mm][Dd])
-        printf '%s\n' "an Employee agent of an adopting project — agents are generated in each clone and never committed: each names the framework root of the clone that generated it, wrong in every other clone. Keep .claude/agents/ in .gitignore (install.sh writes that rule) and run generate-agents.sh in each clone; a hand-written agent of the project's own takes an anchored rule in the allow file" ;;
+        printf '%s\n' "an Employee agent of an adopting project — agents are generated in each clone and never committed: each names the framework root of the clone that generated it, wrong in every other clone. Leave them to the .gitignore generate-agents.sh writes in .claude/agents/, which ignores each one by name, and run generate-agents.sh in each clone; a hand-written agent of the project's own takes an anchored rule in the allow file" ;;
       */.[Cc][Ll][Aa][Uu][Dd][Ee]/[Aa][Gg][Ee][Nn][Tt][Ss]/*)
-        printf '%s\n' "an entry under .claude/agents/ (a symbolic link, a submodule or another file) — that directory holds the agents generated in each clone and nothing is committed there: what a link points to would be read as agents. Keep .claude/agents/ in .gitignore and run generate-agents.sh in each clone; a file of the project's own there takes an anchored rule in the allow file" ;;
+        printf '%s\n' "an entry under .claude/agents/ (a symbolic link, a submodule or another file) — that directory holds the agents generated in each clone and nothing is committed there: what a link points to would be read as agents. Commit none, and run generate-agents.sh in each clone; a file of the project's own there takes an anchored rule in the allow file" ;;
       *)
-        printf '%s\n' "an entry where the .claude/ or .claude/agents/ directory should be (a symbolic link, a file or a submodule) — what it points to would be read as the project's agents, which are generated in each clone and never committed. Commit the directory's own files instead, keep .claude/agents/ in .gitignore, and run generate-agents.sh in each clone" ;;
+        printf '%s\n' "an entry where the .claude/ or .claude/agents/ directory should be (a symbolic link, a file or a submodule) — what it points to would be read as the project's agents, which are generated in each clone and never committed. Commit the directory's own files instead, and run generate-agents.sh in each clone" ;;
     esac
     return 0
   fi

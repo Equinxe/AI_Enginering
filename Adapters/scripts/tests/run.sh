@@ -1719,12 +1719,14 @@ block_begin 5 "install.sh adopter ignore/eol rules"
 if ln -s "$FRAMEWORK_ROOT" ia-engineering 2>/dev/null; then
   bash ./ia-engineering/Adapters/scripts/install.sh >/dev/null 2>&1
 
+  # Not the whole directory: that rule hid the project's own agents too
+  # (#525). generate-agents.sh's own .gitignore there names each agent.
   TOTAL=$((TOTAL + 1))
   if grep -qxF ".claude/agents/" .gitignore 2>/dev/null; then
-    [ -n "$VERBOSE" ] && printf '   ok   adopter .gitignore ignores .claude/agents/ (generate-agents.sh output)\n'
-  else
-    printf '   FAIL adopter .gitignore does not ignore .claude/agents/\n'
+    printf '   FAIL adopter .gitignore ignores the whole of .claude/agents/, the project'\''s own agents too (#525)\n'
     FAILED=$((FAILED + 1))
+  else
+    [ -n "$VERBOSE" ] && printf '   ok   adopter .gitignore leaves .claude/agents/ to the .gitignore generate-agents.sh writes there (#525)\n'
   fi
 
   TOTAL=$((TOTAL + 1))
@@ -9474,7 +9476,7 @@ CRLF_SUM_353="$(md5sum < .github/workflows/data-policy.yml)"
 CHK_T0="$(date +%s%N)"
 expect 0 "--check on a current project exits 0" -- bash "$INST_353" --check
 CHK_T1="$(date +%s%N)"
-expect_output "# install.sh --check: 0 to act on. 8 file(s) compared: 8 current; 8 .gitattributes rule(s): 8 present; 6 .gitignore rule(s): 6 present; 1 directory: 1 present; 5 git hook item(s): 4 current, 1 unchecked; 0 fault(s)."
+expect_output "# install.sh --check: 0 to act on. 8 file(s) compared: 8 current; 8 .gitattributes rule(s): 8 present; 5 .gitignore rule(s): 5 present; 1 directory: 1 present; 5 git hook item(s): 4 current, 1 unchecked; 0 fault(s)."
 expect_output "todo${T}placeholder${T}.github/ISSUE_TEMPLATE/config.yml"
 expect_output "1 todo(s) for the project, not drift."
 expect_output "file${T}current${T}.github/workflows/data-policy.yml${T}ia-engineering/Adapters/github-actions/data-policy.yml"
@@ -9550,7 +9552,7 @@ expect_output "file${T}customized${T}.github/ISSUE_TEMPLATE/config.yml"
 expect_no_output "${T}placeholder${T}" "a replaced OWNER/REPO placeholder leaves no todo record (issue #274)"
 expect_output "gitattributes${T}missing${T}.gitattributes${T}/Registry/work-units.yml text eol=lf"
 expect_output "gitignore${T}missing${T}.gitignore${T}.env"
-expect_output "# install.sh --check: 4 to act on. 8 file(s) compared: 5 current, 1 absent, 1 differs, 1 customized; 8 .gitattributes rule(s): 7 present, 1 missing; 6 .gitignore rule(s): 5 present, 1 missing;"
+expect_output "# install.sh --check: 4 to act on. 8 file(s) compared: 5 current, 1 absent, 1 differs, 1 customized; 8 .gitattributes rule(s): 7 present, 1 missing; 5 .gitignore rule(s): 4 present, 1 missing;"
 expect_output "differs: diff <source> <path>"
 expect 3 "--check --quiet reports the same drift (exit 3)" -- bash "$INST_353" --check --quiet
 expect_output "file${T}differs${T}.github/workflows/pr-validation.yml"
@@ -9595,14 +9597,14 @@ mv data-policy.moved ia-engineering/Adapters/github-actions/data-policy.yml
 # file's last line in $(< file) and Linux bash drops none. The fix removes the
 # CR that ends a line, and only that one (Standards/CODE_QUALITY_STANDARD.md,
 # The Check Convention, shell rule 3). The fixture writes CRLF with awk, so
-# every platform runs the same case whatever its core.autocrlf.
+# every platform runs the same case whatever its core.autocrlf. The rules are
+# five since WU-IAENG-491: .claude/agents/ is no longer one (#525).
 
 section "install.sh — a CRLF .gitignore is read line by line, no rule appended twice (WU-IAENG-425, #396)"
 
 IGN_RULES_425="local_test_data/
 .env
 .ia-engineering/SESSION_STATE.md
-.claude/agents/
 .claude/worktrees/
 .ia-engineering/usage/"
 
@@ -9613,7 +9615,7 @@ rule_lines_425() {
   awk -v r="$1" '{ sub(/\r$/, "") } $0 == r { n++ } END { print n + 0 }' .gitignore
 }
 
-# each_once_425 <description> — each of the six rules is on exactly one line.
+# each_once_425 <description> — each of the five rules is on exactly one line.
 each_once_425() {
   local rule n bad=""
   TOTAL=$((TOTAL + 1))
@@ -9657,7 +9659,7 @@ unchanged_425() {
   return 1
 }
 
-# present_425 — the last --check output reports each of the six present.
+# present_425 — the last --check output reports each of the five present.
 present_425() {
   local rule
   while IFS= read -r rule; do
@@ -9670,10 +9672,10 @@ expect 0 "a first bootstrap succeeds" -- bash "$BOOT_353" generic
 commit_353 "chore(adopt): install the Adapters"
 
 # --- LF, the case that always worked: unchanged by the fix ---------------------
-each_once_425 "the LF .gitignore holds each of the six rules once"
+each_once_425 "the LF .gitignore holds each of the five rules once"
 SUM_425="$(md5sum < .gitignore)"
 expect 0 "--check on an LF .gitignore holding every rule exits 0" -- bash "$INST_353" --check
-expect_output "6 .gitignore rule(s): 6 present;"
+expect_output "5 .gitignore rule(s): 5 present;"
 expect 0 "a real run on it exits 0" -- bash "$INST_353"
 expect_output ".gitignore (data-protection rules already present)"
 expect_output ".gitignore (generated/runtime-artifact rules already present)"
@@ -9684,7 +9686,7 @@ awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' .gitignore > ign.tmp && mv ign.tmp
 crlf_425 "the CRLF fixture ends every line with CRLF"
 SUM_425="$(md5sum < .gitignore)"
 expect 0 "--check on a CRLF .gitignore holding every rule exits 0" -- bash "$INST_353" --check
-expect_output "6 .gitignore rule(s): 6 present;"
+expect_output "5 .gitignore rule(s): 5 present;"
 present_425
 for RUN_425 in 1 2; do
   expect 0 "real run $RUN_425 on the CRLF .gitignore exits 0" -- bash "$INST_353"
@@ -9702,7 +9704,7 @@ cp .gitignore "$WORK/ign-before-425"
 SIZE_425=$(( $(wc -c < .gitignore) ))
 expect 3 "--check on a CRLF .gitignore missing .env reports drift (exit 3)" -- bash "$INST_353" --check
 expect_output "gitignore${T}missing${T}.gitignore${T}.env"
-expect_output "6 .gitignore rule(s): 5 present, 1 missing;"
+expect_output "5 .gitignore rule(s): 4 present, 1 missing;"
 expect 0 "a real run on it exits 0" -- bash "$INST_353"
 expect_output ".gitignore (appended 1 data-protection rule(s))"
 expect_output ".gitignore (generated/runtime-artifact rules already present)"
@@ -9714,7 +9716,7 @@ else
   printf '   FAIL the real run did not keep the CRLF bytes and add exactly .env; it added:\n'
   printf '%s\n' "$ADDED_425" | sed 's/^/        | /'; FAILED=$((FAILED + 1))
 fi
-each_once_425 "after it, each of the six rules is on exactly one line"
+each_once_425 "after it, each of the five rules is on exactly one line"
 SUM_425="$(md5sum < .gitignore)"
 expect 0 "a second real run exits 0" -- bash "$INST_353"
 expect_output ".gitignore (data-protection rules already present)"
@@ -9723,17 +9725,17 @@ unchanged_425 "$SUM_425" "the second real run appended nothing"
 
 # --- only the CR that ends a line goes (shell rule 3) --------------------------
 # `.env<CR>x` is the rule followed by a mid-line CR and more text: not .env.
-# `.claude/agents/<CR><CR>` keeps one CR once the line-ending one is gone: not
-# .claude/agents/ either. Deleting every CR would call the second present,
-# and cutting each line at its first CR would call the first present.
+# `.claude/worktrees/<CR><CR>` keeps one CR once the line-ending one is gone:
+# not .claude/worktrees/ either. Deleting every CR would call the second
+# present, and cutting each line at its first CR would call the first present.
 awk '{ sub(/\r$/, "") }
      $0 == ".env" { printf "%s\rx\r\n", $0; next }
-     $0 == ".claude/agents/" { printf "%s\r\r\n", $0; next }
+     $0 == ".claude/worktrees/" { printf "%s\r\r\n", $0; next }
      { printf "%s\r\n", $0 }' .gitignore > ign.tmp && mv ign.tmp .gitignore
 expect 3 "--check: a CR inside a line is data, so neither line is its rule (exit 3)" -- bash "$INST_353" --check
 expect_output "gitignore${T}missing${T}.gitignore${T}.env"
-expect_output "gitignore${T}missing${T}.gitignore${T}.claude/agents/"
-expect_output "6 .gitignore rule(s): 4 present, 2 missing;"
+expect_output "gitignore${T}missing${T}.gitignore${T}.claude/worktrees/"
+expect_output "5 .gitignore rule(s): 3 present, 2 missing;"
 
 # --- the file's LAST line (Security review of PR #423, F1) ---------------------
 # Git for Windows' bash drops the last line's CR together with the final
@@ -9747,23 +9749,23 @@ expect_output "6 .gitignore rule(s): 4 present, 2 missing;"
 # same bytes; core.excludesFile points nowhere so a global ignore of .env
 # cannot answer.
 #
-# last_line_425 <ending> <git-exit> <description> — the five other rules CRLF,
+# last_line_425 <ending> <git-exit> <description> — the four other rules CRLF,
 # then .env ending in <ending> (escapes as printf %b reads them) as the file's
 # last line. <git-exit> is git check-ignore's exit for .env: 0 ignored, 1 not.
 last_line_425() {
   printf '%s\r\n' local_test_data/ .ia-engineering/SESSION_STATE.md \
-    .claude/agents/ .claude/worktrees/ .ia-engineering/usage/ > .gitignore
+    .claude/worktrees/ .ia-engineering/usage/ > .gitignore
   printf '.env%b' "$1" >> .gitignore
   expect "$2" "git check-ignore on .env exits $2: $3" -- \
     git -c core.excludesFile="$WORK/no-excludes-425" check-ignore -q .env
   if [ "$2" -eq 0 ]; then
     expect 0 "--check reports .env present, as git reads it: $3" -- bash "$INST_353" --check
     expect_output "gitignore${T}present${T}.gitignore${T}.env"
-    expect_output "6 .gitignore rule(s): 6 present;"
+    expect_output "5 .gitignore rule(s): 5 present;"
   else
     expect 3 "--check reports .env missing, as git reads it: $3 (exit 3)" -- bash "$INST_353" --check
     expect_output "gitignore${T}missing${T}.gitignore${T}.env"
-    expect_output "6 .gitignore rule(s): 5 present, 1 missing;"
+    expect_output "5 .gitignore rule(s): 4 present, 1 missing;"
   fi
 }
 last_line_425 '\r\n' 0 "CRLF on the last line"
@@ -9771,6 +9773,66 @@ last_line_425 '\r' 0 "a CR and no final newline on the last line"
 last_line_425 '\r\r\n' 1 "a doubled CR on the last line"
 last_line_425 '\r\r\n\n' 1 "a doubled CR on the last rule line, a blank line after it"
 last_line_425 '\r\r' 1 "a doubled CR on the last line, no final newline"
+
+# ------- install.sh: .claude/agents/ is not ignored whole (WU-IAENG-491, #525) --
+#
+# The rule `.claude/agents/` hid every file there, the project's own agents
+# too. A fresh install writes no such line: generate-agents.sh's own
+# .gitignore there names each agent it writes (its cases are with the
+# generator's). An upgrade keeps the line an earlier run wrote, since
+# install.sh appends rules and never removes one, so git shows nothing new;
+# --check does not call the line drift, and a real run says what it hides and
+# when to delete it.
+
+section "install.sh — .claude/agents/ is left to generate-agents.sh's own .gitignore (WU-IAENG-491, #525)"
+
+NOTICE_491="project's own agents there from git too (#525)"
+adopter_353 ign-agents-491
+expect 0 "a first bootstrap succeeds" -- bash "$BOOT_353" generic
+expect_no_output "$NOTICE_491" "a fresh install prints no notice about a .claude/agents/ line"
+commit_353 "chore(adopt): install the Adapters"
+TOTAL=$((TOTAL + 1))
+if [ "$(rule_lines_425 .claude/agents/)" -eq 0 ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   a fresh install writes no .claude/agents/ line\n'
+else
+  printf '   FAIL a fresh install wrote .claude/agents/, which hides the project'\''s own agents\n'
+  FAILED=$((FAILED + 1))
+fi
+expect 0 "--check on a fresh install exits 0" -- bash "$INST_353" --check
+expect_output "5 .gitignore rule(s): 5 present;"
+expect_no_output "${T}.claude/agents/" "--check records no .claude/agents/ rule"
+
+# --- the line an earlier install.sh wrote: kept, not drift, explained ----------
+printf '\n# IA Engineering — generated and runtime artifacts\n.claude/agents/\n' >> .gitignore
+commit_353 "chore(adopt): keep the line an earlier install.sh wrote"
+SUM_491="$(md5sum < .gitignore)"
+expect 0 "--check with the earlier line exits 0: it is not drift" -- bash "$INST_353" --check
+expect_output "5 .gitignore rule(s): 5 present;"
+expect_no_output "${T}.claude/agents/" "... and records nothing for it"
+expect 0 "a real run with the earlier line exits 0" -- bash "$INST_353"
+expect_output "$NOTICE_491"
+expect_output "own agents, run ./ia-engineering/Adapters/ai-runtimes/generate-agents.sh, then"
+expect_output "delete the .claude/agents/ line from .gitignore."
+unchanged_425 "$SUM_491" "... and keeps the line: .gitignore is byte-identical"
+expect 0 "--dry-run with the earlier line exits 0" -- bash "$INST_353" --dry-run
+expect_output "$NOTICE_491"
+awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' .gitignore > ign.tmp && mv ign.tmp .gitignore
+crlf_425 "the CRLF fixture with the earlier line ends every line with CRLF"
+SUM_491="$(md5sum < .gitignore)"
+expect 0 "a real run on a CRLF .gitignore with the earlier line exits 0" -- bash "$INST_353"
+expect_output "$NOTICE_491"
+unchanged_425 "$SUM_491" "... and leaves the CRLF .gitignore byte-identical"
+git checkout -q -- .gitignore
+grep -vxF '.claude/agents/' .gitignore > ign.tmp && mv ign.tmp .gitignore
+expect 0 "a real run once the line is deleted exits 0" -- bash "$INST_353"
+expect_no_output "$NOTICE_491" "... and prints no notice"
+TOTAL=$((TOTAL + 1))
+if [ "$(rule_lines_425 .claude/agents/)" -eq 0 ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   ... nor writes the line back\n'
+else
+  printf '   FAIL a real run wrote .claude/agents/ back once it was deleted\n'
+  FAILED=$((FAILED + 1))
+fi
 
 section "install.sh --check — git hooks: core.hooksPath, executable, shadowed, no probe (WU-IAENG-355)"
 
@@ -15307,7 +15369,7 @@ index_path ".claude/agents/devops-engineer.md"
 expect 1 "refused: an agent staged in an adopting project" -- bash "$SCAN_434" --staged
 expect_output "REFUSED  .claude/agents/devops-engineer.md"
 expect_output "an Employee agent of an adopting project — agents are generated in each clone and never committed"
-expect_output "Keep .claude/agents/ in .gitignore"
+expect_output "Leave them to the .gitignore generate-agents.sh writes in .claude/agents/, which ignores each one by name"
 git reset -q
 for p434 in "sub/.claude/agents/team/y.md" ".Claude/Agents/Z.MD"; do
   index_path "$p434"
@@ -17629,6 +17691,225 @@ else
   skip "$BLOCK_N" "no directory link can be made here: ln -s copies and no junction could be made"
 fi
 block_end
+cd "$HERE" || exit 1
+
+# --- generate-agents.sh: .claude/agents/.gitignore, each agent by name (WU-IAENG-491) --
+#
+# Issue #525. install.sh wrote .claude/agents/ in the project's .gitignore, so
+# git ignored every file there, the agents a project adds itself too. The
+# generator now writes .claude/agents/.gitignore: it ignores itself and each
+# agent the generator wrote there, by name, and no other file. A project that
+# keeps the old line sees nothing new: git does not read the directory's
+# .gitignore while that line ignores the directory.
+
+section "generate-agents.sh — .claude/agents/.gitignore ignores each generated agent by name, and no other file (WU-IAENG-491, #525)"
+
+# pass_491 / fail_491 <label> [detail] — one check, counted.
+pass_491() { TOTAL=$((TOTAL + 1)); [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"; return 0; }
+fail_491() {
+  TOTAL=$((TOTAL + 1)); FAILED=$((FAILED + 1))
+  printf '   FAIL %s\n' "$1"
+  [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/        | /'
+  return 0
+}
+IGN_491=.claude/agents/.gitignore
+# git_491 <args> — git in the project, with no global excludes file: what it
+# ignores comes from the project's own files only.
+git_491() { git -c core.excludesFile="$WORK/no-excludes-491" "$@"; }
+# ignored_491 / seen_491 <path> <label> — git ignores <path>, or does not.
+ignored_491() {
+  if git_491 check-ignore -q -- "$1"; then pass_491 "$2"; else fail_491 "$2" "$(git_491 status --porcelain --untracked-files=all 2>&1)"; fi
+}
+seen_491() {
+  if git_491 check-ignore -q -- "$1"; then fail_491 "$2" "$(git_491 check-ignore -v -- "$1" 2>&1)"; else pass_491 "$2"; fi
+}
+# untracked_491 <expected> <label> — the untracked files under .claude/, one a
+# line, are <expected>.
+untracked_491() {
+  local got
+  got="$(git_491 status --porcelain --untracked-files=all -- .claude | sed -n 's/^?? //p')"
+  if [ "$got" = "$1" ]; then pass_491 "$2"; else fail_491 "$2" "expected: ${1:-<none>}${NL_491}got: ${got:-<none>}"; fi
+}
+NL_491=$'\n'
+# rules_491 — the .gitignore's lines that are not comments.
+rules_491() { grep -v '^#' "$IGN_491" 2>/dev/null; }
+
+# The bench, as WU-IAENG-453's: a framework copy with two Employees, and a
+# project of its own, a git repository.
+FW_491="$WORK/fw-491"
+rm -rf "$FW_491"
+mkdir -p "$FW_491"
+cp -R "$SCRIPTS/../../Adapters" "$SCRIPTS/../../Employees" "$SCRIPTS/../../Registry" "$SCRIPTS/../../Templates" "$FW_491/"
+awk '/^  - name: /{ seen = 1; keep = ($0 == "  - name: Software Architect" || $0 == "  - name: DevOps Engineer") } !seen || keep' \
+  "$SCRIPTS/../../Registry/employees.yml" > "$FW_491/Registry/employees.yml"
+GEN_491="$FW_491/Adapters/ai-runtimes/generate-agents.sh"
+new_repo p-491
+P_491="$WORK/p-491"
+
+# --check reads the agents and writes nothing; --dry-run says what a real run
+# would write, the .gitignore too, and writes nothing.
+expect 1 "--check before any generation: the agents are missing" -- bash "$GEN_491" --check --format tsv
+expect 0 "--dry-run before any generation" -- bash "$GEN_491" --dry-run
+expect_output "[dry-run] $P_491/$IGN_491 (ignores 2 generated agent(s) by name)"
+if [ -e "$IGN_491" ] || [ -e .claude/agents/devops-engineer.md ]; then
+  fail_491 "--check and --dry-run write no file" "$(ls -A .claude/agents 2>&1)"
+else
+  pass_491 "--check and --dry-run write no file"
+fi
+
+# A generation writes it: its mark first, then itself and each agent, by name.
+expect 0 "the agents are generated" -- bash "$GEN_491"
+expect_output "$P_491/$IGN_491 ignores them by name, and no other file there: git sees"
+if [ "$(head -n 1 "$IGN_491" 2>/dev/null)" = "# GENERATED FILE — do not edit." ]; then
+  pass_491 "the .gitignore opens with the generated mark"
+else
+  fail_491 "the .gitignore opens with the generated mark" "$(head -n 3 "$IGN_491" 2>&1)"
+fi
+if [ "$(rules_491)" = "/.gitignore${NL_491}/devops-engineer.md${NL_491}/software-architect.md" ]; then
+  pass_491 "its rules are itself and each generated agent, anchored, and nothing else"
+else
+  fail_491 "its rules are itself and each generated agent, anchored, and nothing else" "$(rules_491)"
+fi
+# The project's own agent, beside the generated ones: git sees it, and only it.
+printf '%s\n' "---" "name: own-agent" "description: The project's own agent." "---" "" "Ours." > .claude/agents/own-agent.md
+ignored_491 .claude/agents/devops-engineer.md "git ignores a generated agent"
+ignored_491 "$IGN_491" "git ignores the .gitignore itself"
+seen_491 .claude/agents/own-agent.md "git sees the project's own agent there (#525)"
+untracked_491 ".claude/agents/own-agent.md" "git status lists the project's own agent, and no generated file"
+
+# A generation that changes nothing leaves the file, and the directory, as
+# they were.
+cp "$IGN_491" "$WORK/ign-491"
+touch -t 200001010000 "$IGN_491" .claude/agents
+touch -t 200001020000 "$WORK/stamp-491"
+expect 0 "a second generation" -- bash "$GEN_491"
+expect_line "Result: 0 written, 2 already current"
+if cmp -s "$IGN_491" "$WORK/ign-491" && [ -z "$(find "$IGN_491" .claude/agents -maxdepth 0 -newer "$WORK/stamp-491")" ]; then
+  pass_491 "... leaves the .gitignore and the directory untouched"
+else
+  fail_491 "... leaves the .gitignore and the directory untouched" "$(ls -la --time-style=full-iso .claude/agents 2>&1)"
+fi
+expect 0 "a --dry-run with nothing to change" -- bash "$GEN_491" --dry-run
+expect_no_output "$IGN_491" "... names no .gitignore to write"
+
+# A generated agent whose Employee left the roster stays ignored until it is
+# deleted; a CRLF copy of the generated .gitignore is still the generator's.
+cp .claude/agents/devops-engineer.md .claude/agents/retired-engineer.md
+sed 's/$/\r/' "$IGN_491" > "$WORK/crlf-491"
+cp "$WORK/crlf-491" "$IGN_491"
+expect 0 "a generated agent left behind, and a CRLF .gitignore" -- bash "$GEN_491"
+ignored_491 .claude/agents/retired-engineer.md "... the agent left behind stays ignored"
+if grep -qx '/retired-engineer.md' "$IGN_491" && ! grep -q $'\r' "$IGN_491"; then
+  pass_491 "... and the CRLF .gitignore is rewritten by the generator, naming it"
+else
+  fail_491 "... and the CRLF .gitignore is rewritten by the generator, naming it" "$(rules_491 | od -c | head -n 8)"
+fi
+rm -f .claude/agents/retired-engineer.md
+
+# The project's own file at an Employee's path (WU-IAENG-454) is not named.
+printf '%s\n' "---" "name: devops-engineer" "---" "" "Ours." > .claude/agents/devops-engineer.md
+expect 1 "the project's own file at an Employee's path: left, exit 1" -- bash "$GEN_491"
+seen_491 .claude/agents/devops-engineer.md "... and git sees it"
+rm -f .claude/agents/devops-engineer.md
+expect 0 "... removed, the agent is generated again" -- bash "$GEN_491"
+ignored_491 .claude/agents/devops-engineer.md "... and ignored again"
+
+# A generated agent whose name git would read as a pattern is not named:
+# "/[o]wn-agent.md" would ignore the project's own own-agent.md.
+cp .claude/agents/devops-engineer.md '.claude/agents/[o]wn-agent.md'
+expect 0 "a generated agent named [o]wn-agent.md" -- bash "$GEN_491"
+seen_491 .claude/agents/own-agent.md "... is not named: git still sees the project's own own-agent.md"
+rm -f '.claude/agents/[o]wn-agent.md'
+
+# A link there, even to a generated agent, is the project's own: not named.
+if ln -s devops-engineer.md .claude/agents/linked-agent.md 2>/dev/null && [ -L .claude/agents/linked-agent.md ]; then
+  expect 0 "a link there to a generated agent" -- bash "$GEN_491"
+  seen_491 .claude/agents/linked-agent.md "... is not named: git sees it"
+else
+  skip 2 "generate-agents.sh WU-491 a linked agent: ln -s did not create a symbolic link on this platform -- not a fix defect."
+fi
+rm -f .claude/agents/linked-agent.md
+
+# A .gitignore there that is a link, to a file that opens with the mark, is
+# the project's own: the link and its target are left as they are.
+printf '%s\n' "/extra-491.md" | cat "$WORK/ign-491" - > "$WORK/ign-target-491"
+cp "$WORK/ign-target-491" "$WORK/ign-target-copy-491"
+rm -f "$IGN_491"
+if ln -s "$WORK/ign-target-491" "$IGN_491" 2>/dev/null && [ -L "$IGN_491" ]; then
+  expect 0 "a .gitignore there that is a link to a marked file" -- bash "$GEN_491"
+  expect_output "$P_491/$IGN_491 is the project's own"
+  if [ -L "$IGN_491" ] && cmp -s "$WORK/ign-target-491" "$WORK/ign-target-copy-491"; then
+    pass_491 "... the link and its target are left as they were"
+  else
+    fail_491 "... the link and its target are left as they were" "$(ls -l "$IGN_491" 2>&1; cat "$WORK/ign-target-491" 2>&1)"
+  fi
+else
+  skip 3 "generate-agents.sh WU-491 a linked .gitignore: ln -s did not create a symbolic link on this platform -- not a fix defect."
+fi
+rm -f "$IGN_491"
+cp "$WORK/ign-491" "$IGN_491"
+
+# An upgrade: the line an earlier install.sh wrote stays, and git status shows
+# nothing new under .claude/, the generated agents and the project's own
+# alike, as before. Deleted, git lists the project's own agent, and only it.
+printf '%s\n' "# IA Engineering — generated and runtime artifacts" ".claude/agents/" > .gitignore
+git add .gitignore && git commit -q -m "chore: the line an earlier install.sh wrote"
+untracked_491 "" "upgrade: with the old .claude/agents/ line, git lists nothing under .claude/"
+printf '%s\n' "# IA Engineering — generated and runtime artifacts" > .gitignore
+untracked_491 ".claude/agents/own-agent.md" "upgrade: the line deleted, git lists the project's own agent, and no generated file"
+
+# A .gitignore there that the project wrote: left as it is, byte for byte, and
+# the summary does not claim it ignores the agents by name.
+printf '%s\n' "# Ours." "*.md" "!own-agent.md" > "$IGN_491"
+cp "$IGN_491" "$WORK/own-ign-491"
+rm -f .claude/agents/software-architect.md
+expect 0 "a .gitignore the project wrote there" -- bash "$GEN_491"
+expect_output "$P_491/$IGN_491 is the project's own"
+expect_no_output "ignores them by name" "... and the summary does not say the generator's file ignores them"
+if cmp -s "$IGN_491" "$WORK/own-ign-491"; then
+  pass_491 "... and it is left as it was, byte for byte"
+else
+  fail_491 "... and it is left as it was, byte for byte" "$(cat "$IGN_491" 2>&1)"
+fi
+
+# Another --out, the project root here, gets no .gitignore: the project's
+# own, written there later, is never rewritten by a generation.
+new_repo p-491-out
+expect 0 "--out . --dry-run in a project with no .gitignore" -- bash "$GEN_491" --out . --dry-run
+expect_no_output ".gitignore" "... names no .gitignore to write"
+expect 0 "--out . in a project with no .gitignore" -- bash "$GEN_491" --out .
+if [ -f devops-engineer.md ] && ! [ -e .gitignore ] && ! [ -L .gitignore ]; then
+  pass_491 "... writes the agents there and no .gitignore"
+else
+  fail_491 "... writes the agents there and no .gitignore" "$(ls -A 2>&1; cat .gitignore 2>&1)"
+fi
+expect_no_output "ignores them by name" "... and the summary does not say a .gitignore ignores them"
+printf '%s\n' ".env" >> .gitignore
+cp .gitignore "$WORK/out-ign-491"
+expect 0 "--out . again, once the project wrote its .gitignore" -- bash "$GEN_491" --out .
+if cmp -s .gitignore "$WORK/out-ign-491"; then
+  pass_491 "... leaves the project's .gitignore as it was, byte for byte"
+else
+  fail_491 "... leaves the project's .gitignore as it was, byte for byte" "$(cat .gitignore 2>&1)"
+fi
+# The default directory spelled otherwise is still the default directory.
+expect 0 "--out ./.claude/agents" -- bash "$GEN_491" --out ./.claude/agents
+if [ "$(head -n 1 "$IGN_491" 2>/dev/null)" = "# GENERATED FILE — do not edit." ]; then
+  pass_491 "... writes the generator's .gitignore there"
+else
+  fail_491 "... writes the generator's .gitignore there" "$(ls -A .claude/agents 2>&1)"
+fi
+# With a trailing slash, in a fresh project: the first --dry-run comes before
+# the directory exists, so only the spelling can name it the default one.
+new_repo p-491-slash
+expect 0 "--out .claude/agents/ --dry-run in a fresh project" -- bash "$GEN_491" --out .claude/agents/ --dry-run
+expect_output "/.gitignore (ignores 2 generated agent(s) by name)"
+expect 0 "--out .claude/agents/ in a fresh project" -- bash "$GEN_491" --out .claude/agents/
+if [ "$(head -n 1 "$IGN_491" 2>/dev/null)" = "# GENERATED FILE — do not edit." ]; then
+  pass_491 "... writes the generator's .gitignore in it"
+else
+  fail_491 "... writes the generator's .gitignore in it" "$(ls -A .claude/agents 2>&1)"
+fi
 cd "$HERE" || exit 1
 
 # ------------------------- setup-project.sh: CLAUDE.md and SESSION_STATE.md ---
