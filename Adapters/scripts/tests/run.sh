@@ -214,8 +214,9 @@ skip() {
 }
 
 # not_applicable <n> <key> <reason...> — records <n> checks whose premise is
-# a property of the filesystem that no platform in CI provides and no fix can
-# break: a case-folding filesystem on Linux. Reported apart from skips in the
+# a property of the platform that CI does not provide and no fix can break: a
+# case-folding filesystem on Linux, or a locale the system has not installed
+# (en_US.ISO-8859-1 on CI's Ubuntu runner). Reported apart from skips in the
 # Result line, and not refused under CI=true, because there it is the
 # expected outcome, not a symptom. Anything a fix could cause (a failed
 # `ln -s`, a missing tool) is a `skip`, never this (WU-IAENG-363).
@@ -224,7 +225,7 @@ skip() {
 # closed list below, or the call is a FAILED check on every platform, CI
 # included. A new use is therefore a reviewed edit of this list, never a
 # quiet green.
-NA_ALLOWED="case-folded-path"
+NA_ALLOWED="case-folded-path iso-8859-1-locale"
 NOT_APPLICABLE=0
 NA_REASONS=""
 not_applicable() {
@@ -687,6 +688,97 @@ BASE="$(git rev-parse HEAD)"
 index_path 'notes.gen ' 2000 && git commit -qm "a reviewable file whose name ends in a space"
 expect 1 "a trailing space is kept in a diffed name" -- bash "$CHECK_SIZE" "$BASE" HEAD
 expect_line "Lines to review: 2000 (limit 1500)"
+
+# WU-IAENG-492 (issue #564) — a stacked change set is measured against its base
+# branch as fetched now, not the base recorded on the event. The shape is the
+# adopter's: child is stacked on parent, both target develop, and parent has
+# merged with a merge commit since the event recorded BASE. Every case names
+# the branch with IAENG_PR_BASE_BRANCH, so the GITHUB_BASE_REF of a CI run
+# never reaches it; the one case of that default sets it itself.
+new_repo size-stacked
+git checkout -qb develop
+BASE="$(git rev-parse HEAD)"
+git checkout -qb parent
+i=0; while [ $i -lt 2000 ]; do echo "parent $i" >> parent.txt; i=$((i + 1)); done
+git add -A && git commit -qm "parent: 2000 lines, reviewed in its own change set"
+git checkout -qb child
+echo child > child.txt && git add -A && git commit -qm "child: one line"
+git checkout -q develop
+git merge -q --no-ff parent -m "Merge parent"
+git update-ref refs/remotes/origin/develop develop
+expect 0 "a stacked change set whose parent merged is measured on its own lines" -- \
+  env IAENG_PR_BASE_BRANCH=develop bash "$CHECK_SIZE" "$BASE" child
+expect_output "Measured against origin/develop as fetched now ($(git rev-parse develop)), not the base recorded on the event ($BASE): 1 of the 2 commits"
+expect_line "Lines to review: 1 (limit 1500)"
+expect 0 "GITHUB_BASE_REF names the base branch when nothing else does" -- \
+  env -u IAENG_PR_BASE_BRANCH GITHUB_BASE_REF=develop bash "$CHECK_SIZE" "$BASE" child
+expect_line "Lines to review: 1 (limit 1500)"
+expect 1 "the base branch named empty is the base recorded on the event" -- \
+  env IAENG_PR_BASE_BRANCH= GITHUB_BASE_REF=develop bash "$CHECK_SIZE" "$BASE" child
+expect_line "Lines to review: 2001 (limit 1500)"
+expect 1 "a base branch that is not fetched is the base recorded on the event" -- \
+  env IAENG_PR_BASE_BRANCH=main bash "$CHECK_SIZE" "$BASE" child
+expect_line "Lines to review: 2001 (limit 1500)"
+expect 1 "a base branch name that is not a ref name is the base recorded on the event" -- \
+  env IAENG_PR_BASE_BRANCH='develop^{commit}~0' bash "$CHECK_SIZE" "$BASE" child
+expect_line "Lines to review: 2001 (limit 1500)"
+# The child merged too: nothing of it is missing from the tip any more, and
+# measuring against the tip would be measuring nothing.
+git merge -q --no-ff child -m "Merge child"
+git update-ref refs/remotes/origin/develop develop
+expect 1 "a change set merged in full is measured against the base on the event" -- \
+  env IAENG_PR_BASE_BRANCH=develop bash "$CHECK_SIZE" "$BASE" child
+expect_line "Merge base: $BASE"
+
+# Not stacked: the base branch moved forward with someone else's work only,
+# and none of the change set's commits is on it. This is the case that must
+# not move at all, so the measurement is the one before the rule, merge base
+# included, and no switch is reported.
+new_repo size-moved-base
+git checkout -qb develop
+BASE="$(git rev-parse HEAD)"
+git checkout -qb feature
+i=0; while [ $i -lt 2000 ]; do echo "feature $i" >> feature.txt; i=$((i + 1)); done
+git add -A && git commit -qm "feature: 2000 lines"
+git checkout -q develop
+echo other > other.txt && git add -A && git commit -qm "unrelated work on develop"
+git update-ref refs/remotes/origin/develop develop
+expect 1 "a change set that is not stacked is measured as before when its base moves" -- \
+  env IAENG_PR_BASE_BRANCH=develop bash "$CHECK_SIZE" "$BASE" feature
+expect_line "Merge base: $BASE"
+expect_line "Lines to review: 2000 (limit 1500)"
+# grep reads the output through expect's own stdin: exit 1 is "not found".
+expect 1 "no switch is reported for a change set that is not stacked" -- \
+  grep -qF "Measured against" <<< "$LAST_OUTPUT"
+# Then feature merges develop into itself (a back-merge): the commit it merged
+# in is on the tip, so it switches. That commit's line is no longer counted,
+# and the 2000 of feature's own still are.
+git checkout -q feature
+git merge -q --no-ff develop -m "Merge develop into feature"
+expect 1 "a change set that merged its base branch into itself is measured on its own lines" -- \
+  env IAENG_PR_BASE_BRANCH=develop bash "$CHECK_SIZE" "$BASE" feature
+expect_output "Measured against origin/develop as fetched now ($(git rev-parse develop)), not the base recorded on the event ($BASE): 1 of the 3 commits"
+expect_line "Lines to review: 2000 (limit 1500)"
+
+# The base branch rewritten: the event's base is no longer on it, though the
+# tip holds commits of the change set (side, merged into it, became develop).
+# The tip is not a base this change set grew from, so the event's is kept.
+new_repo size-rewritten-base
+git checkout -qb side
+i=0; while [ $i -lt 2000 ]; do echo "side $i" >> side.txt; i=$((i + 1)); done
+git add -A && git commit -qm "side: 2000 lines"
+echo more >> side.txt && git commit -qam "side: one more"
+git checkout -q main
+git checkout -qb develop
+echo d > d.txt && git add -A && git commit -qm "develop before the rewrite"
+BASE="$(git rev-parse HEAD)"
+git checkout -qb feature
+echo f > f.txt && git add -A && git commit -qm "feature: one line"
+git merge -q --no-ff side -m "Merge side into feature"
+git update-ref refs/remotes/origin/develop side
+expect 1 "a base branch rewritten off the event's base is not used" -- \
+  env IAENG_PR_BASE_BRANCH=develop bash "$CHECK_SIZE" "$BASE" feature
+expect_line "Merge base: $BASE"
 
 expect 2 "wrong argument count is a usage error" -- bash "$CHECK_SIZE"
 
@@ -1517,6 +1609,18 @@ if [ -f "$D/.ia-engineering/risk-map.yml" ]; then
 else
   [ -n "$VERBOSE" ] && printf '   ok   --dry-run wrote no Risk Map\n'
 fi
+
+# A stack is one word of VALID_STACKS, compared whole: one argument holding
+# two adjacent stacks, "node web", or a prefix, "nod", is no stack. Refused
+# before anything is written, .ia-engineering/stack included (#557).
+new_repo bs-whole
+echo x > README.md && git add -A && git commit -q -m "seed"
+for v in "node web" "web python" nod "node " ../node; do
+  expect 1 "the bootstrap refuses the stack '$v', exit 1" -- bash "$SCRIPTS/setup-project-bootstrap.sh" "$v"
+  expect_output "Error: unknown stack '$v'."
+done
+expect 1 "... and writes no .ia-engineering/stack" -- test -e .ia-engineering/stack
+expect 0 "... nor anything else: git status is clean" -- test -z "$(git status --porcelain)"
 
 # THE STARTER MUST BE HONEST ABOUT WHAT IT DID NOT DO. Written into a real
 # fixture, it must (a) parse, (b) classify the installed files as intended, and
@@ -5259,12 +5363,27 @@ cat > "$CPA_BIN/gh" <<'FAKEGH'
 # Fake gh. `api repos/R/pulls/N --jq .head.sha` prints the next line of
 # $CPA_DATA/heads; `api repos/R/pulls/N/files --paginate` prints
 # $CPA_DATA/files.json, or fails when $CPA_DATA/files.fail exists.
+# `api repos/R/git/ref/heads/B --jq .object.sha` prints $CPA_DATA/tip, and
+# `api repos/R/compare/A...B [--jq F]` prints $CPA_DATA/compare/A...B.json
+# (through F); either is a 404 when its file is absent (WU-IAENG-492), and so
+# is `api repos/R/pulls/N --jq .base.ref`, which prints $CPA_DATA/base.
 printf '%s\n' "$*" >> "$CPA_DATA/calls"
 [ "${1:-}" = api ] || exit 90
+if [ "${4:-}" = .base.ref ]; then
+  [ -e "$CPA_DATA/base" ] || { echo "gh: HTTP 404" >&2; exit 1; }
+  exec cat "$CPA_DATA/base"
+fi
 case "${2:-}" in
   */files)
     [ -e "$CPA_DATA/files.fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
     cat "$CPA_DATA/files.json" ;;
+  */git/ref/heads/*)
+    [ -e "$CPA_DATA/tip" ] || { echo "gh: HTTP 404" >&2; exit 1; }
+    cat "$CPA_DATA/tip" ;;
+  */compare/*)
+    f="$CPA_DATA/compare/${2##*/compare/}.json"
+    [ -e "$f" ] || { echo "gh: HTTP 404" >&2; exit 1; }
+    if [ "${3:-}" = --jq ]; then jq -r "$4" "$f"; else cat "$f"; fi ;;
   *)
     n=$(( $(cat "$CPA_DATA/n") + 1 ))
     echo "$n" > "$CPA_DATA/n"
@@ -5302,8 +5421,9 @@ cpa_calls() {
 
 # The event as the workflow's env: block passes it: a push (synchronize) by the
 # Director on head H1 of a PR changing 2 files. A case appends the assignments
-# it changes; for env, the later one wins. CPA_BASE leaves DIRECTOR_LOGIN unset.
-CPA_BASE=(env -u DIRECTOR_LOGIN PATH="$CPA_BIN:$PATH" CPA_DATA="$CPA_DATA" GH_TOKEN=unused
+# it changes; for env, the later one wins. CPA_BASE leaves DIRECTOR_LOGIN unset,
+# and the runner's GITHUB_EVENT_PATH too: a case that reads an event sets it.
+CPA_BASE=(env -u DIRECTOR_LOGIN -u GITHUB_EVENT_PATH PATH="$CPA_BIN:$PATH" CPA_DATA="$CPA_DATA" GH_TOKEN=unused
   REPO=o/r PR_NUMBER=7 CHANGED_FILES=2 ACTION=synchronize LABEL_ADDED= SENDER=dir
   EVENT_HEAD="$CPA_H1" LABELS_JSON='[]' APPROVAL_LABEL="$CPA_OK")
 CPA_ENV=("${CPA_BASE[@]}" DIRECTOR_LOGIN=dir)
@@ -5443,6 +5563,141 @@ cpa_api "$CPA_CTRL" "$CPA_H1"
 expect 2 "a command the script does not test explicitly is not evaluated (exit 2, the ERR trap)" -- \
   "${CPA_ENV[@]}" PATH="$CPA390_SED:$CPA_BIN:$PATH" bash "$CHECK_CPA"
 expect_output "::error::A command failed (exit 4) before the guard could judge this event. Failing closed."
+
+# WU-IAENG-492 (issue #564) — a PR stacked on Pull Requests merged since the
+# event is listed against its base branch as it stands now (step 4a). The
+# event recorded base B0; the branch's tip is now T. Every case has the PR
+# files endpoint return CPA_CTRL, the stale listing that still holds a parent's
+# control path, so a case that falls back to it is a finding (exit 1) and only
+# the switch can pass. The switch's four reads and the listing it uses:
+CPA_B0="$(printf '%040d' 0 | tr 0 c)"
+CPA_T="$(printf '%040d' 0 | tr 0 d)"
+CPA_EVENT="$WORK/cpa-event.json"
+CPA_STACK=("${CPA_ENV[@]}" GITHUB_EVENT_PATH="$CPA_EVENT")
+CPA_LIVE="api repos/o/r/pulls/7 --jq .base.ref|"
+CPA_TIPQ="api repos/o/r/git/ref/heads/develop --jq .object.sha|"
+CPA_BT="api repos/o/r/compare/$CPA_B0...$CPA_T --jq .status|"
+CPA_BH="api repos/o/r/compare/$CPA_B0...$CPA_H1 --jq .ahead_by|"
+CPA_TH="api repos/o/r/compare/$CPA_T...$CPA_H1|"
+CPA_SWITCH="Listed against develop as it stands now ($CPA_T), not the base recorded on the event ($CPA_B0)"
+# cpa_event <base-sha> <base-ref> — the event file the runner points to.
+cpa_event() {
+  printf '{"pull_request":{"base":{"sha":"%s","ref":"%s"}}}' "$1" "$2" > "$CPA_EVENT"
+}
+# cpa_live <base-ref> — the PR's base as the API returns it now.
+cpa_live() {
+  printf '%s\n' "$1" > "$CPA_DATA/base"
+}
+# cpa_stack <tip> <status B0...tip> <ahead_by B0...H> <ahead_by tip...H> <files tip...H>
+# The PR's base is still develop; a case that retargets it calls cpa_live after.
+cpa_stack() {
+  cpa_live develop
+  mkdir -p "$CPA_DATA/compare"
+  printf '%s\n' "$1" > "$CPA_DATA/tip"
+  printf '{"status":"%s"}' "$2" > "$CPA_DATA/compare/$CPA_B0...$1.json"
+  printf '{"ahead_by":%s}' "$3" > "$CPA_DATA/compare/$CPA_B0...$CPA_H1.json"
+  printf '{"ahead_by":%s,"files":%s}' "$4" "$5" > "$CPA_DATA/compare/$1...$CPA_H1.json"
+}
+cpa_event "$CPA_B0" develop
+
+# 2 of its 3 commits are on develop: the parent's control path is not listed,
+# and CHANGED_FILES, counted against B0, is not held against the new listing.
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+expect 0 "a stacked PR is listed against its base branch as it stands now" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+expect_output "::notice::$CPA_SWITCH: 2 of the 3 commits ahead of that base are already on develop."
+expect_output "No control path is touched."
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_BT$CPA_BH$CPA_TH$CPA_HEAD" "the stacked listing is the comparison with the tip, and the head is still read after it"
+# A control path in the PR's own commits is still a finding there.
+cpa_api "$CPA_PLAIN" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":".github/workflows/x.yml"}]'
+expect 1 "a control path in a stacked PR's own commits is still a finding" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+expect_output "control path touched: .github/workflows/x.yml"
+expect_output "$CPA_LAST"
+cpa_api "$CPA_CTRL" "$CPA_H1" "$CPA_H2"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+expect 2 "a head moved during a stacked listing fails closed" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+expect_output "The PR head moved while its files were being listed ($CPA_H1 -> $CPA_H2). Failing closed."
+# A back-merge: the PR merged develop into itself since the event, so the one
+# commit it merged in is on develop too. It switches, and its own files stay.
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 2 '[{"filename":"src/a.c"}]'
+expect 0 "a PR that merged its base branch into itself is listed against the tip" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+expect_output "::notice::$CPA_SWITCH: 1 of the 3 commits ahead of that base are already on develop."
+
+# Retargeted since the event (an edited event, which the guard does not run
+# on), then re-run: the event still says develop, the PR's base is now main.
+# The PR's own listing judges it, its count check included.
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+cpa_live main
+expect 1 "a PR retargeted since the event keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+expect_output "control path touched: .github/workflows/x.yml"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_LIST$CPA_HEAD" "nothing of develop is read once the PR's base is another branch"
+cpa_api "$CPA_PLAIN" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+cpa_live main
+expect 2 "a PR retargeted since the event is held to its count of files" -- "${CPA_STACK[@]}" CHANGED_FILES=3 bash "$CHECK_CPA"
+expect_output "The API listed 2 files but the PR reports 3. Refusing to guess."
+
+# Not stacked: as many commits missing from the tip as from B0. The base moved
+# on without any of them, and the listing is the one before step 4a.
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 3 '[{"filename":"src/a.c"}]'
+expect 1 "a base that moved without any of the PR's commits keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+expect_output_absent "Listed against"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_BT$CPA_BH$CPA_TH$CPA_LIST$CPA_HEAD" "the PR files endpoint lists a PR that is not stacked"
+# Each other condition of the switch, false: the PR's listing.
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" diverged 3 1 '[{"filename":"src/a.c"}]'
+expect 1 "a base branch rewritten since the event keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_BT$CPA_LIST$CPA_HEAD" "nothing more is compared once the event's base is not behind the tip"
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 0 '[]'
+expect 1 "a PR whose commits are all on the base keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+expect_output_absent "Listed against"
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 "$(jq -cn '[range(300) | {filename: "src/f\(.).c"}]')"
+expect 1 "a comparison of 300 files, possibly cut, keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+expect_output_absent "Listed against"
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_B0" ahead 3 1 '[{"filename":"src/a.c"}]'
+expect 1 "a base that has not moved keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_LIST$CPA_HEAD" "nothing is compared when the tip is the event's base"
+# A read that fails, an event that cannot be read, a name that is not a branch.
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_live develop
+expect 1 "a base branch the API cannot return keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_LIST$CPA_HEAD" "a failed read of the tip falls back to the PR's listing"
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+printf 'null\n' > "$CPA_DATA/tip"
+expect 1 "a tip read that is not a commit id keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIVE$CPA_TIPQ$CPA_LIST$CPA_HEAD" "a tip that is not a commit id is never put in a URL"
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+expect 1 "an event file that cannot be read keeps the PR's listing" -- "${CPA_ENV[@]}" \
+  GITHUB_EVENT_PATH="$WORK/cpa-no-such-event.json" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIST$CPA_HEAD" "no event, no comparison"
+cpa_event "$CPA_B0" 'develop/../main'
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+expect 1 "a base ref that is not a plain branch name keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIST$CPA_HEAD" "a base ref holding .. is never put in a URL"
+# develop#x is a valid ref name, which the .. test lets through; the PR's base
+# says the same, so only the character class stops it before a URL.
+cpa_event "$CPA_B0" 'develop#x'
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+cpa_live 'develop#x'
+expect 1 "a base ref outside the characters of a plain branch name keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIST$CPA_HEAD" "a base ref holding # is never put in a URL"
+cpa_event "${CPA_B0:0:7}" develop
+cpa_api "$CPA_CTRL" "$CPA_H1"
+cpa_stack "$CPA_T" ahead 3 1 '[{"filename":"src/a.c"}]'
+expect 1 "a recorded base that is not a full commit id keeps the PR's listing" -- "${CPA_STACK[@]}" bash "$CHECK_CPA"
+cpa_calls "$CPA_HEAD$CPA_LIST$CPA_HEAD" "a recorded base that is not a commit id is never put in a URL"
+cpa_event "$CPA_B0" develop
 
 # ------------------------- adopter registry and install (WU-IAENG-320) --------
 #
@@ -17833,6 +18088,23 @@ log_is_465() {
   return 1
 }
 
+# no_control_465 <description> — the previous command's output, read byte by
+# byte, holds no control character but its line breaks: no C0, no DEL, no C1
+# (C2 80 to C2 9F in UTF-8), and no U+2028 or U+2029 line or paragraph
+# separator (E2 80 A8, E2 80 A9), whatever the locale this runs in.
+no_control_465() {
+  TOTAL=$((TOTAL + 1))
+  if ! LC_ALL=C grep -q -e '[[:cntrl:]]' -e $'\302''['$'\200''-'$'\237'']' \
+    -e $'\342\200''['$'\250\251'']' <<< "$LAST_OUTPUT"; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
+    return 0
+  fi
+  printf '   FAIL %s\n' "$1"
+  printf '%s\n' "$LAST_OUTPUT" | LC_ALL=C cat -v | sed 's/^/        | /'
+  FAILED=$((FAILED + 1))
+  return 1
+}
+
 VALID_465="$(grep -m1 -- '^VALID_STACKS=' "$SCRIPTS/setup-project-bootstrap.sh")"
 STACKS_465="$(sed -n 's/^VALID_STACKS="\([^"]*\)".*/\1/p' <<< "$VALID_465")"
 
@@ -17933,6 +18205,105 @@ expect_line "setup-project.sh: unknown stack 'node web'. Nothing was run."
 expect 2 "--force: refused, exit 2" -- bash "$CHAIN_465" node --force
 expect_output "setup-project.sh: unknown option '--force'. Nothing was run."
 log_is_465 "... none of the four ran a step"
+
+# flat(), the sanitiser (#557): every control character of a value given to
+# it becomes a space before it is printed, so a refusal stays one line,
+# moves no cursor, sets no title and forges no line. A C1 control (U+009B
+# is ESC [ in one character) is two bytes in UTF-8 and is taken in the C
+# locale too, where bash's [[:cntrl:]] does not see it. So are U+2028 and
+# U+2029, the line and paragraph separators some viewers break a line on,
+# which that class takes only in a UTF-8 locale.
+reset_465
+for c_465 in $'\e' $'\r' $'\t' $'\a' $'\b' $'\v' $'\f' $'\177' $'\302\233' $'\302\205' \
+  $'\342\200\250' $'\342\200\251'; do
+  x_465="$(printf '%s' "$c_465" | od -An -tx1 | tr -d ' ')"
+  expect 2 "a control character or separator, byte(s) $x_465, inside the stack: refused, exit 2" -- bash "$CHAIN_465" "node${c_465}web"
+  expect_line "setup-project.sh: unknown stack 'node web'. Nothing was run."
+  expect 2 "... byte(s) $x_465 in the C locale: refused, exit 2" -- env LC_ALL=C bash "$CHAIN_465" "node${c_465}web"
+  expect_line "setup-project.sh: unknown stack 'node web'. Nothing was run."
+  no_control_465 "... and byte(s) $x_465 do not reach the output"
+done
+# What is no control character is kept, in any locale. The second byte of
+# U+015B, C5 9B, is a control in a single-byte locale such as ISO-8859-1,
+# where bash's [[:cntrl:]] would split the letter: flat reads bytes. That
+# case has a premise: the locale is installed, and bash's class takes 9B in
+# it. Where it does not, bash falls back to C and the case would hold having
+# tested nothing, so it is counted as not applicable, never as a pass.
+NA_465=$'n\303\251\305\233\302\240web'
+for l_465 in "" C en_US.ISO-8859-1; do
+  if [ "$l_465" = en_US.ISO-8859-1 ] &&
+    ! env LC_ALL="$l_465" bash -c "[[ \$1 == *[[:cntrl:]]* ]]" _ $'\233' 2>/dev/null; then
+    not_applicable 2 iso-8859-1-locale \
+      "setup-project.sh letters outside ASCII in ISO-8859-1: bash has no en_US.ISO-8859-1 locale here in which [[:cntrl:]] takes 9B."
+    continue
+  fi
+  expect 2 "letters outside ASCII (C3 A9, C5 9B, C2 A0) in the stack, locale '${l_465:-inherited}': refused, exit 2" -- \
+    env LC_ALL="$l_465" bash "$CHAIN_465" "$NA_465"
+  expect_line "setup-project.sh: unknown stack '$NA_465'. Nothing was run."
+done
+expect 2 "escape sequences that clear the screen and set a title: refused, exit 2" -- \
+  bash "$CHAIN_465" $'node\e[2J\e]0;pwned\aweb'
+expect_line "setup-project.sh: unknown stack 'node [2J ]0;pwned web'. Nothing was run."
+no_control_465 "... neither reaches the terminal"
+expect 2 "a carriage return that would overwrite the refusal with a success line: refused, exit 2" -- \
+  bash "$CHAIN_465" $'node\rsetup-project.sh: 4 of 4 steps done. Nothing was committed.'
+expect_line "setup-project.sh: unknown stack 'node setup-project.sh: 4 of 4 steps done. Nothing was committed.'. Nothing was run."
+expect 2 "an option holding an escape sequence: refused, exit 2" -- bash "$CHAIN_465" $'--x\e]0;pwned\a'
+expect_line "setup-project.sh: unknown option '--x ]0;pwned '. Nothing was run."
+expect 2 "a second stack holding a line break and a forged line: refused, exit 2" -- \
+  bash "$CHAIN_465" node $'web\nsetup-project.sh: 4 of 4 steps done.'
+expect_line "setup-project.sh: more than one stack given (node web setup-project.sh: 4 of 4 steps done.). Nothing was run."
+no_control_465 "... on one line"
+# A stack is one word of the list, whole: no prefix, no other case, no blank
+# around it, no path. Each is printed as given, and refused.
+for v_465 in nod Node "node " " node" ./node ../node node/ node/../web ../../../../etc/passwd; do
+  expect 2 "the stack '$v_465': refused, exit 2" -- bash "$CHAIN_465" "$v_465"
+  expect_line "setup-project.sh: unknown stack '$v_465'. Nothing was run."
+done
+# A value is data, never code: its shell metacharacters are printed as they
+# are, and nothing they spell runs. One value a line, read from fd 3.
+while IFS= read -r v_465 <&3; do
+  expect 2 "the stack $v_465: refused, exit 2" -- bash "$CHAIN_465" "$v_465"
+  expect_line "setup-project.sh: unknown stack '$v_465'. Nothing was run."
+done 3<<'EOF'
+$(touch pwned-496)
+`touch pwned-496`
+node;touch pwned-496
+node|touch pwned-496
+node&&touch pwned-496
+*
+node\nweb
+%s%n%x
+${IFS}node
+'node'
+EOF
+expect 1 "... and none of them ran: no file pwned-496" -- test -e pwned-496
+# A very long value: refused whole, on one line, each of its ESC flattened.
+LONG_465=node
+for ((i_465 = 0; i_465 < 3000; i_465++)); do LONG_465+=$'\e[31m'; done
+LONG_465+=web
+expect 2 "a stack of ${#LONG_465} characters holding 3000 escape sequences: refused, exit 2" -- \
+  bash "$CHAIN_465" "$LONG_465"
+expect_line "setup-project.sh: unknown stack '${LONG_465//$'\e'/ }'. Nothing was run."
+no_control_465 "... none of the 3000 reaches the output"
+log_is_465 "... none of these ran a step"
+# A path is flattened too: the framework's own, printed when its
+# VALID_STACKS line cannot be read, and the directory it is run from.
+FWX_465="$WORK/fw"$'\e[31m'"-465"
+mkdir -p "$FWX_465/Adapters/scripts"
+cp "$SCRIPTS/setup-project.sh" "$FWX_465/Adapters/scripts/setup-project.sh"
+stand_in_465 "$FWX_465/Adapters/scripts/setup-project-bootstrap.sh"
+expect 2 "a framework path holding an escape sequence, its VALID_STACKS line unread: refused, exit 2" -- \
+  bash "$FWX_465/Adapters/scripts/setup-project.sh" node
+expect_output " [31m-465/Adapters/scripts/setup-project-bootstrap.sh). Nothing was run."
+no_control_465 "... the path's ESC does not reach the output"
+mkdir -p "$WORK/not-git"$'\e]0;pwned\a'"-465"
+cd "$WORK/not-git"$'\e]0;pwned\a'"-465" || exit 1
+expect 2 "run outside a git work tree from a directory whose name sets a title: refused, exit 2" -- \
+  env GIT_CEILING_DIRECTORIES="$WORK" bash "$P_465/ia-engineering/Adapters/scripts/setup-project.sh" node
+expect_output "not-git ]0;pwned -465 is not inside a git work tree."
+no_control_465 "... the name's ESC and BEL do not reach the output"
+cd "$P_465" || exit 1
 stand_in_465 ia-engineering/Adapters/scripts/setup-project-bootstrap.sh 'VALID_STACKS="node rust"'
 expect 0 "a stack the bootstrap's VALID_STACKS gains is taken: the list is read, not restated" -- bash "$CHAIN_465" rust
 log_is_465 "... and given to the bootstrap" \
@@ -17970,7 +18341,7 @@ cd "$P_465" || exit 1
 git config core.hooksPath .husky/_
 reset_465
 expect 1 "core.hooksPath names the project's own hooks: refused before step 1, exit 1" -- bash "$CHAIN_465" node
-expect_output "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to .husky/_"
+expect_output "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to '.husky/_'"
 log_is_465 "... no step ran"
 git config core.hooksPath "$FW_465/Adapters/git-hooks"
 expect 1 "core.hooksPath names the same hooks in another checkout of the framework: refused, the same directory or nothing" -- \
@@ -17987,13 +18358,37 @@ expect 0 "core.hooksPath names them relative, as install.sh wrote before WU-IAEN
 git config core.hooksPath ""
 reset_465
 expect 1 "core.hooksPath set to an empty value: refused before step 1, exit 1" -- bash "$CHAIN_465" node
-expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to "
+expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to ''"
 git config --unset core.hooksPath
 printf '[core]\n\thooksPath = .husky/_\n' > "$WORK/global-465.gitconfig"
 expect 1 "core.hooksPath set only in the global configuration: refused before step 1, exit 1" -- \
   env GIT_CONFIG_GLOBAL="$WORK/global-465.gitconfig" bash "$CHAIN_465" node
-expect_output "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to .husky/_"
+expect_output "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to '.husky/_'"
 log_is_465 "... neither ran a step"
+# A value read from git config is flattened like any other: a core.hooksPath
+# holding a line break, escape sequences or a very long value is refused on
+# one line, and that line forges no other (#557).
+reset_465
+git config core.hooksPath $'.husky/_\nsetup-project.sh: 4 of 4 steps done. Nothing was committed.'
+expect 1 "core.hooksPath holding a line break and a forged success line: refused before step 1, exit 1" -- \
+  bash "$CHAIN_465" node
+expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to '.husky/_ setup-project.sh: 4 of 4 steps done. Nothing was committed.'"
+no_control_465 "... on one line"
+git config core.hooksPath $'.husky/_\e]0;pwned\a\e[2J'
+expect 1 "core.hooksPath holding escape sequences that set a title and clear the screen: refused, exit 1" -- \
+  bash "$CHAIN_465" node
+expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to '.husky/_ ]0;pwned  [2J'"
+no_control_465 "... neither reaches the terminal"
+LONG_465=.husky/
+for ((i_465 = 0; i_465 < 3000; i_465++)); do LONG_465+=$'\e[31m'; done
+LONG_465+=_
+git config core.hooksPath "$LONG_465"
+expect 1 "a core.hooksPath of ${#LONG_465} characters holding 3000 escape sequences: refused, exit 1" -- \
+  bash "$CHAIN_465" node
+expect_line "setup-project.sh: refused before step 1, nothing was run: core.hooksPath is set to '${LONG_465//$'\e'/ }'"
+no_control_465 "... none of the 3000 reaches the output"
+git config --unset core.hooksPath
+log_is_465 "... none of the three ran a step"
 
 unset STEPS_465_LOG STEPS_465_CTL
 cd "$HERE" || exit 1

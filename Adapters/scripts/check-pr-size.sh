@@ -44,6 +44,11 @@
 #   IAENG_PR_LABELS   comma-separated labels on the change set, supplied by the
 #                     host adapter. `size/approved` among them is the Director's
 #                     override.
+#   IAENG_PR_BASE_BRANCH
+#                     the base branch, read as refs/remotes/origin/<name> to
+#                     measure a stacked change set against its base as it
+#                     stands now (below). Default: GITHUB_BASE_REF, which
+#                     GitHub sets on a pull_request event. Set but empty: off.
 #
 # THE OVERRIDE IS A LABEL, NOT TEXT. Applying a label requires write permission
 # on the repository; pasting a sentence into a description requires nothing.
@@ -90,6 +95,44 @@ BASE_REF="$1"
 HEAD_REF="$2"
 LIMIT="${IAENG_PR_LIMIT:-1500}"
 LABELS="${IAENG_PR_LABELS:-}"
+
+# A STACKED CHANGE SET IS MEASURED AGAINST ITS BASE BRANCH AS IT STANDS NOW
+# (WU-IAENG-492, issue #564). The host passes the base it recorded on its
+# event, and the event, or a re-run of it, keeps that base after the change
+# sets this one was stacked on have merged: their commits were counted again,
+# 5,000 lines for a change of 400. The tip of the base branch as fetched here
+# replaces <base-ref> only when all three hold:
+#
+#   - <base-ref> is an ancestor of the tip: the branch moved forward, it was
+#     not rewritten;
+#   - fewer commits of <head-ref> are missing from the tip than from
+#     <base-ref>: some of this change set's commits are already on the base
+#     branch, merged through another change set;
+#   - at least one is still missing: a change set merged in full is measured
+#     as before.
+#
+# NEVER MORE PERMISSIVE FOR A CHANGE SET NONE OF WHOSE COMMITS IS ON THE TIP.
+# Its merge base with the tip IS then its merge base with <base-ref>, so the
+# switch could change nothing: it is not made, and the measurement is the one
+# before this rule, to the byte. A change set that merged its base branch into
+# itself since <base-ref> (a back-merge) does hold such commits, so it switches
+# too: the lines it merged in, already on the branch, are no longer counted,
+# and all of its own still are. The branch not named, not fetched, rewritten,
+# or a read here failing: <base-ref>, as before. A parent merged by squash or
+# rebase lands as new commits, so its lines are still counted; that change set
+# is split, or the Director decides. `[ -n ]` is fail-fast: check-ref-format
+# refuses the empty name too.
+BASE_BRANCH="${IAENG_PR_BASE_BRANCH-${GITHUB_BASE_REF:-}}"
+if [ -n "$BASE_BRANCH" ] &&
+   git check-ref-format "refs/remotes/origin/$BASE_BRANCH" &&
+   BASE_TIP="$(git rev-parse --verify -q "refs/remotes/origin/$BASE_BRANCH^{commit}")" &&
+   git merge-base --is-ancestor "$BASE_REF" "$BASE_TIP" 2>/dev/null &&
+   AHEAD_OF_EVENT="$(git rev-list --count "$BASE_REF..$HEAD_REF" 2>/dev/null)" &&
+   AHEAD_OF_TIP="$(git rev-list --count "$BASE_TIP..$HEAD_REF" 2>/dev/null)" &&
+   [ "$AHEAD_OF_TIP" -gt 0 ] && [ "$AHEAD_OF_TIP" -lt "$AHEAD_OF_EVENT" ]; then
+  note "Measured against origin/$BASE_BRANCH as fetched now ($BASE_TIP), not the base recorded on the event ($BASE_REF): $((AHEAD_OF_EVENT - AHEAD_OF_TIP)) of the $AHEAD_OF_EVENT commits ahead of that base are already on $BASE_BRANCH."
+  BASE_REF="$BASE_TIP"
+fi
 
 # THE RANGE IS THE MERGE BASE, not the base branch tip. A two-dot diff against
 # the tip also contains the inverse of commits this change never touched once

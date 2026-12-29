@@ -150,17 +150,23 @@ fi
 
 # Validate the requested stack against the known set. An empty stack reaches
 # here only under --check (refused above otherwise), which needs none.
+# A stack is one word of VALID_STACKS, compared whole, as setup-project.sh
+# compares it: a search for " $STACK " in the list took "node web", two
+# adjacent words, and wrote it into .ia-engineering/stack before failing on
+# a Dockerfile of that name (#557).
 if [ -n "$STACK" ]; then
-  case " $VALID_STACKS " in
-    *" $STACK "*) ;;
-    *)
-      echo "Error: unknown stack '$STACK'. Expected one of: $VALID_STACKS" >&2
-      echo "  Workflows/PROJECT_BOOTSTRAP.md's Escalation table covers this case:" >&2
-      echo "  a stack outside the list above uses the Generic fallback" >&2
-      echo "  template as a starting point, with any gaps documented." >&2
-      exit 1
-      ;;
-  esac
+  read -r -a STACK_WORDS <<< "$VALID_STACKS"
+  KNOWN=""
+  for word in "${STACK_WORDS[@]}"; do
+    if [ "$STACK" = "$word" ]; then KNOWN=yes; fi
+  done
+  if [ -z "$KNOWN" ]; then
+    echo "Error: unknown stack '$STACK'. Expected one of: $VALID_STACKS" >&2
+    echo "  Workflows/PROJECT_BOOTSTRAP.md's Escalation table covers this case:" >&2
+    echo "  a stack outside the list above uses the Generic fallback" >&2
+    echo "  template as a starting point, with any gaps documented." >&2
+    exit 1
+  fi
 fi
 
 # Resolve the Adapters directory relative to this script, so the script works

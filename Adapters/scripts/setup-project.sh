@@ -89,10 +89,27 @@ usage_line() {
   echo "Usage: $ME <stack>   (stack: ${STACKS:-the stacks setup-project-bootstrap.sh takes})"
 }
 
-# flat <text> — every control character becomes a space, so a value read
-# from git config or a path can neither split a line nor carry a terminal
-# escape into what this prints.
-flat() { FLAT="${1//[[:cntrl:]]/ }"; }
+# flat <text> — a C0 control, DEL, a C1 control written in UTF-8 and the
+# two Unicode separators become a space, so a value read from git config or
+# a path can neither split a line nor carry a terminal escape into what this
+# prints. It reads bytes, whatever the caller's locale: [[:cntrl:]] takes C0
+# and DEL there. A C1 control (U+009B, ESC [ in one character, is one) is
+# taken by its two UTF-8 bytes, C2 80 to C2 9F, and U+2028 and U+2029, the
+# line and paragraph separators some viewers break a line on, by their
+# three, E2 80 A8 and E2 80 A9: bash's class sees both only in a UTF-8
+# locale (#557).
+#
+# Its limit: a byte 80 to 9F that follows no C2 passes. A single-byte
+# charset such as ISO-8859-1 reads it as a C1 control, but it is also the
+# second byte of a UTF-8 letter (s with acute, U+015B, is C5 9B), and only
+# decoding UTF-8 tells the two apart. Every value is the user's own (#625,
+# item 3).
+flat() {
+  local LC_ALL=C
+  FLAT="${1//[[:cntrl:]]/ }"
+  FLAT="${FLAT//$'\302'[$'\200'-$'\237']/ }"
+  FLAT="${FLAT//$'\342\200'[$'\250\251']/ }"
+}
 
 cannot() {
   echo "$ME: $1 Nothing was run." >&2
@@ -134,7 +151,8 @@ for arg in "$@"; do
 done
 
 if [ -z "$STACKS" ]; then
-  cannot "could not read the stacks setup-project-bootstrap.sh takes from its VALID_STACKS line ($BOOTSTRAP_ABS)." \
+  flat "$BOOTSTRAP_ABS"
+  cannot "could not read the stacks setup-project-bootstrap.sh takes from its VALID_STACKS line ($FLAT)." \
     "The framework checkout is incomplete or that line moved. Check the submodule: git submodule status"
 fi
 if [ -z "$STACK" ]; then
@@ -220,7 +238,7 @@ case $? in
     if ! { [ -d "$HP_DIR" ] && [ "$HP_DIR" -ef "$FW/Adapters/git-hooks" ]; }; then
       flat "$HP"
       {
-        echo "$ME: refused before step 1, nothing was run: core.hooksPath is set to $FLAT"
+        echo "$ME: refused before step 1, nothing was run: core.hooksPath is set to '$FLAT'"
         echo "  That is not this framework's Adapters/git-hooks. A project that runs git hooks of its own"
         echo "  from there (husky sets .husky/_, for example) would stop running them with no message:"
         echo "  step 1 runs install.sh, which points core.hooksPath at the framework's hooks."
