@@ -1836,6 +1836,7 @@ FOOTER
     echo "  [dry-run] $dest ($tier -> $model, $(wc -l < "$tmp" | tr -d ' ') lines)"
     rm -f "$tmp"
     WRITTEN=$((WRITTEN + 1))
+    AGENTS_DRY="$AGENTS_DRY${dest##*/}"$'\n'
     return
   fi
 
@@ -1843,6 +1844,10 @@ FOOTER
   mv "$tmp" "$dest"
   WRITTEN=$((WRITTEN + 1))
 }
+
+# The agents a --dry-run would write, one file name a line: the directory's
+# .gitignore, below, names them as a real run would (WU-IAENG-491).
+AGENTS_DRY=""
 
 if [ "$FORMAT" = text ]; then
   echo "IA Engineering — generating agent definitions"
@@ -1971,6 +1976,61 @@ if [ "$CHECK" -eq 1 ]; then
   exit 0
 fi
 
+# The directory's own .gitignore (WU-IAENG-491, issue #525): it ignores itself
+# and each generated agent there, by name, and no other file, so git sees an
+# agent the project adds there itself. The names come from the directory as
+# the generation left it, every regular file own_entry calls generated, and
+# from what --dry-run would have written: a retired Employee's agent stays
+# ignored until it is deleted. Rewritten only when its content changes, so a
+# generation that changes nothing leaves the directory as it was. A file there
+# that does not open with the mark is the project's own and is left as it is.
+# --check exited above: it reads the agents, not this file.
+AGENTS_IGNORE="$OUT/.gitignore"
+AGENTS_IGNORE_MARK="# GENERATED FILE — do not edit."
+IGN_OWN=0
+ign_names="$AGENTS_DRY"
+for f in "$OUT"/*.md; do
+  { [ -f "$f" ] && ! [ -L "$f" ]; } || continue
+  own_entry "$f" || ign_names="$ign_names${f##*/}"$'\n'
+done
+# Only a name git reads as itself: no pattern character, no space, no #.
+ign_list="$(printf '%s' "$ign_names" | grep -E '^[A-Za-z0-9._-]+$' | LC_ALL=C sort -u)"
+if [ -n "$ign_list" ] || [ -e "$AGENTS_IGNORE" ] || [ -L "$AGENTS_IGNORE" ]; then
+  # In TMPDIR, not in $OUT: a file created there would change the directory.
+  ign_tmp="$(mktemp)"
+  {
+    printf '%s\n' "$AGENTS_IGNORE_MARK" \
+      "# Generator: Adapters/ai-runtimes/generate-agents.sh" \
+      "#" \
+      "# Ignores this file and each agent the generator wrote here, by name, and no" \
+      "# other file: git sees an agent the project adds here, which is committed" \
+      "# with its anchored rule in .ia-engineering/data-policy.allow. Each" \
+      "# generation rewrites it. A file here that does not open with the line" \
+      "# above is the project's own, and no generation replaces it." \
+      "/.gitignore"
+    if [ -n "$ign_list" ]; then
+      printf '%s\n' "$ign_list" | sed 's|^|/|'
+    fi
+  } > "$ign_tmp"
+  ign_first=""
+  if [ -f "$AGENTS_IGNORE" ] && [ -r "$AGENTS_IGNORE" ] && ! [ -L "$AGENTS_IGNORE" ]; then
+    IFS= read -r ign_first < "$AGENTS_IGNORE"
+    ign_first="${ign_first%$'\r'}"
+  fi
+  if { [ -e "$AGENTS_IGNORE" ] || [ -L "$AGENTS_IGNORE" ]; } && [ "$ign_first" != "$AGENTS_IGNORE_MARK" ]; then
+    IGN_OWN=1
+    echo "  note: $AGENTS_IGNORE is the project's own (it does not open with \"$AGENTS_IGNORE_MARK\"): left as it is, it alone decides what git ignores there." >&2
+  elif [ -f "$AGENTS_IGNORE" ] && diff -q "$ign_tmp" "$AGENTS_IGNORE" > /dev/null 2>&1; then
+    :
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    echo "  [dry-run] $AGENTS_IGNORE (ignores $(printf '%s\n' "$ign_list" | grep -c .) generated agent(s) by name)"
+  else
+    mkdir -p "$OUT"
+    mv "$ign_tmp" "$AGENTS_IGNORE"
+  fi
+  rm -f "$ign_tmp"
+fi
+
 echo
 
 # Under --dry-run nothing was written, so the summary must not say it was.
@@ -2003,8 +2063,12 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$WRITTEN" -gt 0 ]; then
   echo
   echo "These are build artifacts, generated in each clone. Regenerate after"
   echo "editing any Employee definition, after a framework upgrade and after the"
-  echo "project moves; do not hand-edit them. .gitignore keeps them out, and an"
-  echo "adopting project never commits them: the pre-commit hook install.sh"
+  echo "project moves; do not hand-edit them."
+  if [ "$IGN_OWN" -eq 0 ]; then
+    echo "$AGENTS_IGNORE ignores them by name, and no other file there: git sees"
+    echo "the agents the project adds itself."
+  fi
+  echo "An adopting project never commits them: the pre-commit hook install.sh"
   echo "installs refuses them. A session started before .claude/agents/ existed"
   echo "loads them only once it is restarted."
 fi

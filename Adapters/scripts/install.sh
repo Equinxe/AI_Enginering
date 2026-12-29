@@ -897,19 +897,29 @@ fi
 echo
 
 # --- Generated and runtime artifacts ----------------------------------------
-# .claude/agents/ is Adapters/ai-runtimes/generate-agents.sh's output —
+# .claude/agents/ holds Adapters/ai-runtimes/generate-agents.sh's output —
 # Employees/ and Registry/employees.yml rendered into one file per Employee,
 # roughly 9,000 lines of derived content. It is a build artifact, not a
 # source, the same way a compiled binary is not a source: every Employee edit
 # would otherwise carry a large mechanical diff beside the real one. This
 # repository ignores it for that reason (.gitignore,
 # Adapters/ai-runtimes/README.md, "Generated Output Is a Build Artifact").
-# In an adopting project it must stay ignored: each agent names the absolute
-# framework root of the clone that generated it (WU-IAENG-430), so the files
-# belong to one clone. Committed, they would fail `generate-agents.sh --check`
-# in every other clone, CI included, and publish the generating user's path,
-# which often holds the user name. Each clone runs the generator, and
-# `--check` runs in the clone, never in CI.
+# In an adopting project the generated agents must stay ignored: each names
+# the absolute framework root of the clone that generated it (WU-IAENG-430),
+# so the files belong to one clone. Committed, they would fail
+# `generate-agents.sh --check` in every other clone, CI included, and publish
+# the generating user's path, which often holds the user name. Each clone
+# runs the generator, and `--check` runs in the clone, never in CI.
+#
+# No rule here ignores them. The generator writes .claude/agents/.gitignore,
+# which names each agent it wrote there and no other file, so an agent the
+# project adds there is seen by git. The rule `.claude/agents/` this block
+# wrote before WU-IAENG-491 hid every file of the directory, the project's
+# own agents too (#525). A .gitignore that holds it keeps it, since this
+# script appends rules and never removes one, so an upgrade changes nothing
+# git shows. A run says what the line hides and when to delete it: after the
+# generator has written its own .gitignore. Deleted before, the agents
+# generated earlier show as untracked, and the pre-commit hook refuses them.
 #
 # .claude/worktrees/ is where this runtime creates isolated git worktrees for
 # subagents (the Agent tool's `isolation: "worktree"`). It is per-session
@@ -927,8 +937,7 @@ echo
 # protection above.
 
 echo "Generated and runtime artifacts"
-ARTIFACT_IGNORE_RULES=".claude/agents/
-.claude/worktrees/
+ARTIFACT_IGNORE_RULES=".claude/worktrees/
 .ia-engineering/usage/"
 
 MISSING_ARTIFACT_IGNORES=""
@@ -955,14 +964,23 @@ else
   {
     echo ""
     echo "# IA Engineering — generated and runtime artifacts (installed by"
-    echo "# Adapters/scripts/install.sh). .claude/agents/ is generate-agents.sh's"
-    echo "# derived output, regenerable with --check (Adapters/ai-runtimes/README.md)."
-    echo "# .claude/worktrees/ is this runtime's own per-session scratch state for"
-    echo "# isolated subagents. .ia-engineering/usage/ is usage-dashboard.sh's"
-    echo "# locally generated page."
+    echo "# Adapters/scripts/install.sh). .claude/worktrees/ is this runtime's own"
+    echo "# per-session scratch state for isolated subagents. .ia-engineering/usage/"
+    echo "# is usage-dashboard.sh's locally generated page. The agents generate-agents.sh"
+    echo "# writes are ignored by the .gitignore it writes in .claude/agents/."
     printf '%s' "$MISSING_ARTIFACT_IGNORES"
   } >> .gitignore
   did ".gitignore (appended $(printf '%s' "$MISSING_ARTIFACT_IGNORES" | grep -c .) generated/runtime-artifact rule(s))"
+fi
+# The rule an earlier run wrote (#525, above): kept, and explained. Not a
+# record: it is not drift, and nothing breaks while it stays.
+if [ "$CHECK" -eq 0 ] && [ "$FRAMEWORK_IS_PROJECT" -eq 0 ] && ignore_has ".claude/agents/"; then
+  say ".gitignore's .claude/agents/ line, written by an earlier install.sh, hides the"
+  say "  project's own agents there from git too (#525). generate-agents.sh now names"
+  say "  each agent it writes in .claude/agents/.gitignore. To let git see the project's"
+  say "  own agents, run ./$HOOKS_REL/Adapters/ai-runtimes/generate-agents.sh, then"
+  say "  delete the .claude/agents/ line from .gitignore. Until then git ignores the"
+  say "  whole directory, as before."
 fi
 echo
 
