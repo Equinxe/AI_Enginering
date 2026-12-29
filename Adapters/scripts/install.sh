@@ -56,6 +56,14 @@
 #     authenticated `gh`. Mutating settings every collaborator sees does not
 #     belong in a routine per-clone install; run it deliberately, once per
 #     repository.
+#   - The Actions event policy the Control Path Guard needs on a public
+#     GitHub repository (issue #584). The guard this script installs runs on
+#     pull_request_target, which GitHub blocks by default on a public
+#     repository unless a policy allows it; blocked, the guard never runs. The
+#     policy is a repository setting, so this script neither writes nor reads
+#     it: it names the read-only check,
+#     setup-branch-protection.sh --check-actions-policy, which the full
+#     setup-branch-protection.sh run makes too.
 #   - Stack-specific CI and containers. ci-build-test.yml, ghcr-publish.yml,
 #     and the Dockerfile depend on a stack this script has no way to know.
 #     Adapters/scripts/setup-project-bootstrap.sh owns those and calls this
@@ -1191,6 +1199,12 @@ if [ "$FRAMEWORK_IS_PROJECT" -eq 0 ]; then
   echo "Not installed by this script, by design:"
   echo "  Branch protection   ./$HOOKS_REL/Adapters/scripts/setup-branch-protection.sh"
   echo "                      (mutates shared repository settings; run once per repo)"
+  # The guard installed above runs on pull_request_target, which GitHub blocks
+  # on a public repository unless an Actions event policy allows it (#584).
+  echo "  Actions policy      ./$HOOKS_REL/Adapters/scripts/setup-branch-protection.sh --check-actions-policy"
+  echo "                      (a public GitHub repository needs a policy allowing pull_request_target"
+  echo "                       for .github/workflows/control-path-guard.yml, or the Control Path Guard"
+  echo "                       never runs; this reads the policy and changes nothing)"
   # Suppressed when setup-project-bootstrap.sh is the caller: it is the script
   # that installs the stack half, and naming it as the thing to run next, while
   # it is running, sent the reader in a circle (DEF-12, issue #181).

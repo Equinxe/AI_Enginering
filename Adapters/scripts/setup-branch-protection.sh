@@ -55,6 +55,7 @@
 #
 # Usage:
 #   ./setup-branch-protection.sh [owner/repo] [--only main|develop|release]
+#   ./setup-branch-protection.sh [owner/repo] --check-actions-policy
 #
 # If owner/repo is omitted, it is detected from the current directory's git
 # remote via `gh repo view`.
@@ -67,6 +68,15 @@
 # change merges into it,
 # while main and release/* keep the old names until the release brings them
 # the workflow that reports the new one.
+#
+# On a public repository the Control Path Guard runs only where an Actions
+# event policy allows pull_request_target (issue #584). Every run checks it,
+# read-only, and exits 1 after applying the protection when it is missing.
+# --check-actions-policy makes that check alone: it reads the repository and
+# its Actions policies, writes nothing, and exits 0 when the guard can run, or
+# when the repository is private or internal, where GitHub does not block the
+# event; 1 when it cannot, or the policies cannot be read. See "THE CONTROL
+# PATH GUARD NEEDS AN ACTIONS EVENT POLICY" below.
 #
 # Why `set -e` (Standards/CODE_QUALITY_STANDARD.md, The Check Convention,
 # Shell Scripts rule 2): this run changes shared repository settings, one
@@ -95,12 +105,14 @@ else
   echo "resolve-host.sh not found beside this script; assuming github." >&2
 fi
 
-# The arguments: a repository, and --only with its target. Anything else
-# stops the run before anything is read.
+# The arguments: a repository, --only with its target, and
+# --check-actions-policy. Anything else stops the run before anything is read.
 ONLY=""
 REPO_ARG=""
+CHECK_POLICY=""
 while [ $# -gt 0 ]; do
   case "$1:${2:-}" in
+    --check-actions-policy:*) CHECK_POLICY=yes; shift ;;
     --only:main | --only:develop | --only:release)
       [ -z "$ONLY" ] || { echo "setup-branch-protection.sh: one --only only, not '$ONLY' and '$2'. Nothing was changed." >&2; exit 1; }
       ONLY="$2"; shift 2 ;;
@@ -111,6 +123,10 @@ while [ $# -gt 0 ]; do
       REPO_ARG="$1"; shift ;;
   esac
 done
+if [ -n "$CHECK_POLICY" ] && [ -n "$ONLY" ]; then
+  echo "setup-branch-protection.sh: --check-actions-policy writes nothing, so --only has no target there. Nothing was changed." >&2
+  exit 1
+fi
 
 REPO=""
 if [ "$HOST" = "github" ]; then
@@ -212,6 +228,11 @@ fi
 # host first now and prints what a human must configure by hand — the same
 # bargain the `none` implementations make, because an adopter off GitHub
 # deserves a checklist rather than an authentication error.
+if [ "$HOST" != "github" ] && [ -n "$CHECK_POLICY" ]; then
+  echo "host '$HOST': the Actions event policy is a GitHub setting, and the Control Path Guard"
+  echo "runs on GitHub Actions only: there is nothing to check here. Nothing was read or changed."
+  exit 0
+fi
 if [ "$HOST" != "github" ]; then
   echo "host '$HOST': this script configures GitHub branch protection and cannot" >&2
   echo "configure yours. Nothing was changed." >&2
@@ -255,7 +276,9 @@ if ! command -v jq > /dev/null 2>&1; then
   exit 1
 fi
 
-if [ -n "$ONLY" ]; then
+if [ -n "$CHECK_POLICY" ]; then
+  echo "Checking the Actions event policy the Control Path Guard needs on $REPO (read-only: nothing is written)"
+elif [ -n "$ONLY" ]; then
   echo "Configuring branch protection on $REPO for: $ONLY only (--only); the other targets are read, not written. Automatic head-branch deletion is still turned off if it is on"
 else
   echo "Configuring branch protection on $REPO for: main, develop, release/*"
@@ -628,6 +651,140 @@ shown < "$TMP_DIR/val" > "$TMP_DIR/repo"
 DEFAULT_BRANCH="$(sed -n 1p "$TMP_DIR/repo")"
 VISIBILITY="$(sed -n 2p "$TMP_DIR/repo")"
 DELETE_ON_MERGE="$(sed -n 3p "$TMP_DIR/repo")"
+
+# THE CONTROL PATH GUARD NEEDS AN ACTIONS EVENT POLICY ON A PUBLIC REPOSITORY
+# (issue #584, WU-IAENG-509). The guard (control-path-guard.yml) runs on
+# pull_request_target. Since 2 December 2026 GitHub blocks that event by
+# default on a public repository unless an Actions event policy allows it;
+# private and internal repositories are not affected (GitHub changelog,
+# 2026-11-02, "pull_request_target blocked by default December 2"). A blocked
+# guard does not run, so it does not fail: a Pull Request that changes a
+# control path merges with no guard at all. This is read only: no policy and
+# no setting is ever written here.
+#
+# Public or private is the repository's own `visibility` (REST docs, Get a
+# repository): private and internal are skipped, and nothing is read for
+# them. Every other answer is checked: public, and an empty or unknown value,
+# which fails closed.
+#
+# The policies are GitHub's answers to GET /repos/{owner}/{repo}/actions/policies
+# and, for each, GET .../actions/policies/{id}, which alone holds its
+# conditions and rules. GET .../actions/permissions is not read: it says which
+# actions may run, not which events. A restrict_action_events rule is an
+# allowlist, so the policy that allows pull_request_target is scoped to the
+# guard's file alone, or it would block every other event of every other
+# workflow. The guard is established when an active policy names the file
+# exactly, excludes nothing, and every event rule of it allows
+# pull_request_target; and when no active policy that may reach the file (it
+# names it, names a pattern, or names no file at all, and does not exclude it
+# by its exact path) has an event rule without it. How GitHub combines two
+# policies is not assumed: a second one that could block the event fails the
+# check. A policy in evaluate mode enforces nothing and counts for neither. A
+# policy's name is printed with its tabs and line breaks as spaces, so a name
+# cannot forge a verdict line.
+#
+# The verdict never stops branch protection, which does not depend on it: a
+# full run applies it, then prints the verdict and exits 1 if the guard is not
+# established. --check-actions-policy reads and prints the verdict alone.
+GUARD_WORKFLOW=".github/workflows/control-path-guard.yml"
+POLICY_JQ="$(cat <<'JQ'
+def rules_allow: [(.rules // [])[] | select(.type == "restrict_action_events")
+  | any((.parameters.allowed_events // [])[]; . == "pull_request_target")];
+def incl: (.conditions.workflow_path.include // []);
+def excl: (.conditions.workflow_path.exclude // []);
+def names_guard: any(incl[]; . == $guard);
+def may_reach: ((incl | length) == 0 or any(incl[]; . == $guard or test("[*?\\[\\]{}!]"))) and (any(excl[]; . == $guard) | not);
+.[] | select(.enforcement == "active")
+| (if names_guard and (excl | length) == 0 and (rules_allow | length) > 0 and (rules_allow | all)
+   then "allow" elif may_reach and (rules_allow | any(. == false)) then "block" else empty end)
+  + "\t" + (.name // "" | tostring | gsub("[\\t\\n\\r]"; " ")) + " (id " + (.id | tostring) + ")"
+JQ
+)"
+POLICY_JQ="$(printf '%s' "$POLICY_JQ" | tr '\n' ' ')"
+
+# policy_verdict — $TMP_DIR/policy.verdict (ok, absent, blocked, unread or
+# skipped) and $TMP_DIR/policy.note (one line: what was found).
+policy_verdict() {
+  printf '%s\n' "$1" > "$TMP_DIR/policy.verdict"
+  printf '%s\n' "$2" | shown > "$TMP_DIR/policy.note"
+}
+
+check_actions_policy() {
+  case "$VISIBILITY" in
+    private | internal)
+      policy_verdict skipped "not needed: $REPO is $VISIBILITY, and GitHub's default block on pull_request_target applies to public repositories only."
+      return 0 ;;
+  esac
+  local id ids
+  if ! gh_read "repos/$REPO/actions/policies" --paginate || ! from_answer '.policies[]? | .id'; then
+    policy_verdict unread "GitHub's Actions policies of $REPO could not be read: $(shown < "$TMP_DIR/err" | head -n 1)"
+    return 0
+  fi
+  ids="$(cat "$TMP_DIR/val")"
+  : > "$TMP_DIR/policies"
+  for id in $ids; do
+    case "$id" in
+      *[!0-9]*)
+        policy_verdict unread "GitHub's Actions policies of $REPO name a policy whose id is not a number."
+        return 0 ;;
+    esac
+    if ! gh_read "repos/$REPO/actions/policies/$id"; then
+      policy_verdict unread "the Actions policy $id of $REPO could not be read: $(shown < "$TMP_DIR/err" | head -n 1)"
+      return 0
+    fi
+    cat "$TMP_DIR/out" >> "$TMP_DIR/policies"
+  done
+  if ! jq -rs --arg guard "$GUARD_WORKFLOW" "$POLICY_JQ" < "$TMP_DIR/policies" 2> "$TMP_DIR/err" \
+      | sed $'s/\r$//' > "$TMP_DIR/val"; then
+    policy_verdict unread "the Actions policies of $REPO could not be read: jq could not read the answer."
+    return 0
+  fi
+  if grep -q '^block' "$TMP_DIR/val"; then
+    policy_verdict blocked "the active policy $(grep '^block' "$TMP_DIR/val" | head -n 1 | cut -f2) has an event rule that does not allow pull_request_target and may apply to $GUARD_WORKFLOW."
+  elif grep -q '^allow' "$TMP_DIR/val"; then
+    policy_verdict ok "the active policy $(grep '^allow' "$TMP_DIR/val" | head -n 1 | cut -f2) allows pull_request_target for $GUARD_WORKFLOW."
+  else
+    policy_verdict absent "no active Actions policy of $REPO allows pull_request_target for $GUARD_WORKFLOW."
+  fi
+}
+
+# policy_report — prints the verdict; returns 1 when the guard is not
+# established on a repository where the default block applies.
+policy_report() {
+  local verdict
+  verdict="$(cat "$TMP_DIR/policy.verdict")"
+  case "$verdict" in
+    ok | skipped)
+      echo "Actions event policy for the Control Path Guard: $(cat "$TMP_DIR/policy.note")"
+      return 0 ;;
+  esac
+  {
+    echo "The Control Path Guard is NOT established on $REPO: $(cat "$TMP_DIR/policy.note")"
+    echo "On a public repository GitHub blocks pull_request_target unless an Actions event"
+    echo "policy allows it (since 2 December 2026). Blocked, the guard does not run, and a"
+    echo "Pull Request that changes a control path merges unguarded."
+    [ -n "$VISIBILITY" ] || echo "GitHub did not state the repository's visibility, so it is checked as public."
+    echo
+    echo "What the Director does, by hand, in GitHub (this script never changes a policy):"
+    echo "  1. Open https://github.com/$REPO/settings/actions/rules (Settings > Actions, policies)."
+    echo "  2. Create a policy, enforcement Active, that targets workflows by path and includes"
+    echo "     exactly $GUARD_WORKFLOW, with nothing excluded."
+    echo "  3. Give it the rule that restricts action events, allowing pull_request_target."
+    echo "     Scope it to that one file: the rule is an allowlist, and over every workflow"
+    echo "     it would block their other events."
+    echo "  4. If another active policy restricts events for that file, or for every file,"
+    echo "     without allowing pull_request_target, change or remove it."
+    echo "  5. Check again, read-only: setup-branch-protection.sh $REPO --check-actions-policy"
+  } >&2
+  return 1
+}
+
+check_actions_policy
+if [ -n "$CHECK_POLICY" ]; then
+  policy_report && exit 0
+  exit 1
+fi
+
 if [ -z "$DEFAULT_BRANCH" ]; then
   : > "$TMP_DIR/err"
   refuse_read "the default branch of $REPO: the answer names none"
@@ -1010,4 +1167,9 @@ before running a release."
   fi
 fi
 
+if ! policy_report; then
+  echo "Branch protection is applied (verify at: https://github.com/$REPO/settings/branches), but the" >&2
+  echo "Control Path Guard is not established: see above. Exit 1." >&2
+  exit 1
+fi
 echo "Done. Verify at: https://github.com/$REPO/settings/branches"
