@@ -199,7 +199,7 @@ usually Strategic Judgment]
        tier: Strategic Judgment
    ```
 
-   The `commit-msg` hook and the `Employee Trailer` CI job read this file in addition to the framework roster, so `Employee: Tariff Classification Specialist` validates. A project whose roster lives elsewhere sets `IAENG_PROJECT_ROSTER`; a set variable that points at a missing file is refused, not skipped.
+   The `commit-msg` hook and the `Employee Trailer` check read this file in addition to the framework roster, so `Employee: Tariff Classification Specialist` validates. A project whose roster lives elsewhere sets `IAENG_PROJECT_ROSTER`; a set variable that points at a missing file is refused, not skipped.
 
 2. **`CLAUDE.md` active roster.** List the Domain Employee with the framework Employees active on the project (`Workflows/ONBOARDING.md`, Step 4), with one line on when it is dispatched.
 
