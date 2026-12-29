@@ -104,7 +104,9 @@
 # A is capped at the model's window M (model-config.md: "Claude Code caps it
 # at the model's context window"): M is 200,000 with
 # CLAUDE_CODE_DISABLE_1M_CONTEXT, which holds 1M models to 200K, else taken
-# as 1,000,000. A is CLAUDE_CODE_AUTO_COMPACT_WINDOW (k or m allowed; under
+# as 1,000,000. Any value of that variable but empty, 0 or false (any case)
+# is read as set: a value Claude Code reads otherwise only errs toward a
+# warning. A is CLAUDE_CODE_AUTO_COMPACT_WINDOW (k or m allowed; under
 # 100,000 read as the 100,000 minimum), capped at M. When it is unset, A is M
 # if CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is set (env-vars.md: on native 1M models
 # "it makes the default window 1M"), else the `auto` default, 400,000 on
@@ -123,8 +125,10 @@
 # said. Only the environment is read: a window set with /autocompact or the
 # autoCompactWindow setting is not seen (a session there is estimated on
 # `auto`, so the warning can be wrong either way; setting
-# CLAUDE_CODE_AUTO_COMPACT_WINDOW to the same value makes it seen), and
-# neither is a model whose own window is 200K (it is taken as 1M, so a
+# CLAUDE_CODE_AUTO_COMPACT_WINDOW to the same value makes it seen; the
+# installer does not write that variable into a project, since it also sets
+# when the project compacts: the Director's decision of 29 December 2026),
+# and neither is a model whose own window is 200K (it is taken as 1M, so a
 # warning can be missed). The cases where Claude Code runs past 400K on
 # `auto` (a resumed conversation already past it, a system prompt over about
 # 180K, a scheduled or self-hosted session, model-config.md) are not seen
@@ -132,7 +136,28 @@
 # when nothing is wrong, and is never missed. With DISABLE_AUTO_COMPACT or
 # DISABLE_COMPACT set there is no auto-compaction to compare with, and no
 # warning. An IAENG_CTX_ALERT_PCT that is not a whole number from 1 to 100 is
-# also said there (the default is used). The payload is not read.
+# also said there (the default is used). The payload is not read. The alert
+# line and the last-call line each end with what to suggest: a setting that
+# puts the step said under the floor.
+#
+# THE LAST-CALL LINE IS SAID ONCE PER SETTING (the Director's decision of 29
+# December 2026): with nothing set it would come at every start, about 150
+# tokens each time, for a worst case. With --said <file>, an absolute path
+# session-start.sh names in the user's cache directory (ctx-<project>, beside
+# the drift check's said-<project>), the line is printed unless it is the one
+# the file holds, then written there. The line names every input that changes
+# it (the window and where it was read, the model window, the override, the
+# alert, the last call), so a changed setting prints it again; only the last
+# line said is kept. The file is only compared, never printed: it is read
+# when it is the user's own regular file and not a link, with builtin tests,
+# so a session whose line was said starts no process for it. It is written
+# through a new file renamed into place, never through a link, in a
+# directory the user alone can write (lib.sh, iaeng_untrusted). Without
+# --said, or with no lib.sh to read, the line comes at every start. When one
+# is written, the ctx-* files not rewritten for 30 days are removed, so a
+# project whose line has not changed for 30 days hears it once more. The
+# alert line and the IAENG_CTX_ALERT_PCT line are not kept: they come at
+# every start.
 #
 # SWITCHED OFF, as the statusLine is: the file .ia-engineering/context-hooks.off
 # in the project, or IAENG_CONTEXT_HOOKS set to 0, off, false or no (any case).
@@ -147,7 +172,14 @@ export LC_ALL=C
 trap 'exit 0' EXIT
 
 MODE=alert
-[ "${1:-}" = --session-start ] && MODE=session-start
+ONCE_F=""
+if [ "${1:-}" = --session-start ]; then
+  MODE=session-start
+  # --said <file>: where the last-call line said once is kept (see the
+  # header). An absolute path only, so the working directory never names it.
+  [ "${2:-}" = --said ] && ONCE_F="${3:-}"
+  case "$ONCE_F" in /*|[A-Za-z]:/*) ;; *) ONCE_F="" ;; esac
+fi
 
 # --- Switch -------------------------------------------------------------------
 case "${IAENG_CONTEXT_HOOKS:-}" in
@@ -200,6 +232,7 @@ json_out() {
 # --- SessionStart: the threshold warning --------------------------------------
 if [ "$MODE" = session-start ]; then
   MSG=""
+  ONCE=""
   if [ "$ALERT_BAD" -eq 1 ]; then
     MSG="IA Engineering context alert: IAENG_CTX_ALERT_PCT is not a whole number from 1 to 100, so the default of $DEFAULT_ALERT % is used (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert). Tell the Director in one line."
   fi
@@ -268,12 +301,62 @@ if [ "$MODE" = session-start ]; then
     if [ "$ALERT" -ge "$FLOOR" ]; then
       MSG="${MSG:+$MSG$'\n'}IA Engineering context alert: the alert threshold ($ALERT %, IAENG_CTX_ALERT_PCT) is at or above where auto-compaction may run: about $EFF % of the auto-compact window at the median, and as low as about $FLOOR % (the lowest compaction measured in Governance/CONTEXT_COMPACTION_MEASUREMENT.md came about 120,000 tokens under the median), estimated from $SRC. The alert may come after the compaction it exists to prepare for. Tell the Director in one line, and $SUGGEST (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert)."
     elif [ -n "$LAST" ] && [ "$LAST" -ge "$FLOOR" ]; then
-      MSG="${MSG:+$MSG$'\n'}IA Engineering context alert: the last call ($LAST %) is at or above where auto-compaction may run, as low as about $FLOOR % of the auto-compact window, about $EFF % at the median, estimated from $SRC; only the first alert, at $ALERT %, is sure to come before it. Tell the Director in one line."
+      # What to suggest: a last call under the floor (here the alert is).
+      # By default the last call is the alert + 10, so the alert moves; one
+      # set with IAENG_CTX_LAST_CALL_PCT moves itself, above the alert.
+      LV="${IAENG_CTX_LAST_CALL_PCT:-}"
+      if [ $((ALERT + 1)) -lt "$FLOOR" ]; then
+        FIX="suggest an IAENG_CTX_LAST_CALL_PCT from $((ALERT + 1)) to $((FLOOR - 1))"
+      else
+        FIX="suggest an IAENG_CTX_ALERT_PCT and an IAENG_CTX_LAST_CALL_PCT both below $FLOOR"
+      fi
+      if [ "$FLOOR" -gt 11 ] && ! { [[ $LV =~ ^[0-9]{1,3}$ ]] && [ "$((10#$LV))" -eq "$LAST" ]; }; then
+        FIX="suggest an IAENG_CTX_ALERT_PCT of at most $((FLOOR - 11)), which puts the last call, the alert + 10, below $FLOOR"
+      fi
+      ONCE="IA Engineering context alert: the last call ($LAST %) is at or above where auto-compaction may run, as low as about $FLOOR % of the auto-compact window, about $EFF % at the median, estimated from $SRC; only the first alert, at $ALERT %, is sure to come before it. Tell the Director in one line, and $FIX (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert)."
     fi
   fi
+  # The last-call line, said once per setting (see the header). The memory
+  # is only compared, never printed, so it is read with builtin tests alone
+  # (the user's own regular file, not a link): a session whose line is the
+  # one said starts no process for it, as session-start.sh compares its kept
+  # block on startup (ss_kept_valid). Writing is where who else can write
+  # the directory is checked (lib.sh, iaeng_untrusted).
+  if [ -n "$ONCE" ] && [ -n "$ONCE_F" ]; then
+    prev=""
+    if [ -f "$ONCE_F" ] && [ ! -L "$ONCE_F" ] && [ -O "$ONCE_F" ]; then
+      IFS= read -r -n 4096 prev < "$ONCE_F" 2>/dev/null || true
+    fi
+    if [ "$prev" = "$ONCE" ]; then
+      ONCE=""
+      ONCE_F=""
+    fi
+  fi
+  [ -n "$ONCE" ] && MSG="${MSG:+$MSG$'\n'}$ONCE"
   # Plain text: session-start.sh prints it among its own lines, and Claude
   # Code adds a SessionStart hook's plain stdout to the context.
   [ -n "$MSG" ] && printf '%s\n' "$MSG"
+  if [ -n "$ONCE" ] && [ -n "$ONCE_F" ] && [ ! -L "$ONCE_F" ]; then
+    SDIR="${ONCE_F%/*}"
+    # shellcheck source=lib.sh
+    . "$HOOKS_DIR/lib.sh" </dev/null 2>/dev/null
+    command -v iaeng_untrusted >/dev/null 2>&1 || exit 0
+    if [ ! -d "$SDIR" ]; then
+      mkdir -p "${SDIR%/*}" 2>/dev/null
+      mkdir -m 700 "$SDIR" 2>/dev/null
+    fi
+    if [ -d "$SDIR" ] && ! iaeng_untrusted "$SDIR"; then
+      { (umask 077; printf '%s\n' "$ONCE" > "$ONCE_F.$$.tmp") \
+          && mv -f "$ONCE_F.$$.tmp" "$ONCE_F"; } 2>/dev/null
+      [ -e "$ONCE_F.$$.tmp" ] && rm -f "$ONCE_F.$$.tmp" 2>/dev/null
+      # Regular files only (-type f is false for a link), named as
+      # session-start.sh names this memory, at the top of a directory the
+      # user alone can write.
+      case "${ONCE_F##*/}" in
+        ctx-*) find "$SDIR" -maxdepth 1 -type f -name 'ctx-*' -mtime +30 -exec rm -f {} + 2>/dev/null ;;
+      esac
+    fi
+  fi
   exit 0
 fi
 

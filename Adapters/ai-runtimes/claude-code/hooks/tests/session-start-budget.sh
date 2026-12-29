@@ -447,6 +447,30 @@ for src in startup resume clear compact; do
     *) hasnt "$src: the context-alert threshold check is not run" "$SS_OUT" "$CTX_WORDS" ;;
   esac
 done
+# Its last-call line, said once per setting (WU-IAENG-500, the Director's
+# decision of 29 December 2026): with none of the variables it reads, the
+# first start says the 70 % last call, the next start and a resume do not,
+# and a changed alert says it again. The memory is ctx-<project> in the
+# run's own cache directory.
+ctx_ss() {
+  SS_OUT="$(printf '{"source":"%s"}' "$1" | env -u IAENG_CONTEXT_HOOKS -u IAENG_CTX_ALERT_PCT -u IAENG_CTX_LAST_CALL_PCT \
+    -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE -u CLAUDE_CODE_DISABLE_1M_CONTEXT \
+    -u DISABLE_AUTO_COMPACT -u DISABLE_COMPACT \
+    CLAUDE_PROJECT_DIR="$P" IAENG_FRAMEWORK="$FW" XDG_CACHE_HOME="$T/cache-once" "${@:2}" bash "$HOOK" 2>&1)"
+}
+rm -rf "$T/cache-once"
+ctx_ss startup
+has "startup, nothing set: the last-call line is said" "$SS_OUT" "the last call (70 %)"
+if find "$T/cache-once" -type f -name 'ctx-*' 2>/dev/null | grep -q .; then ok "... and kept as ctx-<project> in the cache directory"; else bad "... and kept as ctx-<project> in the cache directory" "$(find "$T/cache-once" 2>&1 | head -5)"; fi
+ctx_ss startup
+hasnt "a second startup, nothing changed: the last-call line is not said" "$SS_OUT" "the last call ("
+ctx_ss resume
+hasnt "resume, nothing changed: the last-call line is not said" "$SS_OUT" "the last call ("
+ctx_ss startup IAENG_CTX_ALERT_PCT=55
+has "startup, the alert changed to 55: the line is said again" "$SS_OUT" "the last call (65 %)"
+ctx_ss startup IAENG_CTX_ALERT_PCT=55
+hasnt "... and not at the next start" "$SS_OUT" "the last call ("
+rm -rf "$T/cache-once"
 
 # =============================================================================
 echo "== session-start.sh: only clear and compact take the shorter path"
@@ -513,6 +537,13 @@ echo "== session-start.sh: the process budget (recording stand-ins first on PATH
 # itself (the hook's own start, the generator, the drift check, the
 # context-alert check). A log without git means nothing was counted, which
 # is not a pass (CR M1 and QA F1 of PR #388).
+# None of the context variables set, on any machine: the default, whose
+# last-call line is due (WU-IAENG-500). The run before has said it, so the
+# counted run compares its memory with builtin tests and starts nothing for
+# it; only a session that says it writes, which this count does not see.
+unset IAENG_CONTEXT_HOOKS IAENG_CTX_ALERT_PCT IAENG_CTX_LAST_CALL_PCT \
+  CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_DISABLE_1M_CONTEXT \
+  DISABLE_AUTO_COMPACT DISABLE_COMPACT
 SHIMS="$T/shims"
 SHIMLOG="$T/shims.log"
 SHIMS_ON_PATH="$SHIMS"
@@ -553,7 +584,8 @@ budget "budget — clear, the kept block valid: no generator, drift or alert bas
 budget "budget — compact, the kept block valid: no generator, drift or alert bash, at most 10 starts" compact 10 1
 # startup: the same reads, then the generator, the drift check under
 # timeout and the alert check (bash four times with the hook's own), and no
-# find or write when the kept block is unchanged.
+# find or write when the kept block and the last-call line said are
+# unchanged.
 if [ "$HAVE_TIMEOUT" -eq 1 ]; then
   budget "budget — startup, nothing changed: bash for the hook, generator, drift and alert, at most 12 starts" startup 12 4
 else

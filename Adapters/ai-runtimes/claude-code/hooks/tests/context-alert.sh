@@ -529,7 +529,15 @@ says "SessionStart, a 1,000,000 window, alert 84: at the floor counts" text "the
 RUN_ENV=("$W1M" IAENG_CTX_ALERT_PCT=75); run "$(sst)" --session-start
 says "SessionStart, a 1,000,000 window, alert 75: the last call at 85 passes the floor 84" text "the last call (85 %)" "as low as about 84 %" "only the first alert, at 75 %" "Tell the Director in one line"
 RUN_ENV=(); run "$(sst)" --session-start
-says "SessionStart, nothing set: the 400,000 'auto' window, floor 61 %, the last call at 70 comes after" text "the last call (70 %)" "about 91 % at the median" "as low as about 61 %" "an assumed 400000-token auto-compact window" "/autocompact or the autoCompactWindow setting is not seen" "only the first alert, at 60 %"
+says "SessionStart, nothing set: the 400,000 'auto' window, floor 61 %, the last call at 70 comes after" text "the last call (70 %)" "about 91 % at the median" "as low as about 61 %" "an assumed 400000-token auto-compact window" "/autocompact or the autoCompactWindow setting is not seen" "only the first alert, at 60 %" "Tell the Director in one line, and suggest an IAENG_CTX_ALERT_PCT of at most 50, which puts the last call, the alert + 10, below 61 (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert)."
+# What the last-call line suggests (CR-500-09): the alert moves when the
+# last call is its + 10; a last call set with IAENG_CTX_LAST_CALL_PCT moves
+# itself, between the alert and the floor, or both move when there is no
+# room between them.
+RUN_ENV=(IAENG_CTX_LAST_CALL_PCT=70); run "$(sst)" --session-start
+says "SessionStart, nothing set, last call 70 set: alert 60, floor 61, no room between, both must move" text "the last call (70 %)" "suggest an IAENG_CTX_ALERT_PCT and an IAENG_CTX_LAST_CALL_PCT both below 61"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000 IAENG_CTX_LAST_CALL_PCT=85); run "$(sst)" --session-start
+says "SessionStart, an 800,000 window (floor 80), last call 85 set: the last call moves, from 61 to 79" text "the last call (85 %)" "suggest an IAENG_CTX_LAST_CALL_PCT from 61 to 79"
 RUN_ENV=(IAENG_CTX_ALERT_PCT=50); run "$(sst)" --session-start
 silent "SessionStart, nothing set, alert 50 and last call 60: both before the 'auto' floor 61"
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=2000000 IAENG_CTX_ALERT_PCT=85); run "$(sst)" --session-start
@@ -543,6 +551,13 @@ RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT=1); run "$(sst)" --session-start
 says "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT, nothing else: the model's 200,000 window, floor 23 %" text "the alert threshold (60 %" "about 83 %" "as low as about 23 %" "an assumed 200000-token auto-compact window"
 RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT=0 CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000); run "$(sst)" --session-start
 says "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT=0 keeps the 1M model: a 400,000 window, 91 % and 61 %" text "the last call (70 %)" "about 91 %" "as low as about 61 %"
+# false, in any case, keeps it too (CR-500-07): with the alert at 50 and the
+# last call at 60, under the floor 61, nothing is said; read as set, the
+# window would be capped at 200,000 and the floor fall to 23.
+for v in false FaLsE; do
+  RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT="$v" CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 IAENG_CTX_ALERT_PCT=50); run "$(sst)" --session-start
+  silent "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT=$v keeps the 1M model: a 400,000 window, floor 61, alert 50 and last call 60 before it"
+done
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000); run "$(sst)" --session-start
 says "SessionStart, a 400,000-token window: median 91 %, floor 61 %, the last call at 70 comes after" text "the last call (70 %)" "about 91 % at the median" "as low as about 61 % of the auto-compact window" "a 400000-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW)" "only the first alert, at 60 %"
 if grep -qF "the alert threshold (60 %" <<< "$OUT"; then bad "SessionStart, a 400,000-token window: the 60 % alert comes before the floor 61" "$OUT"; else ok "SessionStart, a 400,000-token window: the 60 % alert comes before the floor 61"; fi
@@ -557,7 +572,7 @@ says "SessionStart, a 400,000 window, alert 61: at the floor 61" text "the alert
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000); run "$(sst)" --session-start
 silent "SessionStart, an 800,000 window (floor 80): the alert at 60 and the last call at 70 come first"
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000 IAENG_CTX_ALERT_PCT=75); run "$(sst)" --session-start
-says "SessionStart, an 800,000 window, alert 75: the last call at 85 passes the floor 80" text "the last call (85 %)" "about 95 %" "as low as about 80 %" "only the first alert, at 75 %"
+says "SessionStart, an 800,000 window, alert 75: the last call at 85 passes the floor 80" text "the last call (85 %)" "about 95 %" "as low as about 80 %" "only the first alert, at 75 %" "suggest an IAENG_CTX_ALERT_PCT of at most 69, which puts the last call, the alert + 10, below 80"
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000); run "$(sst)" --session-start
 says "SessionStart, a 200,000 window: median 83 %, floor 23 %, the 60 % alert comes after" text "the alert threshold (60 %" "about 83 % of the auto-compact window" "as low as about 23 %" "below 23"
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000); run "$(sst)" --session-start
@@ -573,6 +588,16 @@ RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=
 says "SessionStart, override 50 on a 400,000 window: median 50 %, floor 20 %" text "about 50 %" "as low as about 20 %"
 RUN_ENV=(CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=99 IAENG_CTX_ALERT_PCT=84); run "$(sst)" --session-start
 says "SessionStart, override 99 stops at the default point: median 96 %, floor 84 %" text "about 96 %" "as low as about 84 %"
+# An override outside 1 to 100 is not read (CR-500-07; env-vars.md: a
+# percentage from 1 to 100): the estimate is the one with nothing set, the
+# 'auto' window and its 70 % last call. Read, 0 would put the compaction at
+# 0 % and say the alert line; 101 or 150 would make the window the model's,
+# floor 84, and say nothing.
+for v in 0 000 101 150; do
+  RUN_ENV=(CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="$v"); run "$(sst)" --session-start
+  says "SessionStart, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$v is not read: the 'auto' estimate, floor 61" text "the last call (70 %)" "as low as about 61 %" "an assumed 400000-token auto-compact window"
+  if grep -qF "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (" <<< "$OUT"; then bad "SessionStart, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$v is not named as read" "$OUT"; else ok "SessionStart, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$v is not named as read"; fi
+done
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 DISABLE_AUTO_COMPACT=1); run "$(sst)" --session-start
 silent "SessionStart, DISABLE_AUTO_COMPACT=1: no auto-compaction, no warning"
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 DISABLE_COMPACT=1); run "$(sst)" --session-start
@@ -582,6 +607,101 @@ says "SessionStart, an invalid IAENG_CTX_ALERT_PCT is said, for the Director" te
 RUN_ENV=(IAENG_CONTEXT_HOOKS=off IAENG_CTX_ALERT_PCT=99); run "$(sst)" --session-start
 silent "SessionStart, switched off"
 RUN_ENV=()
+
+# The last-call line, said once per setting (CR-500-08, the Director's
+# decision of 29 December 2026): --said names the memory, which holds the
+# last line said. The first start says it, the next does not, a changed
+# setting says it again; the alert line and the IAENG_CTX_ALERT_PCT line are
+# said every time. A memory that is not an absolute path, or is a link, is
+# not read; in a directory others could write, none is written.
+SC="$T/said-cache"
+SAIDF="$SC/ctx-p"
+once() { run "$(sst)" --session-start --said "${1:-$SAIDF}"; }
+rm -rf "$SC"
+once
+says "said once: the first start says the last-call line" text "the last call (70 %)"
+if [ -f "$SAIDF" ] && [ "$(cat "$SAIDF")" = "$OUT" ]; then ok "said once: the memory is made, holding the line said"; else bad "said once: the memory is made, holding the line said" "$(ls -la "$SC" 2>&1)"; fi
+if mode_kept; then
+  if [ -n "$(find "$SC" -maxdepth 0 -perm 700 2>/dev/null)" ] && [ -n "$(find "$SAIDF" -perm 600 2>/dev/null)" ]; then ok "said once: its directory is made at 700, the memory at 600"; else bad "said once: its directory is made at 700, the memory at 600" "$(ls -ld "$SC" "$SAIDF" 2>&1)"; fi
+fi
+once
+silent "said once: the second start, nothing changed"
+RUN_ENV=(IAENG_CTX_ALERT_PCT=55); once
+says "said once: the alert changed to 55, the line is said again" text "the last call (65 %)"
+once
+silent "said once: alert 55, the next start"
+RUN_ENV=(); once
+says "said once: back to nothing set, said again (only the last line said is kept)" text "the last call (70 %)"
+RUN_ENV=("$W1M"); once
+silent "said once: a 1,000,000 window has nothing to say"
+RUN_ENV=(); once
+silent "said once: ... and leaves the memory as it was"
+for i in 1 2; do
+  RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000); once
+  says "said once: the alert line is said at every start ($i)" text "the alert threshold (60 %"
+done
+for i in 1 2; do
+  RUN_ENV=(IAENG_CTX_ALERT_PCT=abc); once
+  says "said once: the IAENG_CTX_ALERT_PCT line is said at every start ($i)" text "is not a whole number from 1 to 100"
+  if grep -qF "the last call (" <<< "$OUT"; then bad "said once: ... and the last-call line, already said, is not ($i)" "$OUT"; else ok "said once: ... and the last-call line, already said, is not ($i)"; fi
+done
+RUN_ENV=()
+for i in 1 2; do
+  run "$(sst)" --session-start
+  says "said once: without --said, the line is said at every start ($i)" text "the last call (70 %)"
+done
+OLDPWD_KEPT="$PWD"
+cd "$T" || exit 2
+for i in 1 2; do
+  once said-rel/ctx-p
+  says "said once: a relative --said is not used, the line is said at every start ($i)" text "the last call (70 %)"
+done
+cd "$OLDPWD_KEPT" || exit 2
+if [ ! -e "$T/said-rel" ]; then ok "said once: ... and nothing is written there"; else bad "said once: ... and nothing is written there" "$(ls -la "$T/said-rel" 2>&1)"; fi
+# Files named ctx-* not rewritten for 30 days are removed when one is
+# written; other files are left.
+rm -rf "$SC"; mkdir -p "$SC"; chmod 700 "$SC"
+: > "$SC/ctx-old"; : > "$SC/said-old"
+if touch -d '40 days ago' "$SC/ctx-old" "$SC/said-old" 2>/dev/null; then
+  once
+  if [ ! -e "$SC/ctx-old" ] && [ -e "$SC/said-old" ] && [ -f "$SAIDF" ]; then ok "said once: a ctx-* memory older than 30 days is removed when one is written, other files are left"; else bad "said once: a ctx-* memory older than 30 days is removed when one is written, other files are left" "$(ls -la "$SC" 2>&1)"; fi
+else
+  na "said once: a ctx-* memory older than 30 days is removed" "touch -d is not available here"
+fi
+# A memory that holds the line, but a link, is not read and not written
+# through: the line is said at every start, and the link's target is left.
+if can_link; then
+  rm -rf "$SC"; mkdir -p "$SC"; chmod 700 "$SC"
+  RUN_ENV=(); once "$T/said-target"
+  rm -f "$SAIDF"
+  cp "$T/said-target" "$T/said-target.kept"
+  MSYS=winsymlinks:sys ln -s "$T/said-target" "$SAIDF"
+  for i in 1 2; do
+    once
+    says "said once: a memory that is a link is not read ($i)" text "the last call (70 %)"
+  done
+  if [ -L "$SAIDF" ] && cmp -s "$T/said-target" "$T/said-target.kept"; then ok "said once: ... nor written through"; else bad "said once: ... nor written through" "$(ls -la "$SC" 2>&1)"; fi
+  rm -f "$SAIDF" "$T/said-target" "$T/said-target.kept"
+else
+  na "said once: a memory that is a link is not read" "no symbolic links here"
+fi
+# In a directory others could write, nothing is written: the line is said
+# at every start. The memory is only compared, never printed, so one the
+# user owns is read whoever else could write it: the worst it can do is
+# keep the line unsaid.
+if mode_kept; then
+  rm -rf "$SC"; mkdir -p "$SC"; chmod 770 "$SC"
+  RUN_ENV=()
+  for i in 1 2; do
+    once
+    says "said once: in a directory others could write, the line is said at every start ($i)" text "the last call (70 %)"
+  done
+  if [ -z "$(ls -A "$SC" 2>/dev/null)" ]; then ok "said once: ... and nothing is written there"; else bad "said once: ... and nothing is written there" "$(ls -la "$SC" 2>&1)"; fi
+  chmod 700 "$SC"
+else
+  na "said once: in a directory others could write, nothing is written" "write bits are not kept on this platform"
+fi
+rm -rf "$SC"
 
 # session-start.sh runs it and prints its line among its own; silent when
 # there is nothing to warn about.
