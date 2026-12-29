@@ -12420,7 +12420,7 @@ rm -rf "$WORK/cw501-open"
 expect 1 "D3: a worktree whose directory is gone is reported, never pruned" -- bash "$CLEAN_501" --remove
 expect_line "   kept          $CW_501_open (branch feat/open): its directory is gone: git worktree prune drops the record"
 expect 0 "D3: --remove left the record of the gone worktree" -- \
-  grep -qxF "worktree $CW_501_open" <<< "$(git worktree list --porcelain | strip_eol_cr)"
+  grep -qxF -- "worktree $CW_501_open" <<< "$(git worktree list --porcelain | strip_eol_cr)"
 
 git remote set-url origin "$WORK/cw-501-no-such.git"
 expect 1 "D3: origin cannot be fetched: compared with the last fetch" -- bash "$CLEAN_501"
