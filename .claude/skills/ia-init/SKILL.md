@@ -13,6 +13,8 @@ argument-hint: "[stack]"
 
 Announce each action before you take it. Never pass `--force`, never edit a file the installer refused to touch, never commit.
 
+Run every command below with the Bash tool, never PowerShell: section 5 pipes through `grep -E` and `head`, and section 7's installer is a bash script. "Section N" is a `##` heading of this file; the numbered items inside section 5 are its steps, and the installer's four steps are its own.
+
 ---
 
 ## 1. Where you are
@@ -31,9 +33,10 @@ ls ia-engineering/Adapters/scripts/setup-project.sh
 
 If `.ia-engineering/stack` exists, the installer ran here before, completely or until a step failed. Say so, with the stack it holds. Then:
 
-- Do not move the pin (step 5): `/ia-init` never upgrades. Moving to a newer release is README, **Which ref to pin**, a reviewed change of its own.
+- Do not move the pin (section 5): `/ia-init` never upgrades. Moving to a newer release is README, **Which ref to pin**, a reviewed change of its own.
 - The stack is the one recorded, but the file is project content: use it only if, with surrounding blanks removed, it is exactly one word of the `VALID_STACKS` line of `ia-engineering/Adapters/scripts/setup-project-bootstrap.sh`. Anything else (two words, other characters, an empty file): say what the file holds, put none of it in a command line, and stop.
-- Ask the user whether to run the installer again (step 7) with that stack: it changes nothing that is current and runs the steps a failed run did not reach.
+- Ask the user whether to run the installer again (section 7) with that stack: it changes nothing that is current and runs the steps a failed run did not reach.
+- If `main` has since been pushed to the remote, this run stops at section 4 all the same, before it reaches section 7: to `/ia-init` the project is then an existing repository. Say so when you report the previous run, so that the user does not wait for a rerun that will not come.
 
 ## 3. README's two checks
 
@@ -43,7 +46,7 @@ Run each on its own and read both results before anything else (README Getting S
 git config --get core.hooksPath
 ```
 
-It must print nothing. A path: stop, unless step 2 found a previous run and the path is this project's `ia-engineering/Adapters/git-hooks`. Relay README's paragraph on it: the project runs hooks of its own, and the Director decides how both sets run.
+It must print nothing and exit 1, the key unset. A path: stop, unless section 2 found a previous run and the path is this project's `ia-engineering/Adapters/git-hooks`. An empty line with exit 0 is a `core.hooksPath` set to an empty value: stop too, and say so in those words, since the line shows nothing (the installer refuses it the same way, printing it as `''`). Relay README's paragraph on it: the project runs hooks of its own, and the Director decides how both sets run.
 
 The second reads the remote, so first `git remote`. No `origin`: a new repository with no remote yet, and the check has nothing to read; say so and go on. With an `origin`:
 
@@ -72,6 +75,8 @@ A tag alone is not a release. Anyone able to create a tag on the framework's rep
    git -C ia-engineering fetch origin refs/heads/main:refs/remotes/origin/main
    ```
 
+   Either exits non-zero: stop. Say that the framework's tags or its `main` could not be fetched, with git's message, and that nothing was checked out. Do not go on to step 3: without the fetch, it reads the tags already there, and would report the wrong reason or pin an older release.
+
 3. The latest release tag is the one line this prints. A tag of any other form is not a release and is never pinned:
 
    ```
@@ -85,7 +90,7 @@ A tag alone is not a release. Anyone able to create a tag on the framework's rep
    git -C ia-engineering rev-parse --verify --quiet "refs/tags/<tag>^{commit}"
    ```
 
-   It prints a 40-character commit id, `<commit>`. Every command after this one names `<commit>`, never `<tag>`.
+   It prints a 40-character commit id, `<commit>`. Every command after this one names `<commit>`, never `<tag>`. Nothing printed, or a non-zero exit: stop. Say that `"<tag>"` could not be resolved to a commit, and that nothing was checked out; do not go on to step 5, which would read the empty id as a commit that is not on `main`.
 5. That commit must be on `main`:
 
    ```
@@ -105,7 +110,7 @@ A tag alone is not a release. Anyone able to create a tag on the framework's rep
 
 ## 6. The stack
 
-What the user typed after `/ia-init`: `$ARGUMENTS`. If that is exactly one word of the stack list below, use it. Otherwise ask, and never guess the stack from the files: README explains why. The stacks are those of the `VALID_STACKS` line of `ia-engineering/Adapters/scripts/setup-project-bootstrap.sh`, and README Getting Started says what each means: **`web` is a static front end**, a different stack from `node`, which ships a running process. Whatever the source, the stack that goes into step 7's command line is one word of that line, as it is written there, and nothing else.
+What the user typed after `/ia-init`: `$ARGUMENTS`. If that is exactly one word of the stack list below, use it. Otherwise ask, and never guess the stack from the files: README explains why. The stacks are those of the `VALID_STACKS` line of `ia-engineering/Adapters/scripts/setup-project-bootstrap.sh`, and README Getting Started says what each means: **`web` is a static front end**, a different stack from `node`, which ships a running process. Whatever the source, the stack that goes into section 7's command line is one word of that line, as it is written there, and nothing else.
 
 ## 7. Run the installer once
 
