@@ -17549,6 +17549,41 @@ rm -f .claude/agents/devops-engineer.md
 expect 0 "... removed, the agent is generated again" -- bash "$GEN_491"
 ignored_491 .claude/agents/devops-engineer.md "... and ignored again"
 
+# A generated agent whose name git would read as a pattern is not named:
+# "/[o]wn-agent.md" would ignore the project's own own-agent.md.
+cp .claude/agents/devops-engineer.md '.claude/agents/[o]wn-agent.md'
+expect 0 "a generated agent named [o]wn-agent.md" -- bash "$GEN_491"
+seen_491 .claude/agents/own-agent.md "... is not named: git still sees the project's own own-agent.md"
+rm -f '.claude/agents/[o]wn-agent.md'
+
+# A link there, even to a generated agent, is the project's own: not named.
+if ln -s devops-engineer.md .claude/agents/linked-agent.md 2>/dev/null && [ -L .claude/agents/linked-agent.md ]; then
+  expect 0 "a link there to a generated agent" -- bash "$GEN_491"
+  seen_491 .claude/agents/linked-agent.md "... is not named: git sees it"
+else
+  skip 2 "generate-agents.sh WU-491 a linked agent: ln -s did not create a symbolic link on this platform -- not a fix defect."
+fi
+rm -f .claude/agents/linked-agent.md
+
+# A .gitignore there that is a link, to a file that opens with the mark, is
+# the project's own: the link and its target are left as they are.
+printf '%s\n' "/extra-491.md" | cat "$WORK/ign-491" - > "$WORK/ign-target-491"
+cp "$WORK/ign-target-491" "$WORK/ign-target-copy-491"
+rm -f "$IGN_491"
+if ln -s "$WORK/ign-target-491" "$IGN_491" 2>/dev/null && [ -L "$IGN_491" ]; then
+  expect 0 "a .gitignore there that is a link to a marked file" -- bash "$GEN_491"
+  expect_output "$P_491/$IGN_491 is the project's own"
+  if [ -L "$IGN_491" ] && cmp -s "$WORK/ign-target-491" "$WORK/ign-target-copy-491"; then
+    pass_491 "... the link and its target are left as they were"
+  else
+    fail_491 "... the link and its target are left as they were" "$(ls -l "$IGN_491" 2>&1; cat "$WORK/ign-target-491" 2>&1)"
+  fi
+else
+  skip 3 "generate-agents.sh WU-491 a linked .gitignore: ln -s did not create a symbolic link on this platform -- not a fix defect."
+fi
+rm -f "$IGN_491"
+cp "$WORK/ign-491" "$IGN_491"
+
 # An upgrade: the line an earlier install.sh wrote stays, and git status shows
 # nothing new under .claude/, the generated agents and the project's own
 # alike, as before. Deleted, git lists the project's own agent, and only it.
@@ -17570,6 +17605,34 @@ if cmp -s "$IGN_491" "$WORK/own-ign-491"; then
   pass_491 "... and it is left as it was, byte for byte"
 else
   fail_491 "... and it is left as it was, byte for byte" "$(cat "$IGN_491" 2>&1)"
+fi
+
+# Another --out, the project root here, gets no .gitignore: the project's
+# own, written there later, is never rewritten by a generation.
+new_repo p-491-out
+expect 0 "--out . --dry-run in a project with no .gitignore" -- bash "$GEN_491" --out . --dry-run
+expect_no_output ".gitignore" "... names no .gitignore to write"
+expect 0 "--out . in a project with no .gitignore" -- bash "$GEN_491" --out .
+if [ -f devops-engineer.md ] && ! [ -e .gitignore ] && ! [ -L .gitignore ]; then
+  pass_491 "... writes the agents there and no .gitignore"
+else
+  fail_491 "... writes the agents there and no .gitignore" "$(ls -A 2>&1; cat .gitignore 2>&1)"
+fi
+expect_no_output "ignores them by name" "... and the summary does not say a .gitignore ignores them"
+printf '%s\n' ".env" >> .gitignore
+cp .gitignore "$WORK/out-ign-491"
+expect 0 "--out . again, once the project wrote its .gitignore" -- bash "$GEN_491" --out .
+if cmp -s .gitignore "$WORK/out-ign-491"; then
+  pass_491 "... leaves the project's .gitignore as it was, byte for byte"
+else
+  fail_491 "... leaves the project's .gitignore as it was, byte for byte" "$(cat .gitignore 2>&1)"
+fi
+# The default directory spelled otherwise is still the default directory.
+expect 0 "--out ./.claude/agents" -- bash "$GEN_491" --out ./.claude/agents
+if [ "$(head -n 1 "$IGN_491" 2>/dev/null)" = "# GENERATED FILE — do not edit." ]; then
+  pass_491 "... writes the generator's .gitignore there"
+else
+  fail_491 "... writes the generator's .gitignore there" "$(ls -A .claude/agents 2>&1)"
 fi
 cd "$HERE" || exit 1
 

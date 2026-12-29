@@ -69,7 +69,9 @@
 #   --target <name>   runtime target (default: claude-code). Only claude-code
 #                     exists today; --target list prints what is available.
 #   --out <dir>       output directory (default: the target's convention,
-#                     resolved against the PROJECT, not the framework)
+#                     resolved against the PROJECT, not the framework). The
+#                     .gitignore that ignores the generated agents is written
+#                     in the default directory only, never in another one.
 #   --project <dir>   project root (default: the directory this was run from).
 #                     Decides where agents are written and where the project
 #                     roster is looked for. A relative value is read from the
@@ -1984,10 +1986,20 @@ fi
 # ignored until it is deleted. Rewritten only when its content changes, so a
 # generation that changes nothing leaves the directory as it was. A file there
 # that does not open with the mark is the project's own and is left as it is.
-# --check exited above: it reads the agents, not this file.
+# --check exited above: it reads the agents, not this file. Written in the
+# target's default directory only: another --out, the project root among
+# them, may hold the project's own .gitignore, created after this one, and a
+# generation would rewrite the project's edits there.
 AGENTS_IGNORE="$OUT/.gitignore"
 AGENTS_IGNORE_MARK="# GENERATED FILE — do not edit."
 IGN_OWN=0
+# The default directory as written, or by identity once it exists
+# (./.claude/agents, an absolute path spelled otherwise). A first --dry-run
+# with such a spelling, before the directory exists, names no .gitignore.
+IGN_HERE=0
+if [ "${OUT%/}" = "$PROJECT/$DEFAULT_OUT" ] || [ "$OUT" -ef "$PROJECT/$DEFAULT_OUT" ]; then
+  IGN_HERE=1
+fi
 ign_names="$AGENTS_DRY"
 for f in "$OUT"/*.md; do
   { [ -f "$f" ] && ! [ -L "$f" ]; } || continue
@@ -1995,7 +2007,7 @@ for f in "$OUT"/*.md; do
 done
 # Only a name git reads as itself: no pattern character, no space, no #.
 ign_list="$(printf '%s' "$ign_names" | grep -E '^[A-Za-z0-9._-]+$' | LC_ALL=C sort -u)"
-if [ -n "$ign_list" ] || [ -e "$AGENTS_IGNORE" ] || [ -L "$AGENTS_IGNORE" ]; then
+if [ "$IGN_HERE" -eq 1 ] && { [ -n "$ign_list" ] || [ -e "$AGENTS_IGNORE" ] || [ -L "$AGENTS_IGNORE" ]; }; then
   # In TMPDIR, not in $OUT: a file created there would change the directory.
   ign_tmp="$(mktemp)"
   {
@@ -2064,7 +2076,7 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$WRITTEN" -gt 0 ]; then
   echo "These are build artifacts, generated in each clone. Regenerate after"
   echo "editing any Employee definition, after a framework upgrade and after the"
   echo "project moves; do not hand-edit them."
-  if [ "$IGN_OWN" -eq 0 ]; then
+  if [ "$IGN_HERE" -eq 1 ] && [ "$IGN_OWN" -eq 0 ]; then
     echo "$AGENTS_IGNORE ignores them by name, and no other file there: git sees"
     echo "the agents the project adds itself."
   fi
