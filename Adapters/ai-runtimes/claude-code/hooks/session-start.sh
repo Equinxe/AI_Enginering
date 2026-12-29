@@ -1434,10 +1434,16 @@ fi
 # environment, exits 0 on every path, and its stderr is dropped. Not on clear
 # or compact (WU-IAENG-452): the runtime's environment is the one the
 # session's startup or resume read, and that line asks to tell the Director
-# once.
+# once. Its last-call line is said once per setting (the Director's decision
+# of 29 December 2026): --said names where it is kept, ctx-<project> in the
+# cache directory resolved above, as the drift check keeps said-<project>.
+# Without a cache directory (no framework root found) nothing is kept, and
+# that line comes at every start.
 CTX_ALERT_SH="$HOOKS_DIR/context-alert.sh"
+CTX_ARGS=(--session-start)
+[ -n "$IA_CACHE" ] && [ -n "$SS_KEY" ] && CTX_ARGS+=(--said "$IA_CACHE/ctx-${SS_KEY//[^A-Za-z0-9._-]/_}")
 if [ "$SS_LIGHT" -eq 0 ] && [ -f "$CTX_ALERT_SH" ]; then
-  CTX_WARN="$(bash "$CTX_ALERT_SH" --session-start </dev/null 2>/dev/null)"
+  CTX_WARN="$(bash "$CTX_ALERT_SH" "${CTX_ARGS[@]}" </dev/null 2>/dev/null)"
   [ -n "$CTX_WARN" ] && printf '%s\n\n' "$CTX_WARN"
 fi
 

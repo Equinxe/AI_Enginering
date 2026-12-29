@@ -91,25 +91,80 @@
 # 27 points before the median one: room for a Handoff even when the Work Unit
 # overruns. The alert-to-last-call gap of 10 points is about 64 calls, enough
 # for most Work Units to close. The measurement's own caveat holds: the D+14
-# trial measures the real overshoot.
+# trial measures the real overshoot. Those points are of a 1,000,000-token
+# window. Since Claude Code v2.1.336 the reading is of the auto-compact window
+# (statusline.md, used_percentage), which is the same on a 1M auto-compact
+# window; on a smaller one each point is fewer tokens.
 #
 # THE SESSIONSTART WARNING compares the steps with an ESTIMATE of where
-# auto-compaction may run, as a percentage of the context window the status
-# line measures (Adapters/ai-runtimes/claude-code/TROUBLESHOOTING.md, section
-# A, item 5). The median point is window% × (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
-# or 100) / 100, where window% is CLAUDE_CODE_AUTO_COMPACT_WINDOW over an
-# assumed 1,000,000-token context window, or 96 when the variable is unset
-# (the documented ~967K default of a 1M model; 96.8 % measured). The warning
-# uses the FLOOR, 12 points lower: the lowest compaction measured (848,341
-# tokens) came about 120,000 tokens, 12 points of a 1M window, under the
-# median one (968,011), because the reading the status line shows is the last
-# call's, and a large turn can trigger a compaction from there (SRE F3). It
-# warns when the alert is at or above the floor, or else when the last call
-# is. Only the environment is read: a window set with /autocompact or the
-# autoCompactWindow setting is not seen. With DISABLE_AUTO_COMPACT or
+# auto-compaction may run, worked in tokens, then as a percentage of the
+# auto-compact window A, the basis of the status line's reading since
+# v2.1.336 (statusline.md: used_percentage is total_input_tokens as a
+# percentage of the auto-compact window; before, of context_window_size).
+# A is capped at the model's window M (model-config.md: "Claude Code caps it
+# at the model's context window"): M is 200,000 with
+# CLAUDE_CODE_DISABLE_1M_CONTEXT, which holds 1M models to 200K, else taken
+# as 1,000,000. Any value of that variable but empty, 0 or false (any case)
+# is read as set: a value Claude Code reads otherwise only errs toward a
+# warning. A is CLAUDE_CODE_AUTO_COMPACT_WINDOW (k or m allowed; under
+# 100,000 read as the 100,000 minimum), capped at M. When it is unset, A is M
+# if CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is set (env-vars.md: on native 1M models
+# "it makes the default window 1M"), else the `auto` default, 400,000 on
+# current 1M models since v2.1.334 (model-config.md), or M when M is smaller.
+# The median compaction is BUFFER tokens under A
+# (model-config.md: about 367K on a 400K window, about 967K on 1M), or
+# CLAUDE_AUTOCOMPACT_PCT_OVERRIDE % of A when that is lower (env-vars.md:
+# "higher ones stop at its default threshold"). The warning uses the FLOOR,
+# SPREAD tokens under the median: the lowest compaction measured (848,341
+# tokens) came about 120,000 tokens under the median one (968,011), because
+# the reading the status line shows is the last call's, and a large turn can
+# trigger a compaction from there (SRE F3). A floor under 1 % is said as 1 %,
+# and the suggestion is then a larger window, not a lower alert. It warns
+# when the alert is at or above the floor, or else when the last call is:
+# with nothing set, the floor on `auto` is 61 %, so the last call at 70 is
+# said. Only the environment is read: a window set with /autocompact or the
+# autoCompactWindow setting is not seen (a session there is estimated on
+# `auto`, so the warning can be wrong either way; setting
+# CLAUDE_CODE_AUTO_COMPACT_WINDOW to the same value makes it seen; the
+# installer does not write that variable into a project, since it also sets
+# when the project compacts: the Director's decision of 29 December 2026),
+# and neither is a model whose own window is 200K (it is taken as 1M, so a
+# warning can be missed). The cases where Claude Code runs past 400K on
+# `auto` (a resumed conversation already past it, a system prompt over about
+# 180K, a scheduled or self-hosted session, model-config.md) are not seen
+# either: the floor is then higher than estimated, so the warning may come
+# when nothing is wrong, and is never missed. With DISABLE_AUTO_COMPACT or
 # DISABLE_COMPACT set there is no auto-compaction to compare with, and no
 # warning. An IAENG_CTX_ALERT_PCT that is not a whole number from 1 to 100 is
-# also said there (the default is used). The payload is not read.
+# also said there (the default is used). The payload is not read. The alert
+# line and the last-call line each end with what to suggest: a setting that
+# puts the step said under the floor.
+#
+# THE LAST-CALL LINE IS SAID ONCE PER SETTING (the Director's decision of 29
+# December 2026): with nothing set it would come at every start, about 150
+# tokens each time, for a worst case. With --said <file>, an absolute path
+# session-start.sh names in the user's cache directory (ctx-<project>, beside
+# the drift check's said-<project>), the line is printed unless it is the one
+# the file holds, then written there. The line names every input that changes
+# it (the window and where it was read, the model window, the override, the
+# alert, the last call), so a changed setting prints it again; only the last
+# line said is kept. The file is only compared, never printed: it is read
+# when it is the user's own regular file and not a link, with builtin tests,
+# so a session whose line was said starts no process for it. It is written
+# through a new file renamed into place, never through a link, in a
+# directory the user alone can write (lib.sh, iaeng_untrusted). Without
+# --said, or with no lib.sh to read, the line comes at every start; so it
+# does when something other than a regular file stands at that path (a
+# directory, say), where nothing is written. When one is written, the ctx-*
+# files not rewritten for 30 days are removed, so a project whose line has
+# not changed for 30 days hears it once more. The once is spent when the
+# line is printed, not when a session reads it: a run whose output nobody
+# reads (the measuring command of Core/CONTEXT_BUDGET.md, a manual run of
+# session-start.sh, a start cut by its timeout) leaves the project's next
+# session without it until the line changes or 30 days pass. The hook
+# cannot tell who reads its output: run such commands with a scratch
+# XDG_CACHE_HOME. The alert line and the IAENG_CTX_ALERT_PCT line are not
+# kept: they come at every start.
 #
 # SWITCHED OFF, as the statusLine is: the file .ia-engineering/context-hooks.off
 # in the project, or IAENG_CONTEXT_HOOKS set to 0, off, false or no (any case).
@@ -124,7 +179,14 @@ export LC_ALL=C
 trap 'exit 0' EXIT
 
 MODE=alert
-[ "${1:-}" = --session-start ] && MODE=session-start
+ONCE_F=""
+if [ "${1:-}" = --session-start ]; then
+  MODE=session-start
+  # --said <file>: where the last-call line said once is kept (see the
+  # header). An absolute path only, so the working directory never names it.
+  [ "${2:-}" = --said ] && ONCE_F="${3:-}"
+  case "$ONCE_F" in /*|[A-Za-z]:/*) ;; *) ONCE_F="" ;; esac
+fi
 
 # --- Switch -------------------------------------------------------------------
 case "${IAENG_CONTEXT_HOOKS:-}" in
@@ -177,6 +239,7 @@ json_out() {
 # --- SessionStart: the threshold warning --------------------------------------
 if [ "$MODE" = session-start ]; then
   MSG=""
+  ONCE=""
   if [ "$ALERT_BAD" -eq 1 ]; then
     MSG="IA Engineering context alert: IAENG_CTX_ALERT_PCT is not a whole number from 1 to 100, so the default of $DEFAULT_ALERT % is used (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert). Tell the Director in one line."
   fi
@@ -185,34 +248,125 @@ if [ "$MODE" = session-start ]; then
     case "$v" in ''|0|[Ff][Aa][Ll][Ss][Ee]) ;; *) off=1 ;; esac
   done
   if [ "$off" -eq 0 ]; then
-    WIN_PCT=96
-    SRC="the default window"
+    # In tokens: BUFFER, the documented gap between the auto-compact window
+    # and the compaction (model-config.md); SPREAD, the measured gap between
+    # the median and the lowest compaction (see the header); M, the model's
+    # window, which caps the auto-compact window (model-config.md).
+    BUFFER=33000
+    SPREAD=120000
+    M=1000000
+    MSRC="on a model window taken as 1000000 tokens (a 200K model is seen only through CLAUDE_CODE_DISABLE_1M_CONTEXT)"
+    case "${CLAUDE_CODE_DISABLE_1M_CONTEXT:-}" in
+      ''|0|[Ff][Aa][Ll][Ss][Ee]) ;;
+      *) M=200000; MSRC="on a 200000-token model window (CLAUDE_CODE_DISABLE_1M_CONTEXT)" ;;
+    esac
+    OV="${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-}"
+    OVOK=0
+    if [[ $OV =~ ^[0-9]{1,3}$ ]] && [ "$((10#$OV))" -ge 1 ] && [ "$((10#$OV))" -le 100 ]; then
+      OV=$((10#$OV))
+      OVOK=1
+    fi
     W="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}"
     if [[ $W =~ ^([0-9]{1,9})([kKmM]?)$ ]]; then
       w=$((10#${BASH_REMATCH[1]}))
       case "${BASH_REMATCH[2]}" in k|K) w=$((w * 1000)) ;; m|M) w=$((w * 1000000)) ;; esac
       [ "$w" -lt 100000 ] && w=100000
-      [ "$w" -gt 1000000 ] && w=1000000
-      WIN_PCT=$((w * 100 / 1000000))
-      SRC="CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+      SRC="a $w-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW)"
+      if [ "$w" -gt "$M" ]; then
+        SRC="a $M-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW, $w, capped at the model's window)"
+        w=$M
+      fi
+      A=$w
+    elif [ "$OVOK" -eq 1 ]; then
+      A=$M
+      SRC="a $M-token auto-compact window (the model's: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE makes it the default)"
+    else
+      A=400000
+      SRC="an assumed 400000-token auto-compact window, the 'auto' default on current 1M models"
+      if [ "$M" -lt "$A" ]; then
+        A=$M
+        SRC="an assumed $M-token auto-compact window, the model's"
+      fi
+      SRC="$SRC (CLAUDE_CODE_AUTO_COMPACT_WINDOW is unset; a window set with /autocompact or the autoCompactWindow setting is not seen: set that variable to it)"
     fi
-    OV="${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-}"
-    EFF=$WIN_PCT
-    if [[ $OV =~ ^[0-9]{1,3}$ ]] && [ "$((10#$OV))" -ge 1 ] && [ "$((10#$OV))" -le 100 ]; then
-      EFF=$((WIN_PCT * 10#$OV / 100))
-      SRC="$SRC and CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+    C=$((A - BUFFER))
+    if [ "$OVOK" -eq 1 ]; then
+      c=$((A * OV / 100))
+      [ "$c" -lt "$C" ] && C=$c
+      SRC="$SRC and CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ($OV %)"
     fi
-    FLOOR=$((EFF - 12))
+    SRC="$SRC, $MSRC"
+    EFF=$((C * 100 / A))
+    F=$((C - SPREAD))
+    FLOOR=$((F * 100 / A))
     [ "$FLOOR" -lt 1 ] && FLOOR=1
+    if [ "$FLOOR" -gt 1 ]; then
+      SUGGEST="suggest an IAENG_CTX_ALERT_PCT below $FLOOR"
+    else
+      SUGGEST="suggest a larger auto-compact window: with this one, a turn as large as the measured spread can reach compaction from any reading"
+    fi
     if [ "$ALERT" -ge "$FLOOR" ]; then
-      MSG="${MSG:+$MSG$'\n'}IA Engineering context alert: the alert threshold ($ALERT %, IAENG_CTX_ALERT_PCT) is at or above where auto-compaction may run: about $EFF % of the context window at the median, and as low as about $FLOOR % (the lowest compaction measured in Governance/CONTEXT_COMPACTION_MEASUREMENT.md came 12 points under the median), estimated from $SRC, assuming a 1,000,000-token window. The alert may come after the compaction it exists to prepare for. Tell the Director in one line, and suggest an IAENG_CTX_ALERT_PCT below $FLOOR (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert)."
+      MSG="${MSG:+$MSG$'\n'}IA Engineering context alert: the alert threshold ($ALERT %, IAENG_CTX_ALERT_PCT) is at or above where auto-compaction may run: about $EFF % of the auto-compact window at the median, and as low as about $FLOOR % (the lowest compaction measured in Governance/CONTEXT_COMPACTION_MEASUREMENT.md came about 120,000 tokens under the median), estimated from $SRC. The alert may come after the compaction it exists to prepare for. Tell the Director in one line, and $SUGGEST (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert)."
     elif [ -n "$LAST" ] && [ "$LAST" -ge "$FLOOR" ]; then
-      MSG="${MSG:+$MSG$'\n'}IA Engineering context alert: the last call ($LAST %) is at or above where auto-compaction may run, as low as about $FLOOR % of the context window (about $EFF % at the median; estimated from $SRC, assuming a 1,000,000-token window); only the first alert, at $ALERT %, is sure to come before it. Tell the Director in one line."
+      # What to suggest: a last call under the floor (here the alert is).
+      # By default the last call is the alert + 10, so the alert moves; one
+      # set with IAENG_CTX_LAST_CALL_PCT moves itself, above the alert.
+      LV="${IAENG_CTX_LAST_CALL_PCT:-}"
+      if [ $((ALERT + 1)) -lt "$FLOOR" ]; then
+        FIX="suggest an IAENG_CTX_LAST_CALL_PCT from $((ALERT + 1)) to $((FLOOR - 1))"
+      else
+        FIX="suggest an IAENG_CTX_ALERT_PCT and an IAENG_CTX_LAST_CALL_PCT both below $FLOOR"
+      fi
+      if [ "$FLOOR" -gt 11 ] && ! { [[ $LV =~ ^[0-9]{1,3}$ ]] && [ "$((10#$LV))" -eq "$LAST" ]; }; then
+        FIX="suggest an IAENG_CTX_ALERT_PCT of at most $((FLOOR - 11)), which puts the last call, the alert + 10, below $FLOOR"
+      fi
+      ONCE="IA Engineering context alert: the last call ($LAST %) is at or above where auto-compaction may run, as low as about $FLOOR % of the auto-compact window, about $EFF % at the median, estimated from $SRC; only the first alert, at $ALERT %, is sure to come before it. Tell the Director in one line, and $FIX (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert)."
     fi
   fi
+  # The last-call line, said once per setting (see the header). The memory
+  # is only compared, never printed, so it is read with builtin tests alone
+  # (the user's own regular file, not a link): a session whose line is the
+  # one said starts no process for it, as session-start.sh compares its kept
+  # block on startup (ss_kept_valid). Writing is where who else can write
+  # the directory is checked (lib.sh, iaeng_untrusted).
+  if [ -n "$ONCE" ] && [ -n "$ONCE_F" ]; then
+    prev=""
+    if [ -f "$ONCE_F" ] && [ ! -L "$ONCE_F" ] && [ -O "$ONCE_F" ]; then
+      IFS= read -r -n 4096 prev < "$ONCE_F" 2>/dev/null || true
+    fi
+    if [ "$prev" = "$ONCE" ]; then
+      ONCE=""
+      ONCE_F=""
+    fi
+  fi
+  [ -n "$ONCE" ] && MSG="${MSG:+$MSG$'\n'}$ONCE"
   # Plain text: session-start.sh prints it among its own lines, and Claude
   # Code adds a SessionStart hook's plain stdout to the context.
   [ -n "$MSG" ] && printf '%s\n' "$MSG"
+  # Written only where the path is absent or a regular file: mv onto a
+  # directory would move the new file into it, one more at every start.
+  if [ -n "$ONCE" ] && [ -n "$ONCE_F" ] && [ ! -L "$ONCE_F" ] \
+      && { [ ! -e "$ONCE_F" ] || [ -f "$ONCE_F" ]; }; then
+    SDIR="${ONCE_F%/*}"
+    # shellcheck source=lib.sh
+    . "$HOOKS_DIR/lib.sh" </dev/null 2>/dev/null
+    command -v iaeng_untrusted >/dev/null 2>&1 || exit 0
+    if [ ! -d "$SDIR" ]; then
+      mkdir -p "${SDIR%/*}" 2>/dev/null
+      mkdir -m 700 "$SDIR" 2>/dev/null
+    fi
+    if [ -d "$SDIR" ] && ! iaeng_untrusted "$SDIR"; then
+      { (umask 077; printf '%s\n' "$ONCE" > "$ONCE_F.$$.tmp") \
+          && mv -f "$ONCE_F.$$.tmp" "$ONCE_F"; } 2>/dev/null
+      [ -e "$ONCE_F.$$.tmp" ] && rm -f "$ONCE_F.$$.tmp" 2>/dev/null
+      # Regular files only (-type f is false for a link), named as
+      # session-start.sh names this memory, at the top of a directory the
+      # user alone can write.
+      case "${ONCE_F##*/}" in
+        ctx-*) find "$SDIR" -maxdepth 1 -type f -name 'ctx-*' -mtime +30 -exec rm -f {} + 2>/dev/null ;;
+      esac
+    fi
+  fi
   exit 0
 fi
 

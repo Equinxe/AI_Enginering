@@ -982,7 +982,16 @@ ss_run() {
   [ -n "${4:-}" ] && run=(${SS_BOUND[@]+"${SS_BOUND[@]}"} bash)
   # XDG_CACHE_HOME: session-start.sh keeps its drift result in the user's
   # cache (WU-IAENG-359); a test run must never write there.
-  SS_OUT="$( (export CLAUDE_PROJECT_DIR="$dir" XDG_CACHE_HOME="$SSBASE/cache"; printf '%s' "$stdin" | "${run[@]}" "$hook") 2>&1 )"
+  # The context variables: session-start.sh's context-alert check prints a
+  # line on startup and resume that depends on them (WU-IAENG-500), the
+  # 70 % last call under Claude Code's defaults. A fixed 1,000,000-token
+  # window and none of the others hold it silent, on CI and on a machine
+  # that sets them; tests/context-alert.sh and tests/session-start-budget.sh
+  # test that line.
+  SS_OUT="$( (unset IAENG_CONTEXT_HOOKS IAENG_CTX_ALERT_PCT IAENG_CTX_LAST_CALL_PCT \
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_DISABLE_1M_CONTEXT DISABLE_AUTO_COMPACT DISABLE_COMPACT
+    export CLAUDE_PROJECT_DIR="$dir" XDG_CACHE_HOME="$SSBASE/cache" CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000
+    printf '%s' "$stdin" | "${run[@]}" "$hook") 2>&1 )"
   SS_RC=$?
 }
 
@@ -2200,9 +2209,10 @@ ss_check_has  "stop-gate (479): a project with a commit — the reminder does no
 # the output is compared whole, so any branch on the source would show.
 # Since WU-IAENG-452 the hook branches on clear and compact, but only in
 # parts this fixture does not reach: the tier map and the drift check need a
-# framework root, which it has none of, and the context-alert check prints
-# nothing under its defaults. tests/session-start-budget.sh compares those
-# per source.
+# framework root, which it has none of, and the context-alert check, which
+# runs on startup and resume only, prints nothing here because ss_run fixes
+# a 1,000,000-token window (WU-IAENG-500). tests/session-start-budget.sh
+# checks those per source.
 {
   echo '# SESSION STATE — test'
   echo '_Last updated: 24 September 2026, afternoon by Tester_'

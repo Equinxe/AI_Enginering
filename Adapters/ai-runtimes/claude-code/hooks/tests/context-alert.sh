@@ -45,9 +45,15 @@
 #     ${TMPDIR}/iaeng-ctx-<uid>/<session_id>.pct holding "<integer>\n";
 #   - the output shape {"hookSpecificOutput":{"hookEventName","additionalContext"}}
 #     and agent_id as the subagent marker: https://code.claude.com/docs/en/hooks.md;
-#   - the compaction estimate, worked by hand from TROUBLESHOOTING.md section A
-#     item 5: a 400,000-token window on a 1M model compacts near 40 %; the
-#     default window (967K) with CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50 near 48 %;
+#   - the compaction estimate, worked by hand from the Claude Code docs: the
+#     status line's percentage is of the auto-compact window since v2.1.336
+#     (statusline.md), compaction runs about 33,000 tokens under that window
+#     (model-config.md), the window is capped at the model's (model-config.md;
+#     200K under CLAUDE_CODE_DISABLE_1M_CONTEXT, env-vars.md) and is `auto`,
+#     400,000, when nothing sets it (model-config.md, since v2.1.334), the
+#     override is a share of it and makes the model's window the default
+#     (env-vars.md); a 400,000-token window compacts near 91 % and as low as
+#     61 %;
 #   - the checklist's wording: Templates/SESSION_STATE.md, Handoff to a New
 #     Conversation.
 #
@@ -117,7 +123,7 @@ pct() { printf '%s\n' "$2" > "$DIR/$1.pct"; }
 RUN_ENV=()
 run() {
   printf '%s' "$1" | env -u IAENG_CONTEXT_HOOKS -u IAENG_CTX_ALERT_PCT -u IAENG_CTX_LAST_CALL_PCT \
-    -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE \
+    -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE -u CLAUDE_CODE_DISABLE_1M_CONTEXT \
     -u DISABLE_AUTO_COMPACT -u DISABLE_COMPACT \
     TMPDIR="$TMPD" IAENG_CTX_TEST_FALLBACK="$FB" CLAUDE_PROJECT_DIR="$PROJ" ${RUN_ENV[@]+"${RUN_ENV[@]}"} \
     bash "$AL" "${@:2}" > "$T/out" 2> "$T/err"
@@ -485,32 +491,113 @@ if [ ! -e "$DIR/s-off.alert" ]; then ok "switched off: nothing recorded"; else b
 # =============================================================================
 echo "== context-alert.sh — SessionStart"
 
-# Oracles worked by hand: median point = window% x override / 100 (96 with
-# no window set; TROUBLESHOOTING.md A.5); floor = median - 12, the spread
-# between the median (968,011) and the lowest (848,341) compaction of
-# Governance/CONTEXT_COMPACTION_MEASUREMENT.md, in points of a 1M window.
-run "$(sst)" --session-start
-silent "SessionStart, defaults: alert 60, last call 70, floor 84"
-RUN_ENV=(IAENG_CTX_ALERT_PCT=70); run "$(sst)" --session-start
-silent "SessionStart, alert 70, last call 80: both under the floor 84"
-RUN_ENV=(IAENG_CTX_ALERT_PCT=85); run "$(sst)" --session-start
-says "SessionStart, alert 85 on the default window: past the floor 84 (SRE F3)" text "the alert threshold (85 %" "about 96 % of the context window at the median" "as low as about 84 %" "below 84" "Tell the Director in one line"
-RUN_ENV=(IAENG_CTX_ALERT_PCT=84); run "$(sst)" --session-start
-says "SessionStart, alert 84: at the floor counts" text "the alert threshold (84 %" "as low as about 84 %"
-RUN_ENV=(IAENG_CTX_ALERT_PCT=75); run "$(sst)" --session-start
-says "SessionStart, alert 75: the last call at 85 passes the floor 84" text "the last call (85 %)" "as low as about 84 %" "only the first alert, at 75 %" "Tell the Director in one line"
+# Oracles worked by hand, in tokens, then as a whole percentage of the
+# auto-compact window W, the status line's basis since Claude Code v2.1.336
+# (statusline.md, used_percentage). Compaction at W - 33,000 (model-config.md:
+# about 367K on a 400K window, about 967K on 1M), or at the override's share
+# of W when that is lower (env-vars.md: higher values stop at the default
+# threshold); the floor 120,000 tokens under it, the spread between the
+# median (968,011) and the lowest (848,341) compaction of
+# Governance/CONTEXT_COMPACTION_MEASUREMENT.md; 1 when that is under 1 %.
+# W is capped at the model's window, 1,000,000, or 200,000 under
+# CLAUDE_CODE_DISABLE_1M_CONTEXT (model-config.md: "Claude Code caps it at the
+# model's context window"). Unset, W is `auto`, 400,000 on current 1M models
+# (model-config.md, since v2.1.334), or the model's window when the override
+# is set (env-vars.md: "it makes the default window 1M").
+#   W 1,000,000: 967,000 = 96 %, floor 847,000 = 84 %
+#   W   800,000: 767,000 = 95 %, floor 647,000 = 80 %
+#   W   400,000: 367,000 = 91 %, floor 247,000 = 61 %
+#   W   200,000: 167,000 = 83 %, floor  47,000 = 23 %
+#   W   100,000:  67,000 = 67 %, floor -53,000 = 1 %
+#   unset: W 400,000, so 91 % and 61 %: the last call at 70 is past it
+#   2,000,000 on a 1M model: W 1,000,000, so 96 % and 84 %
+#   400,000 or unset, under CLAUDE_CODE_DISABLE_1M_CONTEXT: W 200,000, 83 % and 23 %
+#   override 50 on 1,000,000 (or unset): 500,000 = 50 %, floor 380,000 = 38 %
+#   override 50 on   400,000: 200,000 = 50 %, floor  80,000 = 20 %
+#   override 50 unset, under CLAUDE_CODE_DISABLE_1M_CONTEXT: W 200,000,
+#     100,000 = 50 %, floor -20,000 = 1 %
+#   override 99 on 1,000,000: 990,000 is past 967,000, so 96 % and 84 %
+W1M=CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000
+RUN_ENV=("$W1M"); run "$(sst)" --session-start
+silent "SessionStart, a 1,000,000 window: alert 60, last call 70, floor 84"
+RUN_ENV=("$W1M" IAENG_CTX_ALERT_PCT=70); run "$(sst)" --session-start
+silent "SessionStart, a 1,000,000 window, alert 70, last call 80: both under the floor 84"
+RUN_ENV=("$W1M" IAENG_CTX_ALERT_PCT=85); run "$(sst)" --session-start
+says "SessionStart, a 1,000,000 window, alert 85: past the floor 84 (SRE F3)" text "the alert threshold (85 %" "about 96 % of the auto-compact window at the median" "as low as about 84 %" "below 84" "Tell the Director in one line"
+RUN_ENV=("$W1M" IAENG_CTX_ALERT_PCT=84); run "$(sst)" --session-start
+says "SessionStart, a 1,000,000 window, alert 84: at the floor counts" text "the alert threshold (84 %" "as low as about 84 %"
+RUN_ENV=("$W1M" IAENG_CTX_ALERT_PCT=75); run "$(sst)" --session-start
+says "SessionStart, a 1,000,000 window, alert 75: the last call at 85 passes the floor 84" text "the last call (85 %)" "as low as about 84 %" "only the first alert, at 75 %" "Tell the Director in one line"
+RUN_ENV=(); run "$(sst)" --session-start
+says "SessionStart, nothing set: the 400,000 'auto' window, floor 61 %, the last call at 70 comes after" text "the last call (70 %)" "about 91 % at the median" "as low as about 61 %" "an assumed 400000-token auto-compact window" "/autocompact or the autoCompactWindow setting is not seen" "only the first alert, at 60 %" "Tell the Director in one line, and suggest an IAENG_CTX_ALERT_PCT of at most 50, which puts the last call, the alert + 10, below 61 (Adapters/ai-runtimes/claude-code/hooks/README.md, Context Alert)."
+# What the last-call line suggests (CR-500-09): the alert moves when the
+# last call is its + 10; a last call set with IAENG_CTX_LAST_CALL_PCT moves
+# itself, between the alert and the floor, or both move when there is no
+# room between them.
+RUN_ENV=(IAENG_CTX_LAST_CALL_PCT=70); run "$(sst)" --session-start
+says "SessionStart, nothing set, last call 70 set: alert 60, floor 61, no room between, both must move" text "the last call (70 %)" "suggest an IAENG_CTX_ALERT_PCT and an IAENG_CTX_LAST_CALL_PCT both below 61"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000 IAENG_CTX_LAST_CALL_PCT=85); run "$(sst)" --session-start
+says "SessionStart, an 800,000 window (floor 80), last call 85 set: the last call moves, from 61 to 79" text "the last call (85 %)" "suggest an IAENG_CTX_LAST_CALL_PCT from 61 to 79"
+RUN_ENV=(IAENG_CTX_ALERT_PCT=50); run "$(sst)" --session-start
+silent "SessionStart, nothing set, alert 50 and last call 60: both before the 'auto' floor 61"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=2000000 IAENG_CTX_ALERT_PCT=85); run "$(sst)" --session-start
+says "SessionStart, a 2,000,000 window is capped at the 1M model's: 96 % and 84 %, not 98 % and 92 %" text "the alert threshold (85 %" "about 96 %" "as low as about 84 %" "below 84" "capped at the model's window"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=2m IAENG_CTX_ALERT_PCT=85); run "$(sst)" --session-start
+says "SessionStart, a 2m window: the same cap" text "about 96 %" "as low as about 84 %"
+RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT=1 CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000); run "$(sst)" --session-start
+says "SessionStart, a 400,000 window under CLAUDE_CODE_DISABLE_1M_CONTEXT is capped at 200,000: 83 %, floor 23 %, the 60 % alert comes after" text "the alert threshold (60 %" "about 83 %" "as low as about 23 %" "below 23" "a 200000-token model window (CLAUDE_CODE_DISABLE_1M_CONTEXT)"
+if grep -qF "only the first alert" <<< "$OUT"; then bad "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT and a 400,000 window: the 60 % alert is not said to come first" "$OUT"; else ok "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT and a 400,000 window: the 60 % alert is not said to come first"; fi
+RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT=1); run "$(sst)" --session-start
+says "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT, nothing else: the model's 200,000 window, floor 23 %" text "the alert threshold (60 %" "about 83 %" "as low as about 23 %" "an assumed 200000-token auto-compact window"
+RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT=0 CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000); run "$(sst)" --session-start
+says "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT=0 keeps the 1M model: a 400,000 window, 91 % and 61 %" text "the last call (70 %)" "about 91 %" "as low as about 61 %"
+# false, in any case, keeps it too (CR-500-07): with the alert at 50 and the
+# last call at 60, under the floor 61, nothing is said; read as set, the
+# window would be capped at 200,000 and the floor fall to 23.
+for v in false FaLsE; do
+  RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT="$v" CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 IAENG_CTX_ALERT_PCT=50); run "$(sst)" --session-start
+  silent "SessionStart, CLAUDE_CODE_DISABLE_1M_CONTEXT=$v keeps the 1M model: a 400,000 window, floor 61, alert 50 and last call 60 before it"
+done
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000); run "$(sst)" --session-start
-says "SessionStart, a 400,000-token window: median 40 %, floor 28 %, the 60 % alert comes after" text "the alert threshold (60 %" "about 40 %" "as low as about 28 %" "CLAUDE_CODE_AUTO_COMPACT_WINDOW" "below 28"
+says "SessionStart, a 400,000-token window: median 91 %, floor 61 %, the last call at 70 comes after" text "the last call (70 %)" "about 91 % at the median" "as low as about 61 % of the auto-compact window" "a 400000-token auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW)" "only the first alert, at 60 %"
+if grep -qF "the alert threshold (60 %" <<< "$OUT"; then bad "SessionStart, a 400,000-token window: the 60 % alert comes before the floor 61" "$OUT"; else ok "SessionStart, a 400,000-token window: the 60 % alert comes before the floor 61"; fi
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400k); run "$(sst)" --session-start
-says "SessionStart, a 400k window: the same 40 % and 28 %" text "about 40 %" "about 28 %"
-RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 IAENG_CTX_ALERT_PCT=15); run "$(sst)" --session-start
-silent "SessionStart, a 400,000 window (floor 28), alert 15 and last call 25: both come before it"
-RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 IAENG_CTX_ALERT_PCT=20); run "$(sst)" --session-start
-says "SessionStart, a 400,000 window, alert 20: the last call at 30 passes the floor 28" text "the last call (30 %)" "only the first alert, at 20 %"
+says "SessionStart, a 400k window: the same 91 % and 61 %" text "about 91 %" "about 61 %"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 IAENG_CTX_ALERT_PCT=50); run "$(sst)" --session-start
+silent "SessionStart, a 400,000 window (floor 61), alert 50 and last call 60: both come before it"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 IAENG_CTX_ALERT_PCT=51); run "$(sst)" --session-start
+says "SessionStart, a 400,000 window, alert 51: the last call at 61 is at the floor 61" text "the last call (61 %)" "only the first alert, at 51 %"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 IAENG_CTX_ALERT_PCT=61); run "$(sst)" --session-start
+says "SessionStart, a 400,000 window, alert 61: at the floor 61" text "the alert threshold (61 %" "below 61"
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000); run "$(sst)" --session-start
-says "SessionStart, an 800,000 window (floor 68): the alert at 60 comes first, the last call at 70 does not" text "the last call (70 %)" "about 80 %" "as low as about 68 %" "only the first alert, at 60 %"
+silent "SessionStart, an 800,000 window (floor 80): the alert at 60 and the last call at 70 come first"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000 IAENG_CTX_ALERT_PCT=75); run "$(sst)" --session-start
+says "SessionStart, an 800,000 window, alert 75: the last call at 85 passes the floor 80" text "the last call (85 %)" "about 95 %" "as low as about 80 %" "only the first alert, at 75 %" "suggest an IAENG_CTX_ALERT_PCT of at most 69, which puts the last call, the alert + 10, below 80"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000); run "$(sst)" --session-start
+says "SessionStart, a 200,000 window: median 83 %, floor 23 %, the 60 % alert comes after" text "the alert threshold (60 %" "about 83 % of the auto-compact window" "as low as about 23 %" "below 23"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000); run "$(sst)" --session-start
+says "SessionStart, a 100,000 window: median 67 %, no threshold is sure to come first" text "the alert threshold (60 %" "about 67 %" "as low as about 1 %" "a larger auto-compact window"
+if grep -qF "below 1 " <<< "$OUT"; then bad "SessionStart, a 100,000 window: no threshold below 1 % is suggested" "$OUT"; else ok "SessionStart, a 100,000 window: no threshold below 1 % is suggested"; fi
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=50000); run "$(sst)" --session-start
+says "SessionStart, a 50,000 window is read as the 100,000 minimum" text "about 67 %" "a 100000-token auto-compact window"
 RUN_ENV=(CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50); run "$(sst)" --session-start
-says "SessionStart, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50 on the default window: median 48 %, floor 36 %" text "about 48 %" "as low as about 36 %" "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+says "SessionStart, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50 with no window set, so the model's 1,000,000: median 50 %, floor 38 %" text "about 50 %" "as low as about 38 %" "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (50 %)" "a 1000000-token auto-compact window (the model's"
+RUN_ENV=(CLAUDE_CODE_DISABLE_1M_CONTEXT=1 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50); run "$(sst)" --session-start
+says "SessionStart, override 50 under CLAUDE_CODE_DISABLE_1M_CONTEXT: the model's 200,000, median 50 %, floor under 1 % said as 1 %" text "about 50 %" "as low as about 1 %" "a 200000-token auto-compact window (the model's" "a larger auto-compact window"
+RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50); run "$(sst)" --session-start
+says "SessionStart, override 50 on a 400,000 window: median 50 %, floor 20 %" text "about 50 %" "as low as about 20 %"
+RUN_ENV=(CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=99 IAENG_CTX_ALERT_PCT=84); run "$(sst)" --session-start
+says "SessionStart, override 99 stops at the default point: median 96 %, floor 84 %" text "about 96 %" "as low as about 84 %"
+# An override outside 1 to 100 is not read (CR-500-07; env-vars.md: a
+# percentage from 1 to 100): the estimate is the one with nothing set, the
+# 'auto' window and its 70 % last call. Read, 0 would put the compaction at
+# 0 % and say the alert line; 101 or 150 would make the window the model's,
+# floor 84, and say nothing.
+for v in 0 000 101 150; do
+  RUN_ENV=(CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="$v"); run "$(sst)" --session-start
+  says "SessionStart, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$v is not read: the 'auto' estimate, floor 61" text "the last call (70 %)" "as low as about 61 %" "an assumed 400000-token auto-compact window"
+  if grep -qF "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (" <<< "$OUT"; then bad "SessionStart, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$v is not named as read" "$OUT"; else ok "SessionStart, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=$v is not named as read"; fi
+done
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 DISABLE_AUTO_COMPACT=1); run "$(sst)" --session-start
 silent "SessionStart, DISABLE_AUTO_COMPACT=1: no auto-compaction, no warning"
 RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000 DISABLE_COMPACT=1); run "$(sst)" --session-start
@@ -521,18 +608,166 @@ RUN_ENV=(IAENG_CONTEXT_HOOKS=off IAENG_CTX_ALERT_PCT=99); run "$(sst)" --session
 silent "SessionStart, switched off"
 RUN_ENV=()
 
+# The last-call line, said once per setting (CR-500-08, the Director's
+# decision of 29 December 2026): --said names the memory, which holds the
+# last line said. The first start says it, the next does not, a changed
+# setting says it again; the alert line and the IAENG_CTX_ALERT_PCT line are
+# said every time. A memory that is not an absolute path, or is a link, is
+# not read; in a directory others could write, none is written.
+SC="$T/said-cache"
+SAIDF="$SC/ctx-p"
+once() { run "$(sst)" --session-start --said "${1:-$SAIDF}"; }
+rm -rf "$SC"
+once
+says "said once: the first start says the last-call line" text "the last call (70 %)"
+if [ -f "$SAIDF" ] && [ "$(cat "$SAIDF")" = "$OUT" ]; then ok "said once: the memory is made, holding the line said"; else bad "said once: the memory is made, holding the line said" "$(ls -la "$SC" 2>&1)"; fi
+if [ "$(ls -A "$SC" 2>/dev/null)" = "ctx-p" ]; then ok "said once: ... and no other file is left there"; else bad "said once: ... and no other file is left there" "$(ls -la "$SC" 2>&1)"; fi
+if mode_kept; then
+  if [ -n "$(find "$SC" -maxdepth 0 -perm 700 2>/dev/null)" ] && [ -n "$(find "$SAIDF" -perm 600 2>/dev/null)" ]; then ok "said once: its directory is made at 700, the memory at 600"; else bad "said once: its directory is made at 700, the memory at 600" "$(ls -ld "$SC" "$SAIDF" 2>&1)"; fi
+fi
+once
+silent "said once: the second start, nothing changed"
+RUN_ENV=(IAENG_CTX_ALERT_PCT=55); once
+says "said once: the alert changed to 55, the line is said again" text "the last call (65 %)"
+once
+silent "said once: alert 55, the next start"
+RUN_ENV=(); once
+says "said once: back to nothing set, said again (only the last line said is kept)" text "the last call (70 %)"
+RUN_ENV=("$W1M"); once
+silent "said once: a 1,000,000 window has nothing to say"
+RUN_ENV=(); once
+silent "said once: ... and leaves the memory as it was"
+for i in 1 2; do
+  RUN_ENV=(CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000); once
+  says "said once: the alert line is said at every start ($i)" text "the alert threshold (60 %"
+done
+for i in 1 2; do
+  RUN_ENV=(IAENG_CTX_ALERT_PCT=abc); once
+  says "said once: the IAENG_CTX_ALERT_PCT line is said at every start ($i)" text "is not a whole number from 1 to 100"
+  if grep -qF "the last call (" <<< "$OUT"; then bad "said once: ... and the last-call line, already said, is not ($i)" "$OUT"; else ok "said once: ... and the last-call line, already said, is not ($i)"; fi
+done
+RUN_ENV=()
+for i in 1 2; do
+  run "$(sst)" --session-start
+  says "said once: without --said, the line is said at every start ($i)" text "the last call (70 %)"
+done
+OLDPWD_KEPT="$PWD"
+cd "$T" || exit 2
+for i in 1 2; do
+  once said-rel/ctx-p
+  says "said once: a relative --said is not used, the line is said at every start ($i)" text "the last call (70 %)"
+done
+cd "$OLDPWD_KEPT" || exit 2
+if [ ! -e "$T/said-rel" ]; then ok "said once: ... and nothing is written there"; else bad "said once: ... and nothing is written there" "$(ls -la "$T/said-rel" 2>&1)"; fi
+# Files named ctx-* not rewritten for 30 days are removed when one is
+# written; other files are left.
+rm -rf "$SC"; mkdir -p "$SC"; chmod 700 "$SC"
+: > "$SC/ctx-old"; : > "$SC/said-old"
+if touch -d '40 days ago' "$SC/ctx-old" "$SC/said-old" 2>/dev/null; then
+  once
+  if [ ! -e "$SC/ctx-old" ] && [ -e "$SC/said-old" ] && [ -f "$SAIDF" ]; then ok "said once: a ctx-* memory older than 30 days is removed when one is written, other files are left"; else bad "said once: a ctx-* memory older than 30 days is removed when one is written, other files are left" "$(ls -la "$SC" 2>&1)"; fi
+else
+  na "said once: a ctx-* memory older than 30 days is removed" "touch -d is not available here"
+fi
+# The removal stays within the cache entry (CR-500-11): it runs only when
+# the memory is named ctx-* as session-start.sh names it, only at the top of
+# its directory, and only on regular files. Each case is a guard that, taken
+# away, removes the file it keeps.
+rm -rf "$SC"; mkdir -p "$SC/sub"; chmod 700 "$SC"
+: > "$SC/ctx-old"; : > "$SC/sub/ctx-old"
+if touch -d '40 days ago' "$SC/ctx-old" "$SC/sub/ctx-old" 2>/dev/null; then
+  once "$SC/said-p"
+  if [ -e "$SC/ctx-old" ] && [ -f "$SC/said-p" ]; then ok "said once: a memory not named ctx-* removes no ctx-* file beside it"; else bad "said once: a memory not named ctx-* removes no ctx-* file beside it" "$(ls -la "$SC" 2>&1)"; fi
+  rm -f "$SC/said-p"
+  once
+  if [ ! -e "$SC/ctx-old" ] && [ -e "$SC/sub/ctx-old" ] && [ -f "$SAIDF" ]; then ok "said once: an old ctx-* file in a subdirectory is left"; else bad "said once: an old ctx-* file in a subdirectory is left" "$(ls -laR "$SC" 2>&1)"; fi
+else
+  na "said once: the removal stays at the top of its directory, for a ctx-* memory" "touch -d is not available here"
+fi
+if can_link; then
+  rm -rf "$SC"; mkdir -p "$SC"; chmod 700 "$SC"
+  : > "$T/said-ltarget"
+  MSYS=winsymlinks:sys ln -s "$T/said-ltarget" "$SC/ctx-link"
+  if touch -h -d '40 days ago' "$SC/ctx-link" 2>/dev/null && [ -n "$(find "$SC/ctx-link" -mtime +30 2>/dev/null)" ]; then
+    once
+    if [ -L "$SC/ctx-link" ] && [ -e "$T/said-ltarget" ] && [ -f "$SAIDF" ]; then ok "said once: an old ctx-* link is left, and its target"; else bad "said once: an old ctx-* link is left, and its target" "$(ls -la "$SC" "$T/said-ltarget" 2>&1)"; fi
+  else
+    na "said once: an old ctx-* link is left" "a link's own time cannot be set here"
+  fi
+  rm -f "$SC/ctx-link" "$T/said-ltarget"
+else
+  na "said once: an old ctx-* link is left" "no symbolic links here"
+fi
+# Without lib.sh to tell who else can write the directory, nothing is
+# written: the line is said at every start (CR-500-10).
+rm -rf "$SC" "$T/nolib"; mkdir -p "$SC" "$T/nolib"; chmod 700 "$SC"
+cp "$AL" "$HOOKS/context-thresholds.sh" "$T/nolib/"
+AL_NOLIB_KEPT="$AL"; AL="$T/nolib/context-alert.sh"
+RUN_ENV=()
+for i in 1 2; do
+  once
+  says "said once: with no lib.sh beside the hook, the line is said at every start ($i)" text "the last call (70 %)"
+done
+AL="$AL_NOLIB_KEPT"
+if [ ! -e "$SAIDF" ]; then ok "said once: ... and no memory is written"; else bad "said once: ... and no memory is written" "$(ls -la "$SC" 2>&1)"; fi
+rm -rf "$T/nolib"
+# Something other than a regular file at the memory's path (a directory)
+# is not written: the line is said at every start, and no new file is left
+# in it or beside it (CR-500-12).
+rm -rf "$SC"; mkdir -p "$SAIDF"; chmod 700 "$SC"
+for i in 1 2; do
+  once
+  says "said once: a directory at the memory's path, the line is said at every start ($i)" text "the last call (70 %)"
+done
+if [ -z "$(ls -A "$SAIDF" 2>/dev/null)" ] && [ "$(ls -A "$SC" 2>/dev/null)" = "ctx-p" ]; then ok "said once: ... and no file is left in it or beside it"; else bad "said once: ... and no file is left in it or beside it" "$(ls -laR "$SC" 2>&1)"; fi
+# A memory that holds the line, but a link, is not read and not written
+# through: the line is said at every start, and the link's target is left.
+if can_link; then
+  rm -rf "$SC"; mkdir -p "$SC"; chmod 700 "$SC"
+  RUN_ENV=(); once "$T/said-target"
+  rm -f "$SAIDF"
+  cp "$T/said-target" "$T/said-target.kept"
+  MSYS=winsymlinks:sys ln -s "$T/said-target" "$SAIDF"
+  for i in 1 2; do
+    once
+    says "said once: a memory that is a link is not read ($i)" text "the last call (70 %)"
+  done
+  if [ -L "$SAIDF" ] && cmp -s "$T/said-target" "$T/said-target.kept"; then ok "said once: ... nor written through"; else bad "said once: ... nor written through" "$(ls -la "$SC" 2>&1)"; fi
+  rm -f "$SAIDF" "$T/said-target" "$T/said-target.kept"
+else
+  na "said once: a memory that is a link is not read" "no symbolic links here"
+fi
+# In a directory others could write, nothing is written: the line is said
+# at every start. The memory is only compared, never printed, so one the
+# user owns is read whoever else could write it: the worst it can do is
+# keep the line unsaid.
+if mode_kept; then
+  rm -rf "$SC"; mkdir -p "$SC"; chmod 770 "$SC"
+  RUN_ENV=()
+  for i in 1 2; do
+    once
+    says "said once: in a directory others could write, the line is said at every start ($i)" text "the last call (70 %)"
+  done
+  if [ -z "$(ls -A "$SC" 2>/dev/null)" ]; then ok "said once: ... and nothing is written there"; else bad "said once: ... and nothing is written there" "$(ls -la "$SC" 2>&1)"; fi
+  chmod 700 "$SC"
+else
+  na "said once: in a directory others could write, nothing is written" "write bits are not kept on this platform"
+fi
+rm -rf "$SC"
+
 # session-start.sh runs it and prints its line among its own; silent when
 # there is nothing to warn about.
 ss_with() {
   env -u IAENG_CONTEXT_HOOKS -u IAENG_CTX_ALERT_PCT -u IAENG_CTX_LAST_CALL_PCT -u IAENG_FRAMEWORK \
-    -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE -u DISABLE_AUTO_COMPACT -u DISABLE_COMPACT \
+    -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE -u CLAUDE_CODE_DISABLE_1M_CONTEXT \
+    -u DISABLE_AUTO_COMPACT -u DISABLE_COMPACT \
     CLAUDE_PROJECT_DIR="$PROJ" "$@" bash "$HOOKS/session-start.sh" < /dev/null > "$T/out" 2> "$T/err"
   RC=$?; OUT="$(cat "$T/out")"
 }
-ss_with CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000
-if [ "$RC" -eq 0 ] && grep -qF "the alert threshold (60 %, IAENG_CTX_ALERT_PCT) is at or above" <<< "$OUT"; then ok "session-start.sh prints the warning (a 400,000 window)"; else bad "session-start.sh prints the warning (a 400,000 window)" "rc=$RC $(head -c 400 <<< "$OUT")"; fi
-ss_with IAENG_CTX_ALERT_PCT=60
-if [ "$RC" -eq 0 ] && ! grep -qF "IA Engineering context" <<< "$OUT" && grep -qF "Rules enforced by hooks" <<< "$OUT"; then ok "session-start.sh says nothing of the alert when nothing is wrong"; else bad "session-start.sh says nothing of the alert when nothing is wrong" "rc=$RC"; fi
+ss_with CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000
+if [ "$RC" -eq 0 ] && grep -qF "the alert threshold (60 %, IAENG_CTX_ALERT_PCT) is at or above" <<< "$OUT"; then ok "session-start.sh prints the warning (a 200,000 window)"; else bad "session-start.sh prints the warning (a 200,000 window)" "rc=$RC $(head -c 400 <<< "$OUT")"; fi
+ss_with CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000
+if [ "$RC" -eq 0 ] && ! grep -qF "IA Engineering context" <<< "$OUT" && grep -qF "Rules enforced by hooks" <<< "$OUT"; then ok "session-start.sh says nothing of the alert when nothing is wrong (a 1,000,000 window)"; else bad "session-start.sh says nothing of the alert when nothing is wrong (a 1,000,000 window)" "rc=$RC"; fi
 
 # =============================================================================
 echo "== context-alert.sh — no jq"
