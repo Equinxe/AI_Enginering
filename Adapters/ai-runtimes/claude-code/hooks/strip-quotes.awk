@@ -183,15 +183,15 @@ function is_value_context(w) {
 # back over a word, or splitting the text before it, every time a quote or a
 # substitution followed one. So out is read once, and what was read is kept:
 #
-# - LWL is the length of out already read, LWW the last word in it, and LWC,
-#   LWD and LWV its command, decode and value contexts, judged once, when the
-#   word is found.
+# - LWL is the length of out already read, the last word in it is kept as a
+#   summary (lw_add, below), and LWC, LWD and LWV are its command, decode
+#   and value contexts, judged on that summary each time the word grows.
 # - A call reads only the bytes added since, from their end: back over the
 #   whitespace that ends them, then back over the word before it. A word that
 #   begins in them is the new last word. One that reaches back to the text
 #   read before goes on from the word that text ended in, when it ended in
-#   one, and its new bytes are added to LWW. Bytes that are all whitespace
-#   leave the word and its contexts as they were.
+#   one, and its new bytes are added to its summary. Bytes that are all
+#   whitespace leave the word and its contexts as they were.
 # - A line break that lex() read outside quotes ends the command before it,
 #   so a quote or a substitution after it has no word before it: when out
 #   holds a line break after the word and lex() noted such a line break since
@@ -225,11 +225,11 @@ function is_value_context(w) {
 # substitution the third reading mutes saves it with out and clears it
 # (kept_save: open_dq_sub, and the $( and backtick of lex()), and the close
 # that gives out back gives it back (kept_restore: close_sub, and the
-# backtick's close). Each byte of out is then read once, and each word judged
-# once, so the work grows linearly with the length of the command, however
-# long its words. One shape is still read again: a word that goes on past a
-# quote glued into it is judged again at each such quote, so its cost grows
-# with the square of its length, as it did before WU-IAENG-450.
+# backtick's close). Each byte of out is then read once, and each word
+# judged on what was added to it, so the work grows linearly with the length
+# of the command, however long its words, and however many quotes are glued
+# into one (#523, where a word that went on past such quotes was judged
+# again whole at each of them, at a cost that grew with its square).
 function last_word(   L, j, e) {
   L = length(out)
   j = L
@@ -237,37 +237,80 @@ function last_word(   L, j, e) {
   e = j
   if (j > LWL) {
     while (j > LWL && !index(" \t\n", substr(out, j, 1))) j--
-    if (j == LWL && substr(out, LWL, 1) ~ /[^ \t\n]/) LWW = LWW substr(out, j + 1, e - j)
-    else LWW = substr(out, j + 1, e - j)
-    LWC = is_command_context(LWW)
-    LWD = is_decode_context(LWW)
-    LWV = is_value_context(LWW)
+    if (!(j == LWL && substr(out, LWL, 1) ~ /[^ \t\n]/)) lw_clear()
+    lw_add(substr(out, j + 1, e - j))
+    lw_judge()
   }
   if (index(substr(out, e + 1, L - e), "\n")) {
     LWV = 0
-    if (NLP) { LWW = ""; LWC = 0; LWD = 0 }
+    if (NLP) { lw_clear(); LWC = 0; LWD = 0 }
   }
   LWL = L; NLP = 0
-  return LWW
+}
+# THE WORD IS KEPT AS A SUMMARY (#523), updated from the bytes each call adds
+# to it, so a word that goes on past many quotes glued into it is never read
+# again. Every exact match of the contexts is shorter than 16 bytes and their
+# prefix tests compare at most 6, so LWH, the word's first 16 bytes, is the
+# word itself whenever one of them can hold, and the is_* functions judge it
+# (LWN is its length). A longer word is judged on the rest: ^-[A-Za-z]*c$ is
+# LWB (the word is a - and letters) and LWE (its last byte), and the suffix
+# tests read only the tail after the word's last / \ or -, which neither
+# printf nor stash(.letters) holds: the byte before it (LTP, empty when the
+# word has none), its length (LTN), its first 6 bytes (LTH), and whether
+# every byte past them is a letter (LTL).
+function lw_clear() {
+  LWN = 0; LWH = ""; LWB = 0; LWE = ""; LTP = ""; LTN = 0; LTH = ""; LTL = 1
+}
+function lw_tail(r,   p) {
+  if (r == "") return
+  p = LTN >= 6 ? r : substr(r, 7 - LTN)
+  if (LTL && p !~ /^[A-Za-z]*$/) LTL = 0
+  if (LTN < 6) LTH = LTH substr(r, 1, 6 - LTN)
+  LTN += length(r)
+}
+function lw_add(s) {
+  LWB = LWN ? (LWB && s ~ /^[A-Za-z]*$/) : (s ~ /^-[A-Za-z]*$/)
+  if (LWN < 16) LWH = LWH substr(s, 1, 16 - LWN)
+  LWN += length(s)
+  LWE = substr(s, length(s), 1)
+  if (match(s, /.*[\/\\-]/)) {
+    LTP = substr(s, RLENGTH, 1); LTN = 0; LTH = ""; LTL = 1
+    lw_tail(substr(s, RLENGTH + 1))
+  } else lw_tail(s)
+}
+function lw_judge() {
+  if (LWN <= 16) {
+    LWC = is_command_context(LWH)
+    LWD = is_decode_context(LWH)
+    LWV = is_value_context(LWH)
+  } else {
+    LWC = (LWB && LWE == "c") || substr(LWH, 1, 6) == "alias."
+    LWD = LTP == "/" && LTN == 6 && LTH == "printf"
+    LWV = ((LTN == 5 && LTH == "stash") || (LTN > 6 && LTH == "stash." && LTL)) ? 1 : 0
+  }
 }
 # Clearing NLP here changes no output: the first bytes a text's first call
 # reads were all read outside quotes, so a line break there is one lex()
 # noted. It keeps the note with the text it was read in, as the word is.
 function kept_clear() {
-  LWL = 0; LWW = ""; LWC = 0; LWD = 0; LWV = 0; NLP = 0
+  LWL = 0; LWC = 0; LWD = 0; LWV = 0; NLP = 0; lw_clear()
 }
 # k is a depth, for a $( or a substitution in double quotes, or "b" and a
 # depth, for a backtick pair outside quotes: one slot for each opening that
 # a close can give back. The note of a line break (NLP) is saved and given
-# back with the word: one read in a muted substitution left out with it.
+# back with the word: one read in a muted substitution left out with it. The
+# word's summary goes with it: its numbers in KN, and each of its texts,
+# which may be empty, in an array of its own.
 function kept_save(k) {
-  KN[k] = LWL " " LWC " " LWD " " LWV " " NLP; KW[k] = LWW
+  KN[k] = LWL " " LWC " " LWD " " LWV " " NLP " " LWN " " LWB " " LTN " " LTL
+  KH[k] = LWH; KE[k] = LWE; KP[k] = LTP; KT[k] = LTH
   kept_clear()
 }
 function kept_restore(k,   f) {
   split(KN[k], f, " ")
   LWL = f[1] + 0; LWC = f[2] + 0; LWD = f[3] + 0; LWV = f[4] + 0; NLP = f[5] + 0
-  LWW = KW[k]
+  LWN = f[6] + 0; LWB = f[7] + 0; LTN = f[8] + 0; LTL = f[9] + 0
+  LWH = KH[k]; LWE = KE[k]; LTP = KP[k]; LTH = KT[k]
 }
 
 # The third reading reads a substitution as empty (close_sub). One that stands
@@ -760,6 +803,16 @@ function lex(s,   n, i) {
           if (found && !tagquoted && bodyend >= bodystart) {
             out = out extract_subs(substr(s, bodystart, bodyend - bodystart + 1))
           }
+          # THE TERMINATOR LINE ENDS THE BODY'S LAST WORD AS A VALUE
+          # (WU-IAENG-488, issue #524). Its line break is not printed, so the
+          # next call of last_word found a word of the body's commands, with
+          # its contexts: after `$(echo --config-env)` in the body, a quoted
+          # command path on the next line was read as the value of
+          # --config-env, and its last component was printed in no reading.
+          # The body's words are read here and the value context cleared, as
+          # a line break after the word clears it; the note of a line break
+          # is kept, as it was.
+          last_word(); LWV = 0; NLP = 1
           # A terminator that never appears means the body ran to the end of
           # the text and this lexer cannot say where the command resumed.
           # Refused rather than guessed.
@@ -909,6 +962,10 @@ function dropped(b, nx,   t) {
 # quoted text before a substitution opened in double quotes is printed before
 # its `$`, as the second reading prints it.
 #
+# With NOV3 set (`awk -v NOV3=1`, WU-IAENG-488), the third reading is not
+# made either: the hook asks for the first two only to tell whether a match
+# comes from a substitution read as empty, and only to choose a reason.
+#
 # Pass 1 sets CHANGED where the second reading would differ and CH3 where only
 # the third would. A record that sets CH3 alone is lexed twice, not three
 # times: its second reading is its first (WU-IAENG-450).
@@ -926,7 +983,7 @@ function dropped(b, nx,   t) {
       if (r2 != r1) { two = r2 expand_braces(r2); ANY2 = 1 }
     }
     three = two
-    if (KEEPQ != 1) {
+    if (KEEPQ != 1 && NOV3 != 1) {
       V3 = 1
       r3 = lex($0)
       V3 = 0

@@ -142,12 +142,17 @@ fi
 # Mode 2 is mode 0 with DROPMARK set: each quoted region the readings drop
 # leaves \016 (strip-quotes.awk, dropped). Only the core.hooksPath rule reads
 # it (the marked view).
+#
+# Mode 3 is mode 0 with NOV3 set: the first two readings only, with no
+# substitution read as empty (WU-IAENG-488). Only the rm rule reads it, to
+# choose its reason (rm_root_by_sub_only).
 LEX_NESTED=0
 run_lexer() {
   local _lx _kq=()
   [ "$2" = 1 ] && _kq=(-v KEEPQ=1)
   [ "$2" = 1 ] || _kq=(-v NESTMARK=$'\a')
   if [ "$2" = 2 ]; then _kq+=(-v DROPMARK=$'\016'); fi
+  if [ "$2" = 3 ]; then _kq+=(-v NOV3=1); fi
   _lx="$(printf '%s\n' "$CMD" | awk ${_kq[@]+"${_kq[@]}"} -v MARK=. -f "$LEXER")" || _lx=""
   case "$_lx" in
     *.) _lx="${_lx%.}" ;;
@@ -492,7 +497,29 @@ READ_OPT="(--(global|system|local|worktree|show-origin|show-scope|includes|no-in
 # A QUOTED GIT PATH (WU-IAENG-440). The lexer reads a quoted command path that
 # holds a space by its last component with a / before it, `/git.exe`, so GXP
 # is GX after an optional /.
-GXP="/?${GX}"
+#
+# AN UNQUOTED PATH TO GIT IS GIT (WU-IAENG-488, issue #530). G reads git by
+# its last path component, so `/usr/bin/git config core.hooksPath x` is
+# refused; the read exemptions read git where it begins a word, so the read
+# `/usr/bin/git config --get core.hooksPath` was refused too. GXP now reads
+# git after directories made of path characters only (GPATH): letters,
+# digits, _ . ~ + : @ and -, each ending in /. No $, quote, backslash, =,
+# brace, glob or parenthesis is one, so a directory the shell would expand
+# is none, and such a read stays refused, as before. The one exception is a
+# leading ~, which the shell expands to a home directory: it is accepted
+# because `~/git` still expands to a path that ends in /git, so the read is
+# still a read.
+#
+# The third reading reads a substitution as empty and joins the text around
+# it (strip-quotes.awk, close_sub), so `a$(true)/git` reads `a/git` there, a
+# path the shell never runs. A command in which a substitution's close, or a
+# quote, backslash or $ after one, is glued to a path character or a / gets
+# no GPATH: GXP is then GX after an optional /, as on develop, and such a
+# read stays refused.
+GPATH='([[:alnum:]_.~+:@-]*/)*'
+GLUED_SUB_RE='(\)|`)["'"'"'\\$]*[[:alnum:]_.~+:@/-]'
+if [[ "$CMD" =~ $GLUED_SUB_RE ]]; then GPATH='/?'; fi
+GXP="${GPATH}${GX}"
 READ_HOOKSPATH="^[[:space:](\`{]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*${S}+)*${GXP}config${S}+(${READ_OPT}${S}+)*(--get(-all|-regexp)?|--list|-l|get|list)${S}+(${READ_OPT}${S}+)*core\.hooksPath"
 # LEGACY POSITIONAL GET (Refs #181). `git config [scope] core.hooksPath` with
 # NOTHING after the key reads the value, as `--get` does. It is exempt on the same
@@ -1062,7 +1089,31 @@ RM_NAME='([^[:space:];&|]*[/\\])?[Rr][Mm](\.[Ee][Xx][Ee])?'
 RM_AT="(^|[[:space:];&|(])${RM_NAME}(${S}+${RMFLAG})*${S}+"
 # A word of the same command that is not `--`.
 RM_NOT_DD='([^[:space:]|;&)-][^[:space:]|;&)]*|-([^[:space:]|;&)-][^[:space:]|;&)]*)?|--[^[:space:]|;&)]+)'
-if check "${RM_AT}(/|\.git)([/*;&|)]|${S}|$)"; then
+# A PATH THAT STARTS WITH A SUBSTITUTION (WU-IAENG-488, issue #521). The third
+# reading reads a substitution as empty, so `rm -rf "$(pwd)"/*` and `rm -rf
+# $(mktemp -d)/*` read `rm -rf /*` there. The shell removes /* too when the
+# substitution prints nothing, so the verdict stands; whether to allow such a
+# removal is a Director decision not yet taken. The reason now says so: when
+# a substitution's close is glued to a / or a .git (RM_GLUED_RE, past any
+# quote) and the first two readings alone (mode 3) do not match, the root or
+# .git comes only from a substitution read as empty, and the reason names
+# it. `rm -rf $(mktemp -d) /` names the root as a word of its own and keeps
+# the reason it had.
+RM_ROOT="${RM_AT}(/|\.git)([/*;&|)]|${S}|$)"
+RM_GLUED_RE='(\)|`)["'"'"'\\$]*(/|\.git)'
+rm_root_by_sub_only() {
+  local _rm2
+  [[ "$CMD" =~ $RM_GLUED_RE ]] || return 1
+  run_lexer _rm2 3
+  ascii_map _rm2
+  split_into $'\n' "$_rm2"
+  ! rx_any 0 "$RM_ROOT" ${SPLIT[@]+"${SPLIT[@]}"}
+}
+if check "$RM_ROOT"; then
+  if rm_root_by_sub_only; then
+    iaeng_block "removal whose path starts with a command substitution, which leaves the filesystem root or the repository metadata (.git) as the path when the substitution prints nothing" \
+      "Standards/RISK_STANDARD.md, operational catalog (Critical). Check the output first and remove a variable: d=\"\$(mktemp -d)\" && [ -n \"\$d\" ] && rm -rf \"\$d\"/*"
+  fi
   if check "(^|[[:space:];&|(])${RM_NAME}(${S}+${RMFLAG})*${S}+${RMREC}(${S}+${RMFLAG})*${S}+(/|\.git)([/*;&|)]|${S}|$)" \
      || check "${RM_AT}(/|\.git)([/*][^[:space:]|;&)]*)?(${S}+${RM_NOT_DD})*${S}+${RMREC}([[:space:];&|)]|$)"; then
     iaeng_block "recursive removal of the repository metadata or the filesystem root" \

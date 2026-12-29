@@ -1015,6 +1015,32 @@ block	git-stash "-m a b" list	git stash sets work aside
 block	git -C "a b" stash "x y" list	git stash sets work aside
 allow	git stash list "--format=%gd %s"
 allow	git stash show "stash@{1}"
+# A word of more than 16 bytes is judged by a summary, not by the whole word
+# (issue #523, WU-IAENG-488): a long -…c flag is a command context, a long
+# path ending in /printf a decode context, a long path ending in /git-stash a
+# value context. Each block row is allowed if its term is dropped. Each of
+# the first five allow rows is refused if one precision term is loosened: the
+# flag's letters test in a later piece (two rows) or in the first piece, the /
+# before printf, and the letters test on a stash. tail, which a config read
+# after -C observes. The last two allow rows are near misses: xprintf is no
+# printf tail, and the stash.ex1 tail, cleared by the stash. letters test, is
+# also outside the stash rule's extension list.
+block	bash -xvxvxvxvxvxvxvxvxc 'git push --force'	force-push or mirror-push
+block	bash -xvxvxvxvxvxvxvx"v"c 'git push --force'	force-push or mirror-push
+block	sh -xvxvxvxvxvxvxvxvxvxvxvc "git commit --no-verify"	--no-verify disables
+block	git push "$(/usr/local/opt/coreutils/printf '\x2d\x2dforce')"	force-push or mirror-push
+block	git push $(/usr/local/opt/coreutils/printf '\055\055force')	force-push or mirror-push
+block	git push $(/usr/local/bin/printf '\x2d\x2dforce')	force-push or mirror-push
+block	/usr/lib/git-core/git-stash "-m a b" list	git stash sets work aside
+block	/usr/lib/git-core/git-stash.exe "-m a b" list	git stash sets work aside
+block	C:/Program/Git/mingw64/libexec/git-core/git-stash.exe '-m a b' list	git stash sets work aside
+allow	bash -xvxvxvxvxvxvxvx'1'c 'git push --force'
+allow	bash -xvxvxvxvxvxvxvx"1"c 'git push --force'
+allow	bash -xvxvxvxvxvxvxvxv1c 'git push --force'
+allow	git push $(a-long-wrapper-name-printf '\x2d\x2dforce')
+allow	git -C /usr/local/share/x/stash.x1 "a b" config --get core.hooksPath
+allow	git push $(/usr/local/opt/coreutils/xprintf '\x2d\x2dforce')
+allow	/usr/lib/git-core/git-stash.ex1 "-m a b" list
 block	git.cmd push --force	force-push or mirror-push
 block	git.com push --force	force-push or mirror-push
 block	GIT.CMD reset --hard	git reset --hard discards
@@ -1157,9 +1183,21 @@ block	gh api -f "$K[]=x" repos/o/r/issues	a label built from a variable or a sub
 block	printf "$(true)" 'git push \x2d\x2dforce' | sh	force-push or mirror-push
 block	printf "$(true)" 'git push origin \x2bmain' | bash	a + prefix on a push refspec
 block	printf `true` 'git push \x2d\x2dforce' | sh	force-push or mirror-push
-# Known over-refusal, pinned: the third reading reads a substitution as empty,
-# so a removal whose path starts with one reads as a removal of the root.
-block	rm -rf "$(pwd)"/*	recursive removal
+# Pinned: the third reading reads a substitution as empty, so a removal whose
+# path starts with one reads as a removal of the root, which the shell runs
+# when the substitution prints nothing. The verdict stands until the Director
+# decides; the reason names the substitution (issue #521, WU-IAENG-488). A
+# root named as its own word right after the substitution keeps the root
+# reason.
+block	rm -rf "$(pwd)"/*	removal whose path starts with a command substitution
+block	rm -rf "$(pwd)/"*	removal whose path starts with a command substitution
+block	rm -rf $(mktemp -d)/*	removal whose path starts with a command substitution
+block	bash -c "rm -rf $(mktemp -d)/*"	removal whose path starts with a command substitution
+block	rm -rf `mktemp -d`/*	removal whose path starts with a command substitution
+block	rm -rf $(true).git	removal whose path starts with a command substitution
+block	rm -rf $(mktemp -d) /	recursive removal of the repository metadata or the filesystem root
+allow	rm -rf "$(git rev-parse --show-toplevel)"/dist/*
+allow	rm -rf $(mktemp -d)
 # --- False positives (WU-IAENG-455) ---------------------------------------------
 # A keyword read of core.hooksPath in another command's arguments, by $( ), a
 # backtick or printf, is a read (issue #272). Every allow row below was
@@ -1189,10 +1227,23 @@ block	echo $(git config --get core.hooksPath; git config core.hooksPath x)	setti
 block	env $(git config --get core.hooksPath) git config core.hooksPath x	setting core.hooksPath disables
 block	echo $(git -c core.hooksPath=/dev/null config --get core.hooksPath)	setting core.hooksPath disables
 block	echo `git config core.hooksPath`	setting core.hooksPath disables
-# Known over-refusal, pinned: a read is removed only where git begins a word,
-# as the anchored exemption reads it, so a read by an unquoted path to git is
-# refused, as on develop.
-block	echo $(/usr/bin/git config --get core.hooksPath)	setting core.hooksPath disables
+# A read by an unquoted path to git is a read: the read exemptions read git
+# after directories of path characters, as G reads it by its last component
+# (issue #530, WU-IAENG-488). Each allow row was refused before. A directory
+# the shell expands, or one glued to a substitution, is no such path, and a
+# write by a path stays refused.
+allow	echo $(/usr/bin/git config --get core.hooksPath)
+allow	/usr/bin/git config --get core.hooksPath
+allow	C:/Git/bin/git.exe config --local --get core.hooksPath
+allow	/usr/bin/git config core.hooksPath
+block	$X/git config --get core.hooksPath	setting core.hooksPath disables
+block	a$(true)/git config --get core.hooksPath	setting core.hooksPath disables
+block	/usr$(true)/bin/git config --get core.hooksPath	setting core.hooksPath disables
+block	a"$(true)"/git config --get core.hooksPath	setting core.hooksPath disables
+block	/usr/bin/git config core.hooksPath /dev/null	setting core.hooksPath disables
+block	echo $(/usr/bin/git config core.hooksPath x)	setting core.hooksPath disables
+block	echo $(/usr/bin/git -c core.hooksPath=/dev/null config --get core.hooksPath)	setting core.hooksPath disables
+block	git config core.hooksPath x/git config --get core.hooksPath	setting core.hooksPath disables
 # git commit-tree -p names a parent, and log -p and show -p print a patch:
 # none is interactive (issue #261). The commit-tree rows were refused on
 # develop. The interactive forms stay refused, a dashed git's included.

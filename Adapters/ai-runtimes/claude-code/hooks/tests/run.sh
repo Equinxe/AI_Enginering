@@ -2745,6 +2745,15 @@ expect_reason "escape-hatch: the word after a line break is judged on its own" \
   "$(mkbash $'true\nbash -c "git push --force"')" "force-push or mirror-push"
 expect_reason "escape-hatch: a heredoc's first line ends a command" \
   "$(mkbash $'cat <<EOF --config-env\nx\nEOF\n"/opt/a=b c/git" push --force')" "force-push or mirror-push"
+# The heredoc's end ends the value context of its body's last word, as a line
+# break does: a quoted path to git or rm on the next line is a command (issue
+# #524, WU-IAENG-488). Each was allowed before.
+expect_reason "escape-hatch: a heredoc's end ends an option in its body (substitution)" \
+  "$(mkbash $'cat <<EOF\n$(echo --config-env)\nEOF\n"/opt/a=b c/git" push --force')" "force-push or mirror-push"
+expect_reason "escape-hatch: a heredoc's end ends an option in its body (backtick)" \
+  "$(mkbash $'cat <<EOF\n`echo --config-env`\nEOF\n"/opt/a=b c/git" commit --no-verify -m x')" "--no-verify disables"
+expect_reason "escape-hatch: a heredoc's end ends an option in its body (removal)" \
+  "$(mkbash $'cat <<EOF\n$(echo --config-env)\nEOF\n"/opt/a=b c/rm" -rf /')" "recursive removal"
 # A line break in a quoted region's text does end the value of an option
 # before it: the shell that runs the text ends the command there, so the
 # region after it is no value of --config-env, and its command path keeps
@@ -2942,6 +2951,16 @@ w450_large "escape-hatch: 256 KB of long words before substitutions is judged wi
   printf '; git push --force'
 } > "$W450_DIR/cmd8"
 w450_large "escape-hatch: 256 KB of long words before quotes, after a substitution, is judged within 30 s, and refused" "$W450_DIR/cmd8"
+# One word that goes on past 65,536 quotes glued into it, after a
+# substitution, 256 KB (#523). The word was judged again whole at each quote:
+# develop's call ran past 60 s on a loaded Windows machine, where the word's
+# kept summary takes 23 s.
+{
+  printf '%s' "echo \$(true) "
+  for ((w450_i = 0; w450_i < 65536; w450_i++)); do printf '%s' 'a"b"'; done
+  printf '; git push --force'
+} > "$W450_DIR/cmd9"
+w450_large "escape-hatch: one word glued past 256 KB of quotes, after a substitution, is judged within 30 s, and refused" "$W450_DIR/cmd9"
 rm -rf "$W450_DIR"
 
 # --- session-start.sh within a budget (WU-IAENG-452) ---------------------------
