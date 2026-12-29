@@ -4176,6 +4176,36 @@ else
   FAILED=$((FAILED + 1)); printf '   FAIL the guard names the offending job\n'
 fi
 
+# Every job declares a permissions block, its own or the workflow's (issue
+# #585, WU-IAENG-499). With none, the token gets the repository's default
+# permissions, which can be write; the installed ci-build-test.yml had none.
+# wfd_guard <file> — print each job without one and return 1, else return 0.
+wfd_guard() {
+  sed -E -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//' "$1" | awk '
+    function flush() {
+      if (job != "" && !jp && !wh) {
+        print "job " job ": declares no permissions block"
+        bad = 1
+      }
+    }
+    /^permissions:/ { wh = 1; next }
+    /^[A-Za-z]/ { injobs = ($0 ~ /^jobs:/); next }
+    injobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+      flush(); job = $1; sub(/:$/, "", job); jp = 0; next
+    }
+    injobs && /^    permissions:/ { jp = 1 }
+    END { flush(); exit bad }
+  '
+}
+for WFP in "$SCRIPTS"/../github-actions/*.yml "$SCRIPTS"/../../.github/workflows/*.yml; do
+  WFP_NAME="${WFP#"$SCRIPTS"/../}"
+  expect 0 "$WFP_NAME: every job declares a permissions block" -- wfd_guard "$WFP"
+done
+# The mutant: ci-build-test.yml without its block, the shape before the fix.
+sed -E '/^    permissions:/,/^      contents:/d' "$SCRIPTS/../github-actions/ci-build-test.yml" > "$WORK/wfp-mut/no-permissions.yml"
+expect 1 "guard rejects the mutant: a job with no permissions block" -- wfd_guard "$WORK/wfp-mut/no-permissions.yml"
+expect_output "job build-test: declares no permissions block"
+
 # ------ installed workflows on an adopter layout (WU-IAENG-466, issue #558) ---
 #
 # The installed CI was red on every Pull Request of an adopting project, and no
@@ -4359,6 +4389,35 @@ else
   [ -n "$VERBOSE" ] && printf '   ok   ... and every path handed to shellcheck is a file that exists\n'
 fi
 
+# 2c. A script with no extension, told by its shell shebang (issue #585,
+#     WU-IAENG-499): only *.sh was listed, so `tools/deploy` was never
+#     checked. A file with no extension that is not shell, a Python script,
+#     a zsh one or a Makefile, is not handed to shellcheck.
+mkdir -p bin
+printf '#!/usr/bin/env bash\necho deploy\n' > tools/deploy
+printf '#!/bin/sh -e\necho run\n' > bin/run
+printf '#!/usr/bin/env -S bash -eu\necho lint\n' > tools/lint
+printf '#!/usr/bin/env python3\nprint("report")\n' > tools/report
+printf '#!/bin/zsh\necho zsh\n' > tools/zshrun
+printf 'all:\n\t@echo all\n' > Makefile
+git add tools/deploy bin/run tools/lint tools/report tools/zshrun Makefile
+git commit -q -m "chore: files with no extension, three of them shell"
+rm -f "$SC_ARGS_466"
+expect 0 "Shellcheck Adapters checks an adopter's script with no extension that opens with a shell shebang" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+LAST_OUTPUT="$(sc_files_466)"
+expect_line "tools/deploy"
+expect_line "bin/run"
+expect_line "tools/lint"
+expect_line "tools/build.sh"
+SC_EXTRA_466="$(grep -xE 'tools/report|tools/zshrun|Makefile|ia-engineering|seed\.txt' <<< "$LAST_OUTPUT")"
+TOTAL=$((TOTAL + 1))
+if [ -z "$SC_EXTRA_466" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   ... and no file that is not shell, nor the submodule entry\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL ... and no file that is not shell, nor the submodule entry\n'
+  printf '%s\n' "$SC_EXTRA_466" | sed 's/^/        | /'
+fi
+
 # 3. The framework's own repository: its Adapters, the extensionless git hooks
 #    included, exactly as before.
 cd "$FW_466" || exit 1
@@ -4376,6 +4435,9 @@ printf '# Agent Conduct\n' > Core/AGENT_CONDUCT.md
 git add -A && git commit -q -m "a framework whose Adapters/ went missing"
 expect 1 "Shellcheck Adapters still refuses a framework repository with no shell file under Adapters/" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
 expect_output "No shell files found under Adapters/"
+# ... and names the marker that made it read this repository as the
+# framework's, so a project that tracks its own copy can tell why (#585).
+expect_output "tracks Core/AI_MANIFEST.md and Core/AGENT_CONDUCT.md, the marker of the framework's own repository"
 
 # 5. Build & Test: its stack step finds the framework once the submodule is
 #    fetched, and fails as every adopter Pull Request did when it is not.
@@ -4951,35 +5013,56 @@ expect_line "| Shellcheck Adapters | required | passed |"
 expect_line "| Inline Suppression (advisory) | advisory | passed |"
 
 report_467 1 "a required check failed: the PR Checks job fails" OUT_PR_SIZE=failure
-expect_output "::error title=PR Size::PR Size FAILED"
-expect_output "::error title=PR Checks::Failed required checks: PR Size"
+# One annotation per failing check (issue #587, WU-IAENG-499): the failed
+# step annotated itself, so here it is a log line, and the one annotation is
+# the summary, which says it is one.
+expect_output_absent "::error title=PR Size::"
+expect_line "PR Size FAILED: its step's log in this job says why"
+expect_output "::error title=PR Checks summary::Failed required checks: PR Size"
+TOTAL=$((TOTAL + 1))
+if [ "$(grep -c '^::' <<< "$LAST_OUTPUT")" -eq 1 ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   ... in exactly one annotation\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL ... in exactly one annotation\n'
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+fi
 LAST_OUTPUT="$(cat "$SUMMARY_467")"
 expect_output "| PR Size | required | FAILED"
 expect_output "**Failed required checks:** PR Size"
 
 report_467 0 "only advisory checks failed: the PR Checks job still passes" OUT_RISK_MAP=failure OUT_REVIEW_RECORDED=failure
-expect_output "::warning title=Risk Map (advisory)::Risk Map (advisory) (advisory, does not fail PR Checks) FAILED"
-expect_output "::warning title=Review Recorded (advisory)::"
+expect_output_absent "::warning title=Risk Map (advisory)::"
+expect_output_absent "::warning title=Review Recorded (advisory)::"
+expect_output "::warning title=PR Checks summary::Advisory checks that found something (they never fail PR Checks): Review Recorded (advisory), Risk Map (advisory)"
+expect_output_absent "::error"
 LAST_OUTPUT="$(cat "$SUMMARY_467")"
 expect_output "| Risk Map (advisory) | advisory | FAILED"
 
+# A step that did not run wrote nothing: its annotation is the report step's.
 report_467 1 "a required check whose step was skipped counts as failed" OUT_WORK_UNIT_EXISTS=skipped
 expect_output "::error title=Work Unit Exists::Work Unit Exists FAILED: its step did not run (outcome: skipped)"
+expect_output "::error title=PR Checks summary::Failed required checks: Work Unit Exists"
 
 report_467 1 "a required check with no outcome at all counts as failed" OUT_EMPLOYEE_TRAILER=
 expect_output "::error title=Employee Trailer::Employee Trailer FAILED: its step did not run (outcome: none)"
 
+report_467 0 "an advisory check whose step was skipped only warns" OUT_INLINE_SUPPRESSION=skipped
+expect_output "::warning title=Inline Suppression (advisory)::Inline Suppression (advisory) (advisory, does not fail PR Checks) FAILED: its step did not run (outcome: skipped)"
+expect_output "::warning title=PR Checks summary::Advisory checks that found something (they never fail PR Checks): Inline Suppression (advisory)"
+
 # Each of the nine, failed alone, from the table: a required one fails the
-# job under its own name, an advisory one only warns.
+# job and is named in the summary error, an advisory one in the summary
+# warning; neither is annotated a second time under its own name.
 for ROW_467 in "${ROWS_467[@]}"; do
   IFS='|' read -r NAME_467 ID_467 KIND_467 <<< "$ROW_467"
   if [ "$KIND_467" = required ]; then
     report_467 1 "$NAME_467 failed: the PR Checks job fails and names it" "OUT_${ID_467^^}=failure"
-    expect_output "::error title=$NAME_467::$NAME_467 FAILED: its step's log in this job says why"
-    expect_output "::error title=PR Checks::Failed required checks: $NAME_467"
+    expect_output_absent "::error title=$NAME_467::"
+    expect_output "::error title=PR Checks summary::Failed required checks: $NAME_467"
   else
     report_467 0 "$NAME_467 failed: the PR Checks job still passes, with a warning" "OUT_${ID_467^^}=failure"
-    expect_output "::warning title=$NAME_467::$NAME_467 (advisory, does not fail PR Checks) FAILED"
+    expect_output_absent "::warning title=$NAME_467::"
+    expect_output "::warning title=PR Checks summary::Advisory checks that found something (they never fail PR Checks): $NAME_467"
   fi
 done
 

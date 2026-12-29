@@ -16,10 +16,12 @@ name: IA Engineering - PR Validation
 # of the six short checks that were required one by one; the script retires
 # those six names in the same write that adds `PR Checks` (RETIRED_CHECKS).
 # The job's last step, `Report the checks, and fail on a required one`, writes
-# the table of every check and its result to the job summary, names each
-# failed check in an annotation (`::error` for a required one, `::warning` for
-# an advisory one), and fails the job when a required check failed or did not
-# run, never because of an advisory one. Nothing is posted through the Checks
+# the table of every check and its result to the job summary, names the failed
+# checks in one summary annotation (`PR Checks summary`: `::error` for the
+# required ones, `::warning` for the advisory ones), annotates a check of its
+# own only when that check's step did not run (a step that failed has annotated
+# itself), and fails the job when a required check failed or did not run,
+# never because of an advisory one. Nothing is posted through the Checks
 # API and no step holds a write permission: GitHub advises against creating
 # check runs with GITHUB_TOKEN (they may attach to another workflow's check
 # suite and stop counting), and a token that writes check runs, in a job that
@@ -66,7 +68,8 @@ name: IA Engineering - PR Validation
 #   - Shellcheck Adapters: the git hooks and scripts we ship must actually be
 #     valid, warning-free shell (Standards/CODE_QUALITY_STANDARD.md applies to
 #     Adapters code exactly as it does to any other code); in an adopting
-#     project, the project's own tracked *.sh
+#     project, the project's own tracked *.sh, and its files with no
+#     extension that open with a shell shebang
 #   - Validate Workflow YAML: every YAML file we ship — workflows and the
 #     issue-template config alike — must at minimum parse. The file list is
 #     derived from git ls-files, not from two hard-coded directories
@@ -77,8 +80,8 @@ name: IA Engineering - PR Validation
 #     body text, because applying one requires write permission on the
 #     repository and pasting a sentence does not
 #   - Review Recorded (advisory), Risk Map (advisory), Inline Suppression
-#     (advisory): see below. An advisory check is named in a warning when it
-#     finds something and never makes the `PR Checks` job fail.
+#     (advisory): see below. An advisory check is named in the summary warning
+#     when it finds something and never makes the `PR Checks` job fail.
 #
 # THE TWO SUITES, Hook Tests and Script Tests, are jobs of their own, because
 # they take minutes and run side by side:
@@ -304,7 +307,10 @@ jobs:
           # the framework is the submodule ia-engineering/, Adapters/ is not
           # at the root, and listing it there found nothing: the zero-match
           # guard made this check red on every adopter Pull Request. There the
-          # files are the project's own tracked *.sh. `git ls-files` does not
+          # files are the project's own tracked *.sh, and its tracked files
+          # with no extension whose first line is a sh, bash, dash or ksh
+          # shebang (issue #585): a script named `deploy` was skipped. The
+          # first line is only read, never run. `git ls-files` does not
           # list the submodule's files, so the framework's shell is graded in
           # the framework's own repository. The job does check the submodule
           # out (submodules: recursive), so -x below can follow a project
@@ -328,16 +334,34 @@ jobs:
               } | sort -u
             )
             if [ "${#SHELL_FILES[@]}" -eq 0 ]; then
-              echo "::error::No shell files found under Adapters/. The listing is derived from git ls-files; zero matches means the layout changed and this check would otherwise pass without examining anything."
+              echo "::error::No shell files found under Adapters/. This repository tracks Core/AI_MANIFEST.md and Core/AGENT_CONDUCT.md, the marker of the framework's own repository, so its shell is listed under Adapters/ and none was found there. Either the framework's layout changed, and this check would otherwise pass without examining anything, or this project tracks its own copy of those two files at its root and is read as the framework: move or rename them."
               exit 1
             fi
           else
             # NUL-delimited: a project's script may have any name, and
             # without -z git quotes one with a non-ASCII byte in it
             # ("d\303\251ployer.sh"), a path shellcheck cannot open.
-            mapfile -d '' -t SHELL_FILES < <(git ls-files -z '*.sh' | sort -z -u)
+            # A name with no dot in its last part has no extension; -f skips
+            # the submodule's own entry, a directory. At most 128 characters
+            # of the first line are read, so a large file with no line break
+            # costs nothing. zsh is not matched: shellcheck does not check it.
+            SHELL_SHEBANG='^#![[:space:]]*([^[:space:]]*/)?(env[[:space:]]+(-[^[:space:]]+[[:space:]]+)*)?(sh|bash|dash|ksh)([[:space:]]|$)'
+            mapfile -d '' -t SHELL_FILES < <(
+              {
+                git ls-files -z '*.sh'
+                git ls-files -z | while IFS= read -r -d '' f; do
+                  case "${f##*/}" in *.*) continue ;; esac
+                  [ -f "$f" ] || continue
+                  first=""
+                  IFS= read -r -n 128 first < "$f" 2>/dev/null || true
+                  if [[ $first =~ $SHELL_SHEBANG ]]; then
+                    printf '%s\0' "$f"
+                  fi
+                done
+              } | sort -z -u
+            )
             if [ "${#SHELL_FILES[@]}" -eq 0 ]; then
-              echo "::notice::This project tracks no *.sh file of its own: nothing to check. The framework's shell is checked in the framework's repository."
+              echo "::notice::This project tracks no shell script of its own (no *.sh, no file without an extension that starts with a shell shebang): nothing to check. The framework's shell is checked in the framework's repository."
               exit 0
             fi
           fi
@@ -500,8 +524,9 @@ jobs:
       # The table of the job. It runs unless the run was cancelled, and a
       # check whose step did not run (an outcome of skipped, cancelled, or none
       # at all) counts as failed. A failed required step has already failed
-      # the job in its own step; this step names it, and fails too. It calls no
-      # API: the job's own result is the required check.
+      # the job in its own step; this step names it in the summary annotation,
+      # and fails too. It calls no API: the job's own result is the required
+      # check.
       - name: Report the checks, and fail on a required one
         if: ${{ !cancelled() }}
         env:
@@ -517,6 +542,7 @@ jobs:
         run: |
           set -uo pipefail
           FAILED_REQUIRED=""
+          FAILED_ADVISORY=""
           {
             echo "### PR Checks"
             echo
@@ -533,9 +559,21 @@ jobs:
             echo "| $name | $kind | $result |" >> "$GITHUB_STEP_SUMMARY"
             if [ "$outcome" = success ]; then
               echo "$name: passed"
+              return 0
+            fi
+            if [ "$kind" = required ]; then
+              FAILED_REQUIRED="${FAILED_REQUIRED:+$FAILED_REQUIRED, }$name"
+            else
+              FAILED_ADVISORY="${FAILED_ADVISORY:+$FAILED_ADVISORY, }$name"
+            fi
+            # One annotation per failing check (issue #587). A step that
+            # failed has annotated itself, so here it is only a log line:
+            # annotating it again showed every failure twice. A step that
+            # did not run wrote nothing, so this is its annotation.
+            if [ "$outcome" = failure ]; then
+              echo "$name $result"
             elif [ "$kind" = required ]; then
               echo "::error title=$name::$name $result"
-              FAILED_REQUIRED="${FAILED_REQUIRED:+$FAILED_REQUIRED, }$name"
             else
               echo "::warning title=$name::$name (advisory, does not fail PR Checks) $result"
             fi
@@ -549,8 +587,12 @@ jobs:
           report "Review Recorded (advisory)" advisory "$OUT_REVIEW_RECORDED"
           report "Risk Map (advisory)" advisory "$OUT_RISK_MAP"
           report "Inline Suppression (advisory)" advisory "$OUT_INLINE_SUPPRESSION"
+          # The summary: one annotation for all the checks, and it says so.
+          if [ -n "$FAILED_ADVISORY" ]; then
+            echo "::warning title=PR Checks summary::Advisory checks that found something (they never fail PR Checks): $FAILED_ADVISORY"
+          fi
           if [ -n "$FAILED_REQUIRED" ]; then
-            echo "::error title=PR Checks::Failed required checks: $FAILED_REQUIRED"
+            echo "::error title=PR Checks summary::Failed required checks: $FAILED_REQUIRED"
             printf '\n**Failed required checks:** %s\n' "$FAILED_REQUIRED" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi

@@ -1,0 +1,14 @@
+### Fixed
+
+- PR Checks annotates each failing check once (#587). Before, a required check that failed showed two identical annotations: one from its own step and one from the report step. Now a step that failed keeps the annotation it wrote itself, and the report step only logs it. A step that did not run wrote nothing, so the report step annotates it. One `PR Checks summary` annotation then names every check that failed: `::error` for the required ones, `::warning` for the advisory ones, which still never fail the job (#587, WU-IAENG-499)
+- In an adopting project, the installed shellcheck step also checks the project's tracked files that have no extension and start with a `sh`, `bash`, `dash` or `ksh` shebang, for example `#!/usr/bin/env bash`, `#!/bin/sh -e` or `#!/usr/bin/env -S bash -eu`. Before, it listed only `*.sh`, so a hook or tool script without an extension was never checked. Files with another interpreter (`python3`, `zsh`), a `Makefile`, the framework's submodule and untracked files are still left out. A project with neither kind of script is told so and passes (#585, WU-IAENG-499)
+- The shellcheck step's "layout changed" error now names the marker it relies on, `Core/AI_MANIFEST.md` and `Core/AGENT_CONDUCT.md` tracked at the root. It also gives the second cause, a project that tracks its own copy of those two files at its root and is therefore read as the framework (#585, WU-IAENG-499)
+
+### Security
+
+- The installed `ci-build-test.yml` job declares `permissions: contents: read`. Before, it declared none, so its token got the repository's default permissions, which can be write. A step a project adds that needs more adds that scope, and only that one. A test in `Adapters/scripts/tests/run.sh` now fails when any job in `Adapters/github-actions/` or `.github/workflows/` has no `permissions:` block and its workflow has none either (#585, WU-IAENG-499)
+
+### Notes
+
+- `pr-validation.yml` changed. On upgrade, copy it again from `Adapters/github-actions/` into the project's `.github/workflows/`, or re-run `install.sh --force` once you have reviewed the diff it shows. It is on the drift check's never-accepted list. `ci-build-test.yml` belongs to the project, and an upgrade never replaces it: a project that installed it before this release adds the two lines `permissions:` and `contents: read` under its `build-test` job by hand (WU-IAENG-499)
+- After the upgrade, the required Shellcheck Adapters check also reads the project's tracked files with no extension that start with a shell shebang, such as `gradlew`, `mvnw`, husky hooks or vendored scripts. One that shellcheck finds fault with turns the check red until it is fixed: the check runs with `--norc`, so a `.shellcheckrc` does not exclude it. A shell script saved with CRLF line endings fails on SC1017 (WU-IAENG-499)
