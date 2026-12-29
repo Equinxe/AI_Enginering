@@ -4280,6 +4280,92 @@ else
   FAILED=$((FAILED + 1)); printf '   FAIL the guard names the offending job\n'
 fi
 
+# Every job declares a permissions block, its own or the workflow's (issue
+# #585, WU-IAENG-499). With none, the token gets the repository's default
+# permissions, which can be write; the installed ci-build-test.yml had none.
+# A block that exists is not yet least privilege (CR-499-02): the guard also
+# refuses write-all and every `<scope>: write`, in a job's block or the
+# workflow's, except the scopes its second argument allows. Jobs are found at
+# whatever indentation the file gives them, not at two spaces only.
+# wfd_guard <file> [allowed write scopes] — print each job without a block and
+# each write grant, and return 1; else return 0.
+wfd_guard() {
+  sed -E -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//' "$1" | awk -v allow=" ${2:-} " -v sq="'" '
+    function flush() {
+      if (job != "" && !jp && !wh) {
+        print "job " job ": declares no permissions block"
+        bad = 1
+      }
+    }
+    function value(line) {
+      sub(/^[^:]*:[[:space:]]*/, "", line)
+      gsub(/["[:space:]]/, "", line); gsub(sq, "", line)
+      return line
+    }
+    function block(where, line) {
+      if (value(line) == "write-all") { print where ": grants write-all"; bad = 1 }
+      pind = n; pwhere = where
+    }
+    function scope(line,   k) {
+      k = line; sub(/^[[:space:]]*/, "", k); sub(/[[:space:]]*:.*/, "", k)
+      if (value(line) == "write" && index(allow, " " k " ") == 0) {
+        print pwhere ": grants " k ": write"; bad = 1
+      }
+    }
+    BEGIN { pind = -1; ji = -1 }
+    /^[[:space:]]*$/ { next }
+    { match($0, /^ */); n = RLENGTH }
+    pind >= 0 && n > pind { scope($0); next }
+    { pind = -1 }
+    /^permissions:/ { wh = 1; block("the workflow", $0); next }
+    n == 0 { injobs = ($0 ~ /^jobs:/); ji = -1; next }
+    injobs && ji < 0 { ji = n }
+    injobs && n == ji && /^ *[A-Za-z0-9_-]+:[[:space:]]*$/ {
+      flush(); job = $1; sub(/:$/, "", job); jp = 0; ci = -1; next
+    }
+    injobs && n > ji && ci < 0 { ci = n }
+    injobs && n == ci && /^ *permissions:/ { jp = 1; block("job " job, $0) }
+    END { flush(); exit bad }
+  '
+}
+for WFP in "$SCRIPTS"/../github-actions/*.yml "$SCRIPTS"/../../.github/workflows/*.yml; do
+  WFP_NAME="${WFP#"$SCRIPTS"/../}"
+  # The one write scope a workflow here may hold: ghcr-publish.yml publishes
+  # the image, on push only, which is what packages: write is for.
+  WFD_ALLOW=""
+  case "$WFP_NAME" in */ghcr-publish.yml) WFD_ALLOW="packages" ;; esac
+  TOTAL=$((TOTAL + 1))
+  if LAST_OUTPUT="$(wfd_guard "$WFP" "$WFD_ALLOW" 2>&1)"; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s: every job declares a permissions block that grants no write\n' "$WFP_NAME"
+  else
+    FAILED=$((FAILED + 1)); printf '   FAIL %s: every job declares a permissions block that grants no write\n' "$WFP_NAME"
+    printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+  fi
+done
+# The mutant: ci-build-test.yml without its block, the shape before the fix.
+CBT_499="$SCRIPTS/../github-actions/ci-build-test.yml"
+sed -E '/^    permissions:/,/^      contents:/d' "$CBT_499" > "$WORK/wfp-mut/no-permissions.yml"
+expect 1 "guard rejects the mutant: a job with no permissions block" -- wfd_guard "$WORK/wfp-mut/no-permissions.yml"
+expect_output "job build-test: declares no permissions block"
+# A block that grants write, in each of its forms (CR-499-02).
+sed -E -e 's/^    permissions:$/    permissions: write-all/' -e '/^      contents: read$/d' "$CBT_499" > "$WORK/wfp-mut/write-all.yml"
+expect 1 "guard rejects the mutant: a job block that is write-all" -- wfd_guard "$WORK/wfp-mut/write-all.yml"
+expect_output "job build-test: grants write-all"
+sed -E 's/^(      contents: )read$/\1write/' "$CBT_499" > "$WORK/wfp-mut/contents-write.yml"
+expect 1 "guard rejects the mutant: a job block with contents: write" -- wfd_guard "$WORK/wfp-mut/contents-write.yml"
+expect_output "job build-test: grants contents: write"
+printf 'permissions:\n  contents: read\n  pull-requests: "write"\n\njobs:\n  a:\n    steps:\n      - run: true\n' > "$WORK/wfp-mut/workflow-write.yml"
+expect 1 "guard rejects the mutant: a workflow block with a write scope" -- wfd_guard "$WORK/wfp-mut/workflow-write.yml"
+expect_output "the workflow: grants pull-requests: write"
+# The allowance is what passes ghcr-publish.yml, and it allows nothing else.
+expect 1 "guard rejects ghcr-publish.yml's packages: write when it is not allowed" -- wfd_guard "$SCRIPTS/../github-actions/ghcr-publish.yml"
+expect_output "the workflow: grants packages: write"
+expect 1 "guard's allowance for packages does not cover contents: write" -- wfd_guard "$WORK/wfp-mut/contents-write.yml" packages
+# A job indented by four spaces is still a job.
+printf 'jobs:\n    a:\n        runs-on: ubuntu-latest\n        steps:\n            - run: true\n' > "$WORK/wfp-mut/four-space.yml"
+expect 1 "guard rejects the mutant: a job indented by four spaces with no permissions block" -- wfd_guard "$WORK/wfp-mut/four-space.yml"
+expect_output "job a: declares no permissions block"
+
 # ------ installed workflows on an adopter layout (WU-IAENG-466, issue #558) ---
 #
 # The installed CI was red on every Pull Request of an adopting project, and no
@@ -4362,10 +4448,31 @@ wf_sub_expect() {
 }
 
 # sc_files_466 — the files the stubbed shellcheck was asked to check, one per
-# line (its options dropped); empty when it was never asked.
+# line; empty when it was never asked. Read as shellcheck reads its arguments:
+# before `--`, one that starts with a dash is an option (-P takes the next),
+# wherever it stands; after `--`, every one is a file (CR-499-01).
 sc_files_466() {
   [ -f "$SC_ARGS_466" ] || return 0
-  grep -vxE -- '--norc|-x|-P|SCRIPTDIR' "$SC_ARGS_466"
+  awk '
+    files { print; next }
+    $0 == "--" { files = 1; next }
+    takes { takes = 0; next }
+    $0 == "-P" { takes = 1; next }
+    /^-/ { next }
+    { print }
+  ' "$SC_ARGS_466"
+}
+
+# sc_opts_466 — the options shellcheck was given beyond the step's own
+# (--norc -x -P SCRIPTDIR); empty when there are none.
+sc_opts_466() {
+  [ -f "$SC_ARGS_466" ] || return 0
+  awk '
+    $0 == "--" { exit }
+    takes { takes = 0; next }
+    $0 == "-P" { takes = 1; next }
+    /^-/ && $0 != "--norc" && $0 != "-x" { print }
+  ' "$SC_ARGS_466"
 }
 
 # The framework, as an adopter imports it: Core/ at its root (what the
@@ -4463,6 +4570,59 @@ else
   [ -n "$VERBOSE" ] && printf '   ok   ... and every path handed to shellcheck is a file that exists\n'
 fi
 
+# 2c. A script with no extension, told by its shell shebang (issue #585,
+#     WU-IAENG-499): only *.sh was listed, so `tools/deploy` was never
+#     checked. A file with no extension that is not shell, a Python script,
+#     a zsh one or a Makefile, is not handed to shellcheck.
+mkdir -p bin
+printf '#!/usr/bin/env bash\necho deploy\n' > tools/deploy
+printf '#!/bin/sh -e\necho run\n' > bin/run
+printf '#!/usr/bin/env -S bash -eu\necho lint\n' > tools/lint
+printf '#!/usr/bin/env python3\nprint("report")\n' > tools/report
+printf '#!/bin/zsh\necho zsh\n' > tools/zshrun
+printf 'all:\n\t@echo all\n' > Makefile
+git add tools/deploy bin/run tools/lint tools/report tools/zshrun Makefile
+git commit -q -m "chore: files with no extension, three of them shell"
+rm -f "$SC_ARGS_466"
+expect 0 "Shellcheck Adapters checks an adopter's script with no extension that opens with a shell shebang" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+LAST_OUTPUT="$(sc_files_466)"
+expect_line "tools/deploy"
+expect_line "bin/run"
+expect_line "tools/lint"
+expect_line "tools/build.sh"
+SC_EXTRA_466="$(grep -xE 'tools/report|tools/zshrun|Makefile|ia-engineering|seed\.txt' <<< "$LAST_OUTPUT")"
+TOTAL=$((TOTAL + 1))
+if [ -z "$SC_EXTRA_466" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   ... and no file that is not shell, nor the submodule entry\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL ... and no file that is not shell, nor the submodule entry\n'
+  printf '%s\n' "$SC_EXTRA_466" | sed 's/^/        | /'
+fi
+
+# 2d. A script whose name is a shellcheck option (CR-499-01). Selected by its
+#     shebang, `-V` reached shellcheck as an option: it prints the version and
+#     exits 0, checking nothing. `-iSC9999` keeps only a code that does not
+#     exist. The PR names its files, so the call ends its options with `--`.
+printf '#!/bin/sh\necho v\n' > ./-V
+printf '#!/bin/sh\necho i\n' > ./-iSC9999
+git add -- -V -iSC9999 && git commit -q -m "chore: scripts named like shellcheck options"
+rm -f "$SC_ARGS_466"
+expect 0 "Shellcheck Adapters checks a script named like a shellcheck option" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+LAST_OUTPUT="$(sc_files_466)"
+expect_line "-V"
+expect_line "-iSC9999"
+expect_line "tools/deploy"
+LAST_OUTPUT="$(sc_opts_466)"
+TOTAL=$((TOTAL + 1))
+if [ -z "$LAST_OUTPUT" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   ... and shellcheck is given no option but --norc -x -P SCRIPTDIR\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL ... and shellcheck is given no option but --norc -x -P SCRIPTDIR\n'
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+fi
+# The cases after this one do not need them.
+git rm -q -- -V -iSC9999 && git commit -q -m "chore: drop the scripts named like options"
+
 # 3. The framework's own repository: its Adapters, the extensionless git hooks
 #    included, exactly as before.
 cd "$FW_466" || exit 1
@@ -4480,6 +4640,9 @@ printf '# Agent Conduct\n' > Core/AGENT_CONDUCT.md
 git add -A && git commit -q -m "a framework whose Adapters/ went missing"
 expect 1 "Shellcheck Adapters still refuses a framework repository with no shell file under Adapters/" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
 expect_output "No shell files found under Adapters/"
+# ... and names the marker that made it read this repository as the
+# framework's, so a project that tracks its own copy can tell why (#585).
+expect_output "tracks Core/AI_MANIFEST.md and Core/AGENT_CONDUCT.md, the marker of the framework's own repository"
 
 # 5. Build & Test: its stack step finds the framework once the submodule is
 #    fetched, and fails as every adopter Pull Request did when it is not.
@@ -5055,35 +5218,56 @@ expect_line "| Shellcheck Adapters | required | passed |"
 expect_line "| Inline Suppression (advisory) | advisory | passed |"
 
 report_467 1 "a required check failed: the PR Checks job fails" OUT_PR_SIZE=failure
-expect_output "::error title=PR Size::PR Size FAILED"
-expect_output "::error title=PR Checks::Failed required checks: PR Size"
+# One annotation per failing check (issue #587, WU-IAENG-499): the failed
+# step annotated itself, so here it is a log line, and the one annotation is
+# the summary, which says it is one.
+expect_output_absent "::error title=PR Size::"
+expect_line "PR Size FAILED: its step's log in this job says why"
+expect_output "::error title=PR Checks summary::Failed required checks: PR Size"
+TOTAL=$((TOTAL + 1))
+if [ "$(grep -c '^::' <<< "$LAST_OUTPUT")" -eq 1 ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   ... in exactly one annotation\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL ... in exactly one annotation\n'
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+fi
 LAST_OUTPUT="$(cat "$SUMMARY_467")"
 expect_output "| PR Size | required | FAILED"
 expect_output "**Failed required checks:** PR Size"
 
 report_467 0 "only advisory checks failed: the PR Checks job still passes" OUT_RISK_MAP=failure OUT_REVIEW_RECORDED=failure
-expect_output "::warning title=Risk Map (advisory)::Risk Map (advisory) (advisory, does not fail PR Checks) FAILED"
-expect_output "::warning title=Review Recorded (advisory)::"
+expect_output_absent "::warning title=Risk Map (advisory)::"
+expect_output_absent "::warning title=Review Recorded (advisory)::"
+expect_output "::warning title=PR Checks summary::Advisory checks that found something (they never fail PR Checks): Review Recorded (advisory), Risk Map (advisory)"
+expect_output_absent "::error"
 LAST_OUTPUT="$(cat "$SUMMARY_467")"
 expect_output "| Risk Map (advisory) | advisory | FAILED"
 
+# A step that did not run wrote nothing: its annotation is the report step's.
 report_467 1 "a required check whose step was skipped counts as failed" OUT_WORK_UNIT_EXISTS=skipped
 expect_output "::error title=Work Unit Exists::Work Unit Exists FAILED: its step did not run (outcome: skipped)"
+expect_output "::error title=PR Checks summary::Failed required checks: Work Unit Exists"
 
 report_467 1 "a required check with no outcome at all counts as failed" OUT_EMPLOYEE_TRAILER=
 expect_output "::error title=Employee Trailer::Employee Trailer FAILED: its step did not run (outcome: none)"
 
+report_467 0 "an advisory check whose step was skipped only warns" OUT_INLINE_SUPPRESSION=skipped
+expect_output "::warning title=Inline Suppression (advisory)::Inline Suppression (advisory) (advisory, does not fail PR Checks) FAILED: its step did not run (outcome: skipped)"
+expect_output "::warning title=PR Checks summary::Advisory checks that found something (they never fail PR Checks): Inline Suppression (advisory)"
+
 # Each of the nine, failed alone, from the table: a required one fails the
-# job under its own name, an advisory one only warns.
+# job and is named in the summary error, an advisory one in the summary
+# warning; neither is annotated a second time under its own name.
 for ROW_467 in "${ROWS_467[@]}"; do
   IFS='|' read -r NAME_467 ID_467 KIND_467 <<< "$ROW_467"
   if [ "$KIND_467" = required ]; then
     report_467 1 "$NAME_467 failed: the PR Checks job fails and names it" "OUT_${ID_467^^}=failure"
-    expect_output "::error title=$NAME_467::$NAME_467 FAILED: its step's log in this job says why"
-    expect_output "::error title=PR Checks::Failed required checks: $NAME_467"
+    expect_output_absent "::error title=$NAME_467::"
+    expect_output "::error title=PR Checks summary::Failed required checks: $NAME_467"
   else
     report_467 0 "$NAME_467 failed: the PR Checks job still passes, with a warning" "OUT_${ID_467^^}=failure"
-    expect_output "::warning title=$NAME_467::$NAME_467 (advisory, does not fail PR Checks) FAILED"
+    expect_output_absent "::warning title=$NAME_467::"
+    expect_output "::warning title=PR Checks summary::Advisory checks that found something (they never fail PR Checks): $NAME_467"
   fi
 done
 
@@ -18534,7 +18718,10 @@ expect_output_absent "not evaluated: "
 
 awk '/^    timeout-minutes: / && !d { d = 1; next } { print }' "$JT481_ROOT/Adapters/github-actions/pr-validation.yml" > "$JT481/pr-validation.yml"
 expect 1 "job_timeout_check: pr-validation.yml with one job's timeout removed is refused" -- bash "$JT481_HARNESS" "$JT481/pr-validation.yml"
-expect_output "pr-validation.yml:163: job checks sets no timeout-minutes"
+# The line of the checks job, read from the file: an edit above the job
+# moves it, and the check must still name the job's own line.
+JT481_CHECKS_LINE="$(grep -n '^  checks:$' "$JT481/pr-validation.yml" | cut -d: -f1)"
+expect_output "pr-validation.yml:${JT481_CHECKS_LINE:-unset}: job checks sets no timeout-minutes"
 
 printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n' > "$JT481/none.yml"
 expect 1 "job_timeout_check: a job with no timeout-minutes is refused" -- bash "$JT481_HARNESS" "$JT481/none.yml"
