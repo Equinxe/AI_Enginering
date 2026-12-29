@@ -657,8 +657,9 @@ DELETE_ON_MERGE="$(sed -n 3p "$TMP_DIR/repo")"
 # pull_request_target. Since 2 December 2026 GitHub blocks that event by
 # default on a public repository unless an Actions event policy allows it;
 # private and internal repositories are not affected (GitHub changelog,
-# 2026-11-02, "pull_request_target blocked by default December 2"). A blocked
-# guard does not run, so it does not fail: a Pull Request that changes a
+# 2026-11-02, "pull_request_target blocked by default December 2", https://
+# blog.github.com/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/).
+# A blocked guard does not run, so it does not fail: a Pull Request that changes a
 # control path merges with no guard at all. This is read only: no policy and
 # no setting is ever written here.
 #
@@ -674,10 +675,14 @@ DELETE_ON_MERGE="$(sed -n 3p "$TMP_DIR/repo")"
 # allowlist, so the policy that allows pull_request_target is scoped to the
 # guard's file alone, or it would block every other event of every other
 # workflow. The guard is established when an active policy names the file
-# exactly, excludes nothing, and every event rule of it allows
-# pull_request_target; and when no active policy that may reach the file (it
-# names it, names a pattern, or names no file at all, and does not exclude it
-# by its exact path) has an event rule without it. How GitHub combines two
+# exactly, excludes nothing, and has at least one event rule, every one of
+# which allows pull_request_target; and when no active policy that may reach
+# the file has an event rule without it. A policy may reach the file unless
+# every entry of its include list is a plain path other than the guard's, or
+# it excludes the guard's file by its exact path. ~ALL (every workflow, REST
+# docs, workflow_path.include), a pattern, and any entry that is not a plain
+# path are not evaluated here: each counts as reaching the file, so what
+# cannot be evaluated fails closed. How GitHub combines two
 # policies is not assumed: a second one that could block the event fails the
 # check. A policy in evaluate mode enforces nothing and counts for neither. A
 # policy's name is printed with its tabs and line breaks as spaces, so a name
@@ -693,7 +698,8 @@ def rules_allow: [(.rules // [])[] | select(.type == "restrict_action_events")
 def incl: (.conditions.workflow_path.include // []);
 def excl: (.conditions.workflow_path.exclude // []);
 def names_guard: any(incl[]; . == $guard);
-def may_reach: ((incl | length) == 0 or any(incl[]; . == $guard or test("[*?\\[\\]{}!]"))) and (any(excl[]; . == $guard) | not);
+def literal: type == "string" and test("^[A-Za-z0-9._/-]+$");
+def may_reach: ((incl | length) == 0 or any(incl[]; . == $guard or (literal | not))) and (any(excl[]; . == $guard) | not);
 .[] | select(.enforcement == "active")
 | (if names_guard and (excl | length) == 0 and (rules_allow | length) > 0 and (rules_allow | all)
    then "allow" elif may_reach and (rules_allow | any(. == false)) then "block" else empty end)

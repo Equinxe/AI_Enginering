@@ -16740,6 +16740,8 @@ sbp509_check() {
     bash "$SBP" o/r --check-actions-policy
 }
 SBP509_GUARD=".github/workflows/control-path-guard.yml"
+# The allowing policy 34232 and a second policy, 51, both listed.
+SBP509_TWO='{"total_count":2,"policies":[{"id":34232,"name":"control-path-guard","enforcement":"active"},{"id":51,"name":"push-only","enforcement":"active"}]}'
 # sbp509_policy <id> <name> <include JSON> <exclude JSON> <allowed events JSON>
 sbp509_policy() {
   jq -cn --argjson id "$1" --arg name "$2" --argjson inc "$3" --argjson exc "$4" --argjson ev "$5" \
@@ -16832,6 +16834,49 @@ sbp433_new policy-second-excludes
 sbp433_fix repos/o/r/actions/policies '{"total_count":2,"policies":[{"id":34232,"name":"control-path-guard","enforcement":"active"},{"id":51,"name":"push-only","enforcement":"active"}]}'
 sbp433_fix repos/o/r/actions/policies/51 "$(sbp509_policy 51 push-only '["**"]' "[\"$SBP509_GUARD\"]" '["push"]')"
 sbp509_check 0 "a second policy that excludes the guard's file: the check passes"
+
+# A second policy whose include list is ~ALL (every workflow, REST docs) or a
+# pattern may reach the guard's file: neither is evaluated, each fails closed.
+for case in all:'["~ALL"]' glob:'[".github/workflows/*.yml"]'; do
+  inc="${case#*:}"
+  sbp433_new "policy-second-${case%%:*}"
+  sbp433_fix repos/o/r/actions/policies "$SBP509_TWO"
+  sbp433_fix repos/o/r/actions/policies/51 "$(sbp509_policy 51 push-only "$inc" '[]' '["push"]')"
+  sbp509_check 1 "a second active policy including $inc without pull_request_target: the check fails"
+  expect_output "the active policy push-only (id 51) has an event rule that does not allow pull_request_target and may apply to $SBP509_GUARD"
+done
+
+# The guard's own policy with a second event rule that leaves the event out:
+# every event rule must allow it.
+sbp433_new policy-two-rules
+sbp433_fix repos/o/r/actions/policies/34232 "$(jq -c '.rules += [{type: "restrict_action_events", parameters: {allowed_events: ["push"]}}]' <<< "$SBP433_POLICY" | strip_eol_cr)"
+sbp509_check 1 "the guard's policy has a second event rule without pull_request_target: the check fails"
+expect_output "the active policy control-path-guard (id 34232) has an event rule that does not allow pull_request_target"
+
+# The guard's own policy with no event rule at all allows nothing.
+sbp433_new policy-actor-rule-only
+sbp433_fix repos/o/r/actions/policies/34232 "$(jq -c '.rules = [{type: "restrict_actions_actors", parameters: {}}]' <<< "$SBP433_POLICY" | strip_eol_cr)"
+sbp509_check 1 "the guard's policy has no event rule: the check fails"
+expect_output "no active Actions policy of o/r allows pull_request_target"
+
+# Answers the check cannot read are not taken for an allowing policy: a list
+# whose later page is not JSON, an id that is not a number, a policy whose
+# conditions jq cannot read after an allowing one.
+sbp433_new policy-list-not-json
+sbp433_fix repos/o/r/actions/policies $'{"total_count":1,"policies":[{"id":34232,"name":"control-path-guard","enforcement":"active"}]}\nnot json'
+sbp509_check 1 "a later page of the policy list is not JSON: the check fails"
+expect_output "GitHub's Actions policies of o/r could not be read"
+
+sbp433_new policy-id-not-number
+sbp433_fix repos/o/r/actions/policies '{"total_count":1,"policies":[{"id":"12a","name":"x","enforcement":"active"}]}'
+sbp509_check 1 "a policy id that is not a number: the check fails"
+expect_output "name a policy whose id is not a number."
+
+sbp433_new policy-jq-cannot-read
+sbp433_fix repos/o/r/actions/policies "$SBP509_TWO"
+sbp433_fix repos/o/r/actions/policies/51 "$(sbp509_policy 51 push-only '"oops"' '[]' '["push"]')"
+sbp509_check 1 "a policy jq cannot read after an allowing one: the check fails"
+expect_output "jq could not read the answer."
 
 # A policy name holding a line break cannot forge a verdict line: the
 # blocking policy below is still reported as blocking.
