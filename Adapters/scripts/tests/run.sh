@@ -4399,9 +4399,18 @@ mkdir -p "$SC_STUB_466"
 cat > "$SC_STUB_466/shellcheck" <<'STUB'
 #!/usr/bin/env bash
 [ "${1:-}" = "--version" ] && { echo "shellcheck stub"; exit 0; }
+[ -z "${SC_TRACE_466:-}" ] || echo shellcheck >> "$SC_TRACE_466"
 printf '%s\n' "$@" > "$SC_ARGS_466"
 STUB
-chmod +x "$SC_STUB_466/shellcheck"
+# sudo too, so that no case here changes the machine it runs on: Script Tests
+# runs on a GitHub-hosted runner, where the step adds swap (case 4b). It
+# records each call in SC_TRACE_466 and fails when SC_SUDO_FAIL_466 is set.
+cat > "$SC_STUB_466/sudo" <<'STUB'
+#!/usr/bin/env bash
+[ -z "${SC_TRACE_466:-}" ] || printf 'sudo %s\n' "$*" >> "$SC_TRACE_466"
+[ -z "${SC_SUDO_FAIL_466:-}" ]
+STUB
+chmod +x "$SC_STUB_466/shellcheck" "$SC_STUB_466/sudo"
 
 SC_RUN_466="$WORK/shellcheck-step-466.sh"
 wf_step_run .github/workflows/pr-validation.yml "Run shellcheck on git hooks and scripts" > "$SC_RUN_466"
@@ -4480,6 +4489,44 @@ printf '# Agent Conduct\n' > Core/AGENT_CONDUCT.md
 git add -A && git commit -q -m "a framework whose Adapters/ went missing"
 expect 1 "Shellcheck Adapters still refuses a framework repository with no shell file under Adapters/" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
 expect_output "No shell files found under Adapters/"
+
+# 4b. Memory (WU-IAENG-512, #604): on a GitHub-hosted Linux runner the step
+#     adds swap before shellcheck runs, and checks the same files. A swap it
+#     cannot add does not stop the check; on any other runner it runs no
+#     sudo. The df stub reports room, so the case does not depend on this
+#     machine's disks.
+cd "$FW_466" || exit 1
+SC_DF_466="$WORK/sc-df-466"
+SC_TRACE_466="$WORK/sc-466.trace"
+mkdir -p "$SC_DF_466"
+cat > "$SC_DF_466/df" <<'STUB'
+#!/usr/bin/env bash
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nstub 104857600 0 104857600 0%% /\n'
+STUB
+chmod +x "$SC_DF_466/df"
+rm -f "$SC_ARGS_466" "$SC_TRACE_466"
+expect 0 "Shellcheck Adapters adds swap on a GitHub-hosted Linux runner (#604)" -- env SC_ARGS_466="$SC_ARGS_466" SC_TRACE_466="$SC_TRACE_466" RUNNER_ENVIRONMENT=github-hosted RUNNER_OS=Linux PATH="$SC_DF_466:$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+LAST_OUTPUT="$(cat "$SC_TRACE_466" 2>/dev/null)"
+expect_line "sudo -n swapon /mnt/ia-engineering-shellcheck.swap"
+TOTAL=$((TOTAL + 1))
+if awk '/^sudo -n swapon /{ s = NR } /^shellcheck$/{ c = NR } END { exit !(s && c && s < c) }' "$SC_TRACE_466" 2>/dev/null; then
+  [ -n "$VERBOSE" ] && printf '   ok   ... before shellcheck runs\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL ... before shellcheck runs\n'
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+fi
+LAST_OUTPUT="$(sc_files_466)"
+expect_line "Adapters/scripts/install.sh"
+rm -f "$SC_ARGS_466" "$SC_TRACE_466"
+expect 0 "... still runs the check when the swap cannot be added" -- env SC_ARGS_466="$SC_ARGS_466" SC_TRACE_466="$SC_TRACE_466" SC_SUDO_FAIL_466=1 RUNNER_ENVIRONMENT=github-hosted RUNNER_OS=Linux PATH="$SC_DF_466:$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+expect_output "Could not add swap for shellcheck"
+LAST_OUTPUT="$(sc_files_466)"
+expect_line "Adapters/scripts/install.sh"
+rm -f "$SC_ARGS_466" "$SC_TRACE_466"
+expect 0 "... and runs no sudo on a self-hosted runner" -- env SC_ARGS_466="$SC_ARGS_466" SC_TRACE_466="$SC_TRACE_466" RUNNER_ENVIRONMENT=self-hosted RUNNER_OS=Linux PATH="$SC_DF_466:$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+LAST_OUTPUT="$(cat "$SC_TRACE_466" 2>/dev/null)"
+expect_line "shellcheck"
+expect_output_absent "sudo"
 
 # 5. Build & Test: its stack step finds the framework once the submodule is
 #    fetched, and fails as every adopter Pull Request did when it is not.

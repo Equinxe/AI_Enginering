@@ -343,6 +343,57 @@ jobs:
           fi
           echo "Checking ${#SHELL_FILES[@]} shell files:"
           printf '  %s\n' "${SHELL_FILES[@]}"
+
+          # MEMORY (#604). shellcheck analyses each file whole, and its memory
+          # grows faster than the file. Alone, Adapters/scripts/tests/run.sh
+          # took about 12 GiB resident, 14 GiB committed (0.10.0, these flags;
+          # WU-IAENG-512), on a runner of 16 GB: the runs it overran were shut
+          # down mid-step, with no finding and no step timeout. Checking the
+          # files one by one or in batches would not lower a peak that is one
+          # file's. Swap does, and checks the same files the same way. It is
+          # added on a GitHub-hosted Linux runner only, a machine discarded
+          # after the job, never on a self-hosted one; when it cannot be, the
+          # check runs as before, and the log says so in a plain line: an
+          # annotation would be a false alarm on a project whose files are small.
+          if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${RUNNER_OS:-}" = Linux ]; then
+            swap_file=""
+            for dir in /mnt /; do
+              # 16 GiB of swap, and 8 left to the steps after this one.
+              free_kib="$(df -Pk "$dir" 2> /dev/null | awk 'NR == 2 { print $4 }' || true)"
+              if [ "${free_kib:-0}" -gt $((24 * 1024 * 1024)) ] 2> /dev/null; then
+                swap_file="${dir%/}/ia-engineering-shellcheck.swap"
+                break
+              fi
+            done
+            if [ -n "$swap_file" ] &&
+              sudo -n fallocate -l 16G "$swap_file" &&
+              sudo -n chmod 600 "$swap_file" &&
+              sudo -n mkswap "$swap_file" > /dev/null &&
+              sudo -n swapon "$swap_file"; then
+              echo "Added 16 GiB of swap at $swap_file (#604)."
+            else
+              echo "Could not add swap for shellcheck (#604): it runs with the runner's memory alone, and a large file may again exhaust it."
+            fi
+          fi
+          # A line every 10 s while shellcheck runs, so that a run cut short
+          # shows how far its memory had grown. The trap stops the sampler
+          # however the step ends; its sleep holds no pipe of the step's.
+          if [ -r /proc/meminfo ]; then
+            memory_line() {
+              local pid
+              pid="$(pgrep -x -n shellcheck 2> /dev/null || true)"
+              awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree|VmHWM|VmSwap):/ { kb[$1] = $2 }
+                END { printf "memory: shellcheck peak %d MiB resident, %d MiB swapped; runner %d of %d MiB available, swap %d of %d MiB used\n",
+                  kb["VmHWM:"] / 1024, kb["VmSwap:"] / 1024, kb["MemAvailable:"] / 1024, kb["MemTotal:"] / 1024,
+                  (kb["SwapTotal:"] - kb["SwapFree:"]) / 1024, kb["SwapTotal:"] / 1024 }' \
+                /proc/meminfo ${pid:+"/proc/$pid/status"} 2> /dev/null || true
+            }
+            memory_line
+            while sleep 10 > /dev/null 2>&1; do memory_line; done &
+            memory_sampler=$!
+            trap 'kill "$memory_sampler" 2> /dev/null || true' EXIT
+          fi
+
           # --norc: shellcheck otherwise reads .shellcheckrc from each script's
           # directory upward, i.e. from the PR's own tree, so a PR that adds
           # `disable=all` at the root or in Adapters/ would silence this
