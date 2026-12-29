@@ -79,8 +79,9 @@ jobs:
     # Least privilege (issue #585): the job only reads the repository it
     # builds. With no block, the token got the repository's default
     # permissions, which can be write. Declaring one sets every scope it does
-    # not list to none. A step you add that needs more (a package registry,
-    # say) adds that scope here, and only that one.
+    # not list to none, the default read scopes included: a step that pulls
+    # from GitHub Packages with GITHUB_TOKEN needs `packages: read` added
+    # here. A step you add that needs more adds that scope, and only that one.
     permissions:
       contents: read
     steps:

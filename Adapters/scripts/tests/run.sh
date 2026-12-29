@@ -4283,38 +4283,88 @@ fi
 # Every job declares a permissions block, its own or the workflow's (issue
 # #585, WU-IAENG-499). With none, the token gets the repository's default
 # permissions, which can be write; the installed ci-build-test.yml had none.
-# wfd_guard <file> — print each job without one and return 1, else return 0.
+# A block that exists is not yet least privilege (CR-499-02): the guard also
+# refuses write-all and every `<scope>: write`, in a job's block or the
+# workflow's, except the scopes its second argument allows. Jobs are found at
+# whatever indentation the file gives them, not at two spaces only.
+# wfd_guard <file> [allowed write scopes] — print each job without a block and
+# each write grant, and return 1; else return 0.
 wfd_guard() {
-  sed -E -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//' "$1" | awk '
+  sed -E -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//' "$1" | awk -v allow=" ${2:-} " -v sq="'" '
     function flush() {
       if (job != "" && !jp && !wh) {
         print "job " job ": declares no permissions block"
         bad = 1
       }
     }
-    /^permissions:/ { wh = 1; next }
-    /^[A-Za-z]/ { injobs = ($0 ~ /^jobs:/); next }
-    injobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
-      flush(); job = $1; sub(/:$/, "", job); jp = 0; next
+    function value(line) {
+      sub(/^[^:]*:[[:space:]]*/, "", line)
+      gsub(/["[:space:]]/, "", line); gsub(sq, "", line)
+      return line
     }
-    injobs && /^    permissions:/ { jp = 1 }
+    function block(where, line) {
+      if (value(line) == "write-all") { print where ": grants write-all"; bad = 1 }
+      pind = n; pwhere = where
+    }
+    function scope(line,   k) {
+      k = line; sub(/^[[:space:]]*/, "", k); sub(/[[:space:]]*:.*/, "", k)
+      if (value(line) == "write" && index(allow, " " k " ") == 0) {
+        print pwhere ": grants " k ": write"; bad = 1
+      }
+    }
+    BEGIN { pind = -1; ji = -1 }
+    /^[[:space:]]*$/ { next }
+    { match($0, /^ */); n = RLENGTH }
+    pind >= 0 && n > pind { scope($0); next }
+    { pind = -1 }
+    /^permissions:/ { wh = 1; block("the workflow", $0); next }
+    n == 0 { injobs = ($0 ~ /^jobs:/); ji = -1; next }
+    injobs && ji < 0 { ji = n }
+    injobs && n == ji && /^ *[A-Za-z0-9_-]+:[[:space:]]*$/ {
+      flush(); job = $1; sub(/:$/, "", job); jp = 0; ci = -1; next
+    }
+    injobs && n > ji && ci < 0 { ci = n }
+    injobs && n == ci && /^ *permissions:/ { jp = 1; block("job " job, $0) }
     END { flush(); exit bad }
   '
 }
 for WFP in "$SCRIPTS"/../github-actions/*.yml "$SCRIPTS"/../../.github/workflows/*.yml; do
   WFP_NAME="${WFP#"$SCRIPTS"/../}"
+  # The one write scope a workflow here may hold: ghcr-publish.yml publishes
+  # the image, on push only, which is what packages: write is for.
+  WFD_ALLOW=""
+  case "$WFP_NAME" in */ghcr-publish.yml) WFD_ALLOW="packages" ;; esac
   TOTAL=$((TOTAL + 1))
-  if LAST_OUTPUT="$(wfd_guard "$WFP" 2>&1)"; then
-    [ -n "$VERBOSE" ] && printf '   ok   %s: every job declares a permissions block\n' "$WFP_NAME"
+  if LAST_OUTPUT="$(wfd_guard "$WFP" "$WFD_ALLOW" 2>&1)"; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s: every job declares a permissions block that grants no write\n' "$WFP_NAME"
   else
-    FAILED=$((FAILED + 1)); printf '   FAIL %s: every job declares a permissions block\n' "$WFP_NAME"
+    FAILED=$((FAILED + 1)); printf '   FAIL %s: every job declares a permissions block that grants no write\n' "$WFP_NAME"
     printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
   fi
 done
 # The mutant: ci-build-test.yml without its block, the shape before the fix.
-sed -E '/^    permissions:/,/^      contents:/d' "$SCRIPTS/../github-actions/ci-build-test.yml" > "$WORK/wfp-mut/no-permissions.yml"
+CBT_499="$SCRIPTS/../github-actions/ci-build-test.yml"
+sed -E '/^    permissions:/,/^      contents:/d' "$CBT_499" > "$WORK/wfp-mut/no-permissions.yml"
 expect 1 "guard rejects the mutant: a job with no permissions block" -- wfd_guard "$WORK/wfp-mut/no-permissions.yml"
 expect_output "job build-test: declares no permissions block"
+# A block that grants write, in each of its forms (CR-499-02).
+sed -E -e 's/^    permissions:$/    permissions: write-all/' -e '/^      contents: read$/d' "$CBT_499" > "$WORK/wfp-mut/write-all.yml"
+expect 1 "guard rejects the mutant: a job block that is write-all" -- wfd_guard "$WORK/wfp-mut/write-all.yml"
+expect_output "job build-test: grants write-all"
+sed -E 's/^(      contents: )read$/\1write/' "$CBT_499" > "$WORK/wfp-mut/contents-write.yml"
+expect 1 "guard rejects the mutant: a job block with contents: write" -- wfd_guard "$WORK/wfp-mut/contents-write.yml"
+expect_output "job build-test: grants contents: write"
+printf 'permissions:\n  contents: read\n  pull-requests: "write"\n\njobs:\n  a:\n    steps:\n      - run: true\n' > "$WORK/wfp-mut/workflow-write.yml"
+expect 1 "guard rejects the mutant: a workflow block with a write scope" -- wfd_guard "$WORK/wfp-mut/workflow-write.yml"
+expect_output "the workflow: grants pull-requests: write"
+# The allowance is what passes ghcr-publish.yml, and it allows nothing else.
+expect 1 "guard rejects ghcr-publish.yml's packages: write when it is not allowed" -- wfd_guard "$SCRIPTS/../github-actions/ghcr-publish.yml"
+expect_output "the workflow: grants packages: write"
+expect 1 "guard's allowance for packages does not cover contents: write" -- wfd_guard "$WORK/wfp-mut/contents-write.yml" packages
+# A job indented by four spaces is still a job.
+printf 'jobs:\n    a:\n        runs-on: ubuntu-latest\n        steps:\n            - run: true\n' > "$WORK/wfp-mut/four-space.yml"
+expect 1 "guard rejects the mutant: a job indented by four spaces with no permissions block" -- wfd_guard "$WORK/wfp-mut/four-space.yml"
+expect_output "job a: declares no permissions block"
 
 # ------ installed workflows on an adopter layout (WU-IAENG-466, issue #558) ---
 #
@@ -4398,10 +4448,31 @@ wf_sub_expect() {
 }
 
 # sc_files_466 — the files the stubbed shellcheck was asked to check, one per
-# line (its options dropped); empty when it was never asked.
+# line; empty when it was never asked. Read as shellcheck reads its arguments:
+# before `--`, one that starts with a dash is an option (-P takes the next),
+# wherever it stands; after `--`, every one is a file (CR-499-01).
 sc_files_466() {
   [ -f "$SC_ARGS_466" ] || return 0
-  grep -vxE -- '--norc|-x|-P|SCRIPTDIR' "$SC_ARGS_466"
+  awk '
+    files { print; next }
+    $0 == "--" { files = 1; next }
+    takes { takes = 0; next }
+    $0 == "-P" { takes = 1; next }
+    /^-/ { next }
+    { print }
+  ' "$SC_ARGS_466"
+}
+
+# sc_opts_466 — the options shellcheck was given beyond the step's own
+# (--norc -x -P SCRIPTDIR); empty when there are none.
+sc_opts_466() {
+  [ -f "$SC_ARGS_466" ] || return 0
+  awk '
+    $0 == "--" { exit }
+    takes { takes = 0; next }
+    $0 == "-P" { takes = 1; next }
+    /^-/ && $0 != "--norc" && $0 != "-x" { print }
+  ' "$SC_ARGS_466"
 }
 
 # The framework, as an adopter imports it: Core/ at its root (what the
@@ -4527,6 +4598,30 @@ else
   FAILED=$((FAILED + 1)); printf '   FAIL ... and no file that is not shell, nor the submodule entry\n'
   printf '%s\n' "$SC_EXTRA_466" | sed 's/^/        | /'
 fi
+
+# 2d. A script whose name is a shellcheck option (CR-499-01). Selected by its
+#     shebang, `-V` reached shellcheck as an option: it prints the version and
+#     exits 0, checking nothing. `-iSC9999` keeps only a code that does not
+#     exist. The PR names its files, so the call ends its options with `--`.
+printf '#!/bin/sh\necho v\n' > ./-V
+printf '#!/bin/sh\necho i\n' > ./-iSC9999
+git add -- -V -iSC9999 && git commit -q -m "chore: scripts named like shellcheck options"
+rm -f "$SC_ARGS_466"
+expect 0 "Shellcheck Adapters checks a script named like a shellcheck option" -- env SC_ARGS_466="$SC_ARGS_466" PATH="$SC_STUB_466:$PATH" bash "$SC_RUN_466"
+LAST_OUTPUT="$(sc_files_466)"
+expect_line "-V"
+expect_line "-iSC9999"
+expect_line "tools/deploy"
+LAST_OUTPUT="$(sc_opts_466)"
+TOTAL=$((TOTAL + 1))
+if [ -z "$LAST_OUTPUT" ]; then
+  [ -n "$VERBOSE" ] && printf '   ok   ... and shellcheck is given no option but --norc -x -P SCRIPTDIR\n'
+else
+  FAILED=$((FAILED + 1)); printf '   FAIL ... and shellcheck is given no option but --norc -x -P SCRIPTDIR\n'
+  printf '%s\n' "$LAST_OUTPUT" | sed 's/^/        | /'
+fi
+# The cases after this one do not need them.
+git rm -q -- -V -iSC9999 && git commit -q -m "chore: drop the scripts named like options"
 
 # 3. The framework's own repository: its Adapters, the extensionless git hooks
 #    included, exactly as before.

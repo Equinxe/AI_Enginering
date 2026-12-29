@@ -375,8 +375,11 @@ jobs:
           # non-zero, so the step fails closed instead of silently running with
           # the PR's configuration. The binary is the runner image's, not the
           # PR's; its version is printed here so a run can be audited.
+          # --: the PR names the files, so a tracked file named -V or
+          # -iSC9999 would otherwise be read as an option, even after the
+          # file names, and the check would pass without checking anything.
           shellcheck --version
-          shellcheck --norc -x -P SCRIPTDIR "${SHELL_FILES[@]}"
+          shellcheck --norc -x -P SCRIPTDIR -- "${SHELL_FILES[@]}"
 
       - name: Validate YAML syntax
         id: yaml_lint
@@ -569,7 +572,10 @@ jobs:
             # One annotation per failing check (issue #587). A step that
             # failed has annotated itself, so here it is only a log line:
             # annotating it again showed every failure twice. A step that
-            # did not run wrote nothing, so this is its annotation.
+            # did not run wrote nothing, so this is its annotation. The runner
+            # still adds its own error-level "Process completed with exit
+            # code N" to a failed step, an advisory one included, and no
+            # step can remove it.
             if [ "$outcome" = failure ]; then
               echo "$name $result"
             elif [ "$kind" = required ]; then
