@@ -287,7 +287,7 @@ In the normal case that Pull Request **changes no files** — it carries only th
 
 The release branch `release/vX.X.X` is **never deleted**. It serves as a permanent snapshot of the exact state released to production.
 
-The workflow's other head branches are deleted once merged: the Step 2 bump branch, each Step 4 fix branch and the Step 8 back-merge branch. The Release Manager deletes each one after its merge, as `Workflows/FEATURE_DEVELOPMENT.md` Step 8 items 5 and 6 delete a feature branch, with the branch it was merged into in place of `develop`. Those items also say what happens when the runtime refuses the remote deletion (issue #577, finding C5). None of these deletions ever takes a `release/*` branch, `main` or `develop`.
+The workflow's other head branches are deleted once merged: the Step 2 bump branch, merged into `develop`; each Step 4 fix branch, merged into `release/vX.X.X`; and the Step 8 back-merge branch, merged into `develop`. The Release Manager deletes each one after its merge, as `Workflows/FEATURE_DEVELOPMENT.md` Step 8 items 5 and 6 delete a feature branch. For a fix branch, `release/vX.X.X` takes the place of `develop` in item 5's checks. Those items also say what happens when the runtime refuses the remote deletion (issue #577, finding C5). None of these deletions ever takes a `release/*` branch, `main` or `develop`.
 
 **Output:** Release branch preserved on remote.
 

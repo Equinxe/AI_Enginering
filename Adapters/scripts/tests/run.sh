@@ -1022,7 +1022,7 @@ expect 0 "publish closing text names Step 11 by RELEASE.md's title: Step 11 $tit
 for phrase_388 in \
   "Scrum Master, dispatched by the Main Agent once the release is tagged" \
   "Release retrospective vX.X.X" \
-  "recorded before the next milestone's first Work Unit is planned"; do
+  "recorded before the first Work Unit planned after the release is tagged"; do
   expect 0 "RELEASE.md Step 11 holds: $phrase_388" -- \
     grep -qF -- "$phrase_388" "$WORK/release-step11.txt"
   expect 0 "publish closing text quotes Step 11: $phrase_388" -- \

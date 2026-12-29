@@ -2013,7 +2013,7 @@ work_units:
     employee: Release Manager
     title: "Release and merge workflow text - FEATURE_DEVELOPMENT Step 8 item 6 says who deletes a merged branch, that the merge takes no delete option and that a release/* branch is never deleted, and a refused remote deletion is reported, not worked around (#577, C5); RELEASE Steps 6 and 10 say the release merge deletes no branch and the Release Manager deletes the bump, fix and back-merge branches; a security advisory's text is kept current in the draft while the fixes land and written from a file (#577, D6); the release notes are read as published on the Step 2 bump and corrected there (#577, D7); the Step 11 retrospective deadline holds when milestones overlap, with its Output and Exit Criteria in agreement (#513)"
     milestone: Économie
-    delivers: Registry/work-units.yml, Workflows/RELEASE.md, Workflows/FEATURE_DEVELOPMENT.md, changelog.d/WU-IAENG-508.md
+    delivers: Registry/work-units.yml, Workflows/RELEASE.md, Workflows/FEATURE_DEVELOPMENT.md, Adapters/scripts/release.sh, Adapters/scripts/tests/run.sh, changelog.d/WU-IAENG-508.md
 
   - id: WU-IAENG-463
     employee: Release Manager
