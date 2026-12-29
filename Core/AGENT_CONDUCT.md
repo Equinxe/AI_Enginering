@@ -82,6 +82,8 @@ An Employee's **last** action in a Work Unit is to write its Work Unit Report (`
 
 The report goes where the brief says — the Pull Request description, or a named file. A chat message is not a report: conversations are not durable and are not reviewable by the next Director.
 
+The message that ends your Work Unit is at most ten lines, the Director's decisions first; the detail lives in the report.
+
 ---
 
 # Collaboration
