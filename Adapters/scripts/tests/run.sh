@@ -214,8 +214,9 @@ skip() {
 }
 
 # not_applicable <n> <key> <reason...> — records <n> checks whose premise is
-# a property of the filesystem that no platform in CI provides and no fix can
-# break: a case-folding filesystem on Linux. Reported apart from skips in the
+# a property of the platform that CI does not provide and no fix can break: a
+# case-folding filesystem on Linux, or a locale the system has not installed
+# (en_US.ISO-8859-1 on CI's Ubuntu runner). Reported apart from skips in the
 # Result line, and not refused under CI=true, because there it is the
 # expected outcome, not a symptom. Anything a fix could cause (a failed
 # `ln -s`, a missing tool) is a `skip`, never this (WU-IAENG-363).
@@ -224,7 +225,7 @@ skip() {
 # closed list below, or the call is a FAILED check on every platform, CI
 # included. A new use is therefore a reviewed edit of this list, never a
 # quiet green.
-NA_ALLOWED="case-folded-path"
+NA_ALLOWED="case-folded-path iso-8859-1-locale"
 NOT_APPLICABLE=0
 NA_REASONS=""
 not_applicable() {
@@ -17747,11 +17748,13 @@ log_is_465() {
 }
 
 # no_control_465 <description> — the previous command's output, read byte by
-# byte, holds no control character but its line breaks: no C0, no DEL, and
-# no C1 (C2 80 to C2 9F in UTF-8), whatever the locale this runs in.
+# byte, holds no control character but its line breaks: no C0, no DEL, no C1
+# (C2 80 to C2 9F in UTF-8), and no U+2028 or U+2029 line or paragraph
+# separator (E2 80 A8, E2 80 A9), whatever the locale this runs in.
 no_control_465() {
   TOTAL=$((TOTAL + 1))
-  if ! LC_ALL=C grep -q -e '[[:cntrl:]]' -e $'\302''['$'\200''-'$'\237'']' <<< "$LAST_OUTPUT"; then
+  if ! LC_ALL=C grep -q -e '[[:cntrl:]]' -e $'\302''['$'\200''-'$'\237'']' \
+    -e $'\342\200''['$'\250\251'']' <<< "$LAST_OUTPUT"; then
     [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$1"
     return 0
   fi
@@ -17866,11 +17869,14 @@ log_is_465 "... none of the four ran a step"
 # it becomes a space before it is printed, so a refusal stays one line,
 # moves no cursor, sets no title and forges no line. A C1 control (U+009B
 # is ESC [ in one character) is two bytes in UTF-8 and is taken in the C
-# locale too, where bash's [[:cntrl:]] does not see it.
+# locale too, where bash's [[:cntrl:]] does not see it. So are U+2028 and
+# U+2029, the line and paragraph separators some viewers break a line on,
+# which that class takes only in a UTF-8 locale.
 reset_465
-for c_465 in $'\e' $'\r' $'\t' $'\a' $'\b' $'\v' $'\f' $'\177' $'\302\233' $'\302\205'; do
+for c_465 in $'\e' $'\r' $'\t' $'\a' $'\b' $'\v' $'\f' $'\177' $'\302\233' $'\302\205' \
+  $'\342\200\250' $'\342\200\251'; do
   x_465="$(printf '%s' "$c_465" | od -An -tx1 | tr -d ' ')"
-  expect 2 "a control character, byte(s) $x_465, inside the stack: refused, exit 2" -- bash "$CHAIN_465" "node${c_465}web"
+  expect 2 "a control character or separator, byte(s) $x_465, inside the stack: refused, exit 2" -- bash "$CHAIN_465" "node${c_465}web"
   expect_line "setup-project.sh: unknown stack 'node web'. Nothing was run."
   expect 2 "... byte(s) $x_465 in the C locale: refused, exit 2" -- env LC_ALL=C bash "$CHAIN_465" "node${c_465}web"
   expect_line "setup-project.sh: unknown stack 'node web'. Nothing was run."
@@ -17878,10 +17884,18 @@ for c_465 in $'\e' $'\r' $'\t' $'\a' $'\b' $'\v' $'\f' $'\177' $'\302\233' $'\30
 done
 # What is no control character is kept, in any locale. The second byte of
 # U+015B, C5 9B, is a control in a single-byte locale such as ISO-8859-1,
-# where bash's [[:cntrl:]] would split the letter: flat reads bytes. Where
-# that locale is not installed, bash falls back to C, warns, and this holds.
+# where bash's [[:cntrl:]] would split the letter: flat reads bytes. That
+# case has a premise: the locale is installed, and bash's class takes 9B in
+# it. Where it does not, bash falls back to C and the case would hold having
+# tested nothing, so it is counted as not applicable, never as a pass.
 NA_465=$'n\303\251\305\233\302\240web'
 for l_465 in "" C en_US.ISO-8859-1; do
+  if [ "$l_465" = en_US.ISO-8859-1 ] &&
+    ! env LC_ALL="$l_465" bash -c '[[ $1 == *[[:cntrl:]]* ]]' _ $'\233' 2>/dev/null; then
+    not_applicable 2 iso-8859-1-locale \
+      "setup-project.sh letters outside ASCII in ISO-8859-1: bash has no en_US.ISO-8859-1 locale here in which [[:cntrl:]] takes 9B."
+    continue
+  fi
   expect 2 "letters outside ASCII (C3 A9, C5 9B, C2 A0) in the stack, locale '${l_465:-inherited}': refused, exit 2" -- \
     env LC_ALL="$l_465" bash "$CHAIN_465" "$NA_465"
   expect_line "setup-project.sh: unknown stack '$NA_465'. Nothing was run."
