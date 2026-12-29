@@ -27,6 +27,7 @@ It governs every step from the version bump through release branch creation, tag
 | Director | Final approval to merge release into `main` |
 | Technical Lead | Resolves last-minute technical issues found during release testing |
 | Observability Engineer | Confirms production health during post-release verification |
+| Security Engineer | Keeps a draft security advisory's text current, in a release that fixes a reported vulnerability (A Release That Fixes a Reported Vulnerability) |
 | Scrum Master | Runs the release retrospective (Step 11) |
 
 ---
@@ -100,6 +101,16 @@ The adoption installs neither `VERSION.md` nor `CHANGELOG.md`, and the script re
 
 ---
 
+# A Release That Fixes a Reported Vulnerability
+
+**Applies to:** a release that carries the fix for a vulnerability reported privately (`SECURITY.md`), with a draft security advisory on the host. Publishing the advisory publishes its text, so the text is written while the fixes land, not at publication (issue #577, finding D6).
+
+- **Kept current in the draft.** When a fix for the vulnerability merges into `develop`, the Security Engineer brings the draft up to date: the summary and description, the affected versions, the patched version, which is the version this release carries, and the severity. The draft holds only text meant to be published. Working notes and anything that stays private are kept out of it.
+- **Written from a file.** Every text written into the draft comes from a file, never from the command line, where the shell reads backticks, `$` and quotes as its own and changes the text without saying so. On GitHub: `gh api -X PATCH repos/<owner>/<repo>/security-advisories/<ghsa-id> --input <file>`, where `<file>` holds the JSON body. The file sets no `state`: a body that sets it to `published` publishes the advisory. After each write, read the draft back with `gh api repos/<owner>/<repo>/security-advisories/<ghsa-id>`, compare it with the file, and check that its state is still `draft`.
+- **Publication does not change.** Publishing an advisory makes it public and cannot be undone, so it is never done without the Director's approval (`CLAUDE.md`). This section changes how the text is written, not who publishes it or when.
+
+---
+
 # Steps
 
 ## Step 1 — Release readiness review
@@ -137,7 +148,7 @@ The version bump is a normal Work Unit merged into `develop` through the standar
 1. Branch from the latest `develop` (for example `chore/release-vX.X.X-bump`).
 2. Update VERSION.md to the new version number and codename. An adopting project's first release creates it (An Adopting Project's First Release, above).
 3. **If the repository keeps changelog fragments** (it has a `changelog.d/` directory, as the IA Engineering framework repository does), run `Adapters/scripts/release.sh assemble`. It folds every fragment in `changelog.d/` into the `## [Unreleased]` section of CHANGELOG.md, by category then Work Unit id, below the entries already there, and deletes the fragments. It refuses, changing nothing, if a fragment is malformed or CHANGELOG.md cannot be written. `changelog.d/README.md` describes the fragments. A repository without `changelog.d/` skips this item.
-4. Update CHANGELOG.md to finalize the entries for this release, and rename `## [Unreleased]` to the version.
+4. Update CHANGELOG.md to finalize the entries for this release, and rename `## [Unreleased]` to the version. That section is the release notes: Step 7 publishes it as written. Read it here as a reader of the Releases page will, and correct it here. The review of the bump Pull Request (item 6) reads it the same way. A correction found after Step 3 is a fix on the release branch, with a Work Unit and a review of its own (Step 4; issue #577, finding D7).
 5. Commit following the Commit Standard: VERSION.md, CHANGELOG.md and, where item 3 ran, the fragment deletions, in the one bump commit.
 6. Open a Pull Request to `develop`.
 7. Merge the PR once CI passes.
@@ -202,6 +213,8 @@ No merge to `main` happens without explicit Director approval.
 1. Open a Pull Request from `release/vX.X.X` to `main`.
 2. PR description includes: version, release scope summary, QA sign-off reference, Director approval reference.
 3. Director or designated approver merges the PR.
+
+The merge deletes no branch. It takes no delete option, such as `gh pr merge --delete-branch`, and the host's automatic deletion of merged branches stays off (`Adapters/scripts/setup-branch-protection.sh`). When that setting was on, the merge of a release deleted `release/v0.0.12`. The release branch is kept (Step 10).
 
 **Output:** Release merged into `main`.
 
@@ -274,6 +287,8 @@ In the normal case that Pull Request **changes no files** — it carries only th
 
 The release branch `release/vX.X.X` is **never deleted**. It serves as a permanent snapshot of the exact state released to production.
 
+The workflow's other head branches are deleted once merged: the Step 2 bump branch, merged into `develop`; each Step 4 fix branch, merged into `release/vX.X.X`; and the Step 8 back-merge branch, merged into `develop`. The Release Manager deletes each one after its merge, as `Workflows/FEATURE_DEVELOPMENT.md` Step 8 items 5 and 6 delete a feature branch. For a fix branch, `release/vX.X.X` takes the place of `develop` in item 5's checks. Those items also say what happens when the runtime refuses the remote deletion (issue #577, finding C5). None of these deletions ever takes a `release/*` branch, `main` or `develop`.
+
 **Output:** Release branch preserved on remote.
 
 ---
@@ -282,7 +297,7 @@ The release branch `release/vX.X.X` is **never deleted**. It serves as a permane
 
 **Actor:** Scrum Master, dispatched by the Main Agent once the release is tagged. The Director decides on every line, in one pass.
 
-**Bound:** one run per release, one list, recorded before the next milestone's first Work Unit is planned. The retrospective feeds that planning; recorded after it, it feeds nothing.
+**Bound:** one run per release, one list, recorded before the first Work Unit planned after the release is tagged. Milestones can overlap: the next milestone's first Work Units may be planned, and even merged, before the tag, and the bound does not reach back to them (issue #513). The retrospective feeds the planning that follows the tag; recorded after it, it feeds nothing.
 
 A release is the point where the lessons of a whole milestone can be seen together. Read one report at a time, a missing check looks like bad luck; read across a release, the same friction shows up in four Work Units. This step collects both and sends each one to the place that owns its fix.
 
@@ -303,11 +318,11 @@ A release is the point where the lessons of a whole milestone can be seen togeth
 
    Where a check and an instruction could both fix it, propose the check: an instruction can be skipped, a check cannot. Where the owning surface is unclear, the line says so and the Director decides it; the Scrum Master does not guess. The Scrum Master classifies; it does not choose the fix's design, which stays with the Employee that owns the surface.
 4. **Record the list, then the Director decides in one pass.** Open one Issue titled `Release retrospective vX.X.X` holding every lesson line, every friction line with its evidence, recurrence count and surface, and the "what worked" lines. The Director accepts or refuses each line in that Issue. A conversation is not a record.
-5. **File only what was accepted.** For each accepted line, open one Issue naming its surface and evidence, and link it from the line (`Core/MAIN_AGENT_CONDUCT.md`, Durable Tracking of Findings); it becomes a Work Unit when the next milestone is planned. A refused line opens no Issue: it stays in the retrospective record with the Director's reason, so the next retrospective does not raise it again without saying what changed.
+5. **File only what was accepted.** For each accepted line, open one Issue naming its surface and evidence, and link it from the line (`Core/MAIN_AGENT_CONDUCT.md`, Durable Tracking of Findings); it becomes a Work Unit at the next planning, in the milestone the Director plans it into. A refused line opens no Issue: it stays in the retrospective record with the Director's reason, so the next retrospective does not raise it again without saying what changed.
 
 This step does not replace the Sprint Retrospective (`Workflows/SPRINT_CEREMONY.md`, Ceremony 4), which commits the team to one improvement for the next sprint. The release retrospective lists every friction it can evidence; which of them become work is the Director's choice in item 4.
 
-**Output:** The `Release retrospective vX.X.X` Issue, with the Director's decision on each line, one linked Issue per accepted line, recorded before the next milestone's first Work Unit is planned.
+**Output:** The `Release retrospective vX.X.X` Issue, with the Director's decision on each line, one linked Issue per accepted line, recorded before the first Work Unit planned after the release is tagged.
 
 ---
 
@@ -321,7 +336,7 @@ This workflow is complete when:
 - `develop` contains `main`'s tip, carried back by the Step 8 Pull Request. This is required on every release, not only when a defect fix was applied directly to the release branch — Step 6 always leaves a merge commit on `main` that `develop` would otherwise never see.
 - `release/vX.X.X` branch is preserved on remote.
 - Post-release health is confirmed.
-- The release retrospective is recorded, with the Director's decision on each line and an Issue for each accepted line, before the next milestone's first Work Unit is planned (Step 11).
+- The release retrospective is recorded, with the Director's decision on each line and an Issue for each accepted line, before the first Work Unit planned after the release is tagged (Step 11).
 
 ---
 
@@ -349,7 +364,7 @@ This workflow is complete when:
 
 Owner: IA Engineering
 
-Version: 0.0.15
+Version: 0.0.16
 
 Status: Draft
 

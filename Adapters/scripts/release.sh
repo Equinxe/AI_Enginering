@@ -1205,7 +1205,7 @@ cmd_publish() {
      Step 11  Release retrospective — Scrum Master, dispatched by the Main
               Agent once the release is tagged. One Issue, "Release
               retrospective vX.X.X", that the Director decides in one pass,
-              recorded before the next milestone's first Work Unit is planned.
+              recorded before the first Work Unit planned after the release is tagged.
 REMAINING
 }
 
