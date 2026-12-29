@@ -17634,6 +17634,17 @@ if [ "$(head -n 1 "$IGN_491" 2>/dev/null)" = "# GENERATED FILE — do not edit."
 else
   fail_491 "... writes the generator's .gitignore there" "$(ls -A .claude/agents 2>&1)"
 fi
+# With a trailing slash, in a fresh project: the first --dry-run comes before
+# the directory exists, so only the spelling can name it the default one.
+new_repo p-491-slash
+expect 0 "--out .claude/agents/ --dry-run in a fresh project" -- bash "$GEN_491" --out .claude/agents/ --dry-run
+expect_output "/.gitignore (ignores 2 generated agent(s) by name)"
+expect 0 "--out .claude/agents/ in a fresh project" -- bash "$GEN_491" --out .claude/agents/
+if [ "$(head -n 1 "$IGN_491" 2>/dev/null)" = "# GENERATED FILE — do not edit." ]; then
+  pass_491 "... writes the generator's .gitignore in it"
+else
+  fail_491 "... writes the generator's .gitignore in it" "$(ls -A .claude/agents 2>&1)"
+fi
 cd "$HERE" || exit 1
 
 # ------------------------- setup-project.sh: CLAUDE.md and SESSION_STATE.md ---
