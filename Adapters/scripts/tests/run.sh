@@ -1845,7 +1845,9 @@ cat > "$SBP_BIN/gh" <<'FAKEGH'
 # repository is public with main as its default branch, the GitHub Actions
 # app's id is 15368, and a read-back of a branch's required checks answers
 # what its PUT saved. A protection PUT with both `contexts` and `checks`, or
-# neither, is refused with a 422, as GitHub refuses it.
+# neither, is refused with a 422, as GitHub refuses it. One Actions policy,
+# active, allows pull_request_target for the Control Path Guard's file alone
+# (WU-IAENG-509), in the shape GitHub's GET answers.
 printf '%s\n' "$*" >> "$SBP_DATA/calls"
 [ "${1:-}" = api ] || exit 90
 case "$*" in
@@ -1877,6 +1879,10 @@ case "$*" in
     echo 'gh: Branch not protected (HTTP 404)' >&2
     exit 1 ;;
   "api repos/o/r/branches/main" | "api repos/o/r/branches/develop") : ;;
+  "api repos/o/r/actions/policies --paginate")
+    echo '{"total_count":1,"policies":[{"id":34232,"name":"control-path-guard","target":"actions","enforcement":"active"}]}' ;;
+  "api repos/o/r/actions/policies/34232")
+    echo '{"id":34232,"name":"control-path-guard","target":"actions","enforcement":"active","conditions":{"workflow_path":{"include":[".github/workflows/control-path-guard.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}' ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 91 ;;
 esac
 FAKEGH
@@ -11825,6 +11831,10 @@ cp -R "$SCRIPTS/../../Registry" ia-engineering/Registry
 ADOPTER_362="$PWD"
 expect 0 "install.sh in an adopting project" -- bash "./ia-engineering/$INST_362"
 expect_output "$NOT_INSTALLED_362"
+# The Actions event policy the installed guard needs on a public repository
+# is named, with its read-only check (WU-IAENG-509, #584).
+expect_output "Actions policy      ./ia-engineering/Adapters/scripts/setup-branch-protection.sh --check-actions-policy"
+expect_output "a public GitHub repository needs a policy allowing pull_request_target"
 TOTAL=$((TOTAL + 1))
 if grep -qxF '/Dockerfile text eol=lf' .gitattributes 2>/dev/null \
    && ! grep -qF '/Adapters/**' .gitattributes; then
@@ -15872,8 +15882,15 @@ cat "$src"
 FAKEGH
 chmod +x "$SBP433_BIN/gh"
 
+# SBP433_POLICY — one Actions policy as GitHub's GET .../actions/policies/{id}
+# answers it (REST docs, Actions policies): active, scoped to the Control Path
+# Guard's file alone, allowing pull_request_target (WU-IAENG-509, #584).
+SBP433_POLICY='{"id":34232,"name":"control-path-guard","target":"actions","source_type":"Repository","enforcement":"active","conditions":{"workflow_path":{"include":[".github/workflows/control-path-guard.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}'
+SBP433_POLICIES='{"total_count":1,"policies":[{"id":34232,"name":"control-path-guard","target":"actions","source_type":"Repository","enforcement":"active"}]}'
+
 # sbp433_new <scenario> — empty fixtures and output; the repository answers as
-# public, default branch main, auto-deletion off, no ruleset.
+# public, default branch main, auto-deletion off, no ruleset, and the one
+# Actions policy above.
 sbp433_new() {
   SBP433_FIX="$WORK/sbp433/$1/fix"
   SBP433_OUT="$WORK/sbp433/$1/out"
@@ -15883,6 +15900,8 @@ sbp433_new() {
   sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"main","visibility":"public","private":false,"delete_branch_on_merge":false}'
   sbp433_fix repos/o/r/rulesets '[]'
   sbp433_fix apps/github-actions '{"id": 15368, "slug": "github-actions", "name": "GitHub Actions"}'
+  sbp433_fix repos/o/r/actions/policies "$SBP433_POLICIES"
+  sbp433_fix repos/o/r/actions/policies/34232 "$SBP433_POLICY"
 }
 # sbp433_fix <path> <json> / sbp433_err <[METHOD-]path> <status> <message>
 sbp433_fix() { printf '%s\n' "$2" > "$SBP433_FIX/${1//\//_}.json"; }
@@ -16716,6 +16735,228 @@ sbp433_err POST-repos/o/r/rulesets 403 "$SBP433_UPGRADE"
 sbp433_run 1 "a ruleset write refused for the plan: the run stops"
 expect_output "GitHub refuses branch protection and rulesets on o/r"
 expect_output "Already applied before the refusal: main."
+
+section "setup-branch-protection.sh — the Actions event policy the Control Path Guard needs (WU-IAENG-509, #584)"
+
+# Since 2 December 2026 GitHub blocks pull_request_target by default on a
+# public repository unless an Actions policy allows it (GitHub changelog,
+# 2026-11-02). The Control Path Guard runs on that event and is not a
+# required check, so a blocked guard lets a control-path change merge
+# unseen. The script reads the policies (GET .../actions/policies, then each
+# .../actions/policies/{id}) and never writes one. The fixtures follow the
+# answers GitHub gives those two GETs; SBP433_POLICY is the allowing one.
+
+# sbp509_called <yes|no> <text> <description> — whether the previous run's gh
+# calls hold <text>.
+sbp509_called() {
+  TOTAL=$((TOTAL + 1))
+  local found=no
+  grep -qF -- "$2" "$SBP433_OUT/calls" && found=yes
+  if [ "$found" = "$1" ]; then
+    [ -n "$VERBOSE" ] && printf '   ok   %s\n' "$3"
+    return 0
+  fi
+  printf '   FAIL %s; calls:\n' "$3"
+  sed 's/^/        | /' "$SBP433_OUT/calls"
+  FAILED=$((FAILED + 1))
+  return 1
+}
+sbp509_check() {
+  expect "$1" "$2" -- env PATH="$SBP433_BIN:$PATH" SBP433_FIX="$SBP433_FIX" SBP433_OUT="$SBP433_OUT" \
+    bash "$SBP" o/r --check-actions-policy
+}
+SBP509_GUARD=".github/workflows/control-path-guard.yml"
+# The allowing policy 34232 and a second policy, 51, both listed.
+SBP509_TWO='{"total_count":2,"policies":[{"id":34232,"name":"control-path-guard","enforcement":"active"},{"id":51,"name":"push-only","enforcement":"active"}]}'
+# sbp509_policy <id> <name> <include JSON> <exclude JSON> <allowed events JSON>
+sbp509_policy() {
+  jq -cn --argjson id "$1" --arg name "$2" --argjson inc "$3" --argjson exc "$4" --argjson ev "$5" \
+    '{id: $id, name: $name, target: "actions", source_type: "Repository", enforcement: "active",
+      conditions: {workflow_path: {include: $inc, exclude: $exc}},
+      rules: [{type: "restrict_action_events", parameters: {allowed_events: $ev}}]}' | strip_eol_cr
+}
+
+# A policy that allows pull_request_target for the guard's file alone: the
+# check says so, exits 0, reads both endpoints and writes nothing.
+sbp433_new policy-allow
+sbp509_check 0 "a policy allows pull_request_target for the guard: the check passes"
+expect_output "allows pull_request_target for $SBP509_GUARD"
+expect_output "read-only: nothing is written"
+sbp509_called yes "api repos/o/r/actions/policies --paginate" "the check reads the repository's Actions policies"
+sbp509_called yes "api repos/o/r/actions/policies/34232" "the check reads each policy's rules and conditions"
+sbp433_no_write "the check writes nothing"
+
+# No policy at all: the default block applies. The check fails, names the
+# gestures in GitHub, and writes nothing.
+sbp433_new policy-none
+sbp433_fix repos/o/r/actions/policies '{"total_count":0,"policies":[]}'
+sbp509_check 1 "no Actions policy on a public repository: the check fails"
+expect_output "The Control Path Guard is NOT established on o/r"
+expect_output "no active Actions policy of o/r allows pull_request_target"
+expect_output "https://github.com/o/r/settings/actions/rules"
+expect_output "exactly $SBP509_GUARD, with nothing excluded."
+expect_output "allowing pull_request_target"
+expect_output "this script never changes a policy"
+expect_output "setup-branch-protection.sh o/r --check-actions-policy"
+sbp433_no_write "no policy: the check writes nothing"
+
+# The full run applies branch protection all the same, then says the guard
+# is not established and exits 1, never "Done."
+sbp433_new policy-none-full
+sbp433_fix repos/o/r/actions/policies '{"total_count":0,"policies":[]}'
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 1 "no Actions policy: the full run applies protection, then exits 1"
+sbp509_called yes "repos/o/r/branches/main/protection --input -" "no policy: branch protection is still applied"
+expect_output "Branch protection is applied"
+expect_output "Control Path Guard is not established"
+sbp433_absent "Done. Verify at" "no policy: the full run does not say it is done"
+
+# The same full run with the allowing policy ends as before.
+sbp433_new policy-allow-full
+sbp433_fix repos/o/r/branches/main '{"name":"main","protected":false}'
+sbp433_err repos/o/r/branches/main/protection 404 "Branch not protected"
+sbp433_err repos/o/r/branches/develop 404 "Branch not found"
+sbp433_run 0 "an allowing policy: the full run completes"
+expect_output "Actions event policy for the Control Path Guard: the active policy control-path-guard (id 34232) allows"
+expect_output "Done. Verify at"
+
+# Policies that do not establish the guard.
+sbp433_new policy-evaluate
+sbp433_fix repos/o/r/actions/policies/34232 "$(jq -c '.enforcement = "evaluate"' <<< "$SBP433_POLICY" | strip_eol_cr)"
+sbp509_check 1 "a policy in evaluate mode only: the check fails"
+expect_output "no active Actions policy of o/r allows pull_request_target"
+
+sbp433_new policy-no-prt
+sbp433_fix repos/o/r/actions/policies/34232 "$(sbp509_policy 34232 control-path-guard "[\"$SBP509_GUARD\"]" '[]' '["pull_request","push"]')"
+sbp509_check 1 "a policy on the guard's file that does not allow pull_request_target: the check fails"
+expect_output "the active policy control-path-guard (id 34232) has an event rule that does not allow pull_request_target"
+
+# Allowing the event for every workflow is not the policy the guard needs:
+# the allowlist would open pull_request_target to every other file too.
+sbp433_new policy-all-files
+sbp433_fix repos/o/r/actions/policies/34232 "$(sbp509_policy 34232 everything '["**"]' '[]' '["pull_request_target"]')"
+sbp509_check 1 "a policy allowing pull_request_target for every workflow: the check fails"
+expect_output "no active Actions policy of o/r allows pull_request_target for $SBP509_GUARD"
+
+# The guard's file excluded from the allowing policy.
+sbp433_new policy-excluded
+sbp433_fix repos/o/r/actions/policies/34232 "$(sbp509_policy 34232 control-path-guard "[\"$SBP509_GUARD\"]" "[\"$SBP509_GUARD\"]" '["pull_request_target"]')"
+sbp509_check 1 "the guard's file excluded from the allowing policy: the check fails"
+
+# An allowing policy beside a second active policy over every file whose
+# events leave pull_request_target out: the second may block the guard, and
+# the check does not guess how GitHub combines them.
+sbp433_new policy-second-blocks
+sbp433_fix repos/o/r/actions/policies '{"total_count":2,"policies":[{"id":34232,"name":"control-path-guard","enforcement":"active"},{"id":51,"name":"push-only","enforcement":"active"}]}'
+sbp433_fix repos/o/r/actions/policies/51 "$(sbp509_policy 51 push-only '[]' '[]' '["push"]')"
+sbp509_check 1 "a second active policy restricts events for every file: the check fails"
+expect_output "the active policy push-only (id 51) has an event rule that does not allow pull_request_target and may apply to $SBP509_GUARD"
+
+# The same second policy with the guard's file excluded by its exact path
+# does not reach it, and the guard is established.
+sbp433_new policy-second-excludes
+sbp433_fix repos/o/r/actions/policies '{"total_count":2,"policies":[{"id":34232,"name":"control-path-guard","enforcement":"active"},{"id":51,"name":"push-only","enforcement":"active"}]}'
+sbp433_fix repos/o/r/actions/policies/51 "$(sbp509_policy 51 push-only '["**"]' "[\"$SBP509_GUARD\"]" '["push"]')"
+sbp509_check 0 "a second policy that excludes the guard's file: the check passes"
+
+# A second policy whose include list is ~ALL (every workflow, REST docs) or a
+# pattern may reach the guard's file: neither is evaluated, each fails closed.
+for case in all:'["~ALL"]' glob:'[".github/workflows/*.yml"]'; do
+  inc="${case#*:}"
+  sbp433_new "policy-second-${case%%:*}"
+  sbp433_fix repos/o/r/actions/policies "$SBP509_TWO"
+  sbp433_fix repos/o/r/actions/policies/51 "$(sbp509_policy 51 push-only "$inc" '[]' '["push"]')"
+  sbp509_check 1 "a second active policy including $inc without pull_request_target: the check fails"
+  expect_output "the active policy push-only (id 51) has an event rule that does not allow pull_request_target and may apply to $SBP509_GUARD"
+done
+
+# The guard's own policy with a second event rule that leaves the event out:
+# every event rule must allow it.
+sbp433_new policy-two-rules
+sbp433_fix repos/o/r/actions/policies/34232 "$(jq -c '.rules += [{type: "restrict_action_events", parameters: {allowed_events: ["push"]}}]' <<< "$SBP433_POLICY" | strip_eol_cr)"
+sbp509_check 1 "the guard's policy has a second event rule without pull_request_target: the check fails"
+expect_output "the active policy control-path-guard (id 34232) has an event rule that does not allow pull_request_target"
+
+# The guard's own policy with no event rule at all allows nothing.
+sbp433_new policy-actor-rule-only
+sbp433_fix repos/o/r/actions/policies/34232 "$(jq -c '.rules = [{type: "restrict_actions_actors", parameters: {}}]' <<< "$SBP433_POLICY" | strip_eol_cr)"
+sbp509_check 1 "the guard's policy has no event rule: the check fails"
+expect_output "no active Actions policy of o/r allows pull_request_target"
+
+# Answers the check cannot read are not taken for an allowing policy: a list
+# whose later page is not JSON, an id that is not a number, a policy whose
+# conditions jq cannot read after an allowing one.
+sbp433_new policy-list-not-json
+sbp433_fix repos/o/r/actions/policies $'{"total_count":1,"policies":[{"id":34232,"name":"control-path-guard","enforcement":"active"}]}\nnot json'
+sbp509_check 1 "a later page of the policy list is not JSON: the check fails"
+expect_output "GitHub's Actions policies of o/r could not be read"
+
+sbp433_new policy-id-not-number
+sbp433_fix repos/o/r/actions/policies '{"total_count":1,"policies":[{"id":"12a","name":"x","enforcement":"active"}]}'
+sbp509_check 1 "a policy id that is not a number: the check fails"
+expect_output "name a policy whose id is not a number."
+
+sbp433_new policy-jq-cannot-read
+sbp433_fix repos/o/r/actions/policies "$SBP509_TWO"
+sbp433_fix repos/o/r/actions/policies/51 "$(sbp509_policy 51 push-only '"oops"' '[]' '["push"]')"
+sbp509_check 1 "a policy jq cannot read after an allowing one: the check fails"
+expect_output "jq could not read the answer."
+
+# A policy name holding a line break cannot forge a verdict line: the
+# blocking policy below is still reported as blocking.
+sbp433_new policy-forged-name
+sbp433_fix repos/o/r/actions/policies '{"total_count":1,"policies":[{"id":51,"name":"x","enforcement":"active"}]}'
+sbp433_fix repos/o/r/actions/policies/51 "$(sbp509_policy 51 $'x\nallow\tforged' '[]' '[]' '["push"]')"
+sbp509_check 1 "a blocking policy whose name holds a line break: the check fails"
+expect_output "the active policy x allow forged (id 51) has an event rule"
+
+# A private or internal repository is not under the default block: the check
+# does not apply and does not read the policies, so it never blocks one.
+for vis in private internal; do
+  sbp433_new "policy-$vis"
+  sbp433_fix repos/o/r "{\"full_name\":\"o/r\",\"default_branch\":\"main\",\"visibility\":\"$vis\",\"private\":true,\"delete_branch_on_merge\":false}"
+  sbp433_fix repos/o/r/actions/policies '{"total_count":0,"policies":[]}'
+  sbp509_check 0 "visibility $vis: the check passes, the policy is not needed"
+  expect_output "not needed: o/r is $vis"
+  sbp509_called no "actions/policies" "visibility $vis: no Actions policy is read"
+done
+
+# A visibility GitHub did not state is checked as public: fail closed.
+sbp433_new policy-no-visibility
+sbp433_fix repos/o/r '{"full_name":"o/r","default_branch":"main","delete_branch_on_merge":false}'
+sbp433_fix repos/o/r/actions/policies '{"total_count":0,"policies":[]}'
+sbp509_check 1 "no visibility in GitHub's answer and no policy: the check fails"
+expect_output "GitHub did not state the repository's visibility, so it is checked as public."
+
+# A policy read GitHub refuses is not taken for an allowing policy.
+sbp433_new policy-unreadable
+sbp433_err repos/o/r/actions/policies 403 "Resource not accessible by integration"
+sbp509_check 1 "the Actions policies cannot be read: the check fails"
+expect_output "GitHub's Actions policies of o/r could not be read"
+sbp433_no_write "the policies cannot be read: the check writes nothing"
+
+sbp433_new policy-detail-unreadable
+sbp433_err repos/o/r/actions/policies/34232 404 "Not Found"
+sbp509_check 1 "a policy's detail cannot be read: the check fails"
+expect_output "the Actions policy 34232 of o/r could not be read"
+
+# The check writes nothing, so --only has no target there.
+sbp433_new policy-only
+expect 1 "--check-actions-policy with --only: refused before anything is read" -- \
+  env PATH="$SBP433_BIN:$PATH" SBP433_FIX="$SBP433_FIX" SBP433_OUT="$SBP433_OUT" \
+  bash "$SBP" o/r --check-actions-policy --only develop
+expect_output "--check-actions-policy writes nothing, so --only has no target there. Nothing was changed."
+sbp509_called no "api" "--check-actions-policy with --only: gh is not called"
+
+# Off GitHub there is no Actions policy to check: exit 0, gh never called.
+sbp433_new policy-off-github
+echo none > .ia-engineering/host
+sbp509_check 0 "off GitHub: the check has nothing to read"
+expect_output "there is nothing to check here. Nothing was read or changed."
+sbp509_called no "api" "off GitHub: gh is not called"
+echo github > .ia-engineering/host
 
 section "Session messages true for an existing project (WU-IAENG-445, #367, #471, #472)"
 
