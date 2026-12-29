@@ -153,11 +153,18 @@
 # so a session whose line was said starts no process for it. It is written
 # through a new file renamed into place, never through a link, in a
 # directory the user alone can write (lib.sh, iaeng_untrusted). Without
-# --said, or with no lib.sh to read, the line comes at every start. When one
-# is written, the ctx-* files not rewritten for 30 days are removed, so a
-# project whose line has not changed for 30 days hears it once more. The
-# alert line and the IAENG_CTX_ALERT_PCT line are not kept: they come at
-# every start.
+# --said, or with no lib.sh to read, the line comes at every start; so it
+# does when something other than a regular file stands at that path (a
+# directory, say), where nothing is written. When one is written, the ctx-*
+# files not rewritten for 30 days are removed, so a project whose line has
+# not changed for 30 days hears it once more. The once is spent when the
+# line is printed, not when a session reads it: a run whose output nobody
+# reads (the measuring command of Core/CONTEXT_BUDGET.md, a manual run of
+# session-start.sh, a start cut by its timeout) leaves the project's next
+# session without it until the line changes or 30 days pass. The hook
+# cannot tell who reads its output: run such commands with a scratch
+# XDG_CACHE_HOME. The alert line and the IAENG_CTX_ALERT_PCT line are not
+# kept: they come at every start.
 #
 # SWITCHED OFF, as the statusLine is: the file .ia-engineering/context-hooks.off
 # in the project, or IAENG_CONTEXT_HOOKS set to 0, off, false or no (any case).
@@ -336,7 +343,10 @@ if [ "$MODE" = session-start ]; then
   # Plain text: session-start.sh prints it among its own lines, and Claude
   # Code adds a SessionStart hook's plain stdout to the context.
   [ -n "$MSG" ] && printf '%s\n' "$MSG"
-  if [ -n "$ONCE" ] && [ -n "$ONCE_F" ] && [ ! -L "$ONCE_F" ]; then
+  # Written only where the path is absent or a regular file: mv onto a
+  # directory would move the new file into it, one more at every start.
+  if [ -n "$ONCE" ] && [ -n "$ONCE_F" ] && [ ! -L "$ONCE_F" ] \
+      && { [ ! -e "$ONCE_F" ] || [ -f "$ONCE_F" ]; }; then
     SDIR="${ONCE_F%/*}"
     # shellcheck source=lib.sh
     . "$HOOKS_DIR/lib.sh" </dev/null 2>/dev/null

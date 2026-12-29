@@ -621,6 +621,7 @@ rm -rf "$SC"
 once
 says "said once: the first start says the last-call line" text "the last call (70 %)"
 if [ -f "$SAIDF" ] && [ "$(cat "$SAIDF")" = "$OUT" ]; then ok "said once: the memory is made, holding the line said"; else bad "said once: the memory is made, holding the line said" "$(ls -la "$SC" 2>&1)"; fi
+if [ "$(ls -A "$SC" 2>/dev/null)" = "ctx-p" ]; then ok "said once: ... and no other file is left there"; else bad "said once: ... and no other file is left there" "$(ls -la "$SC" 2>&1)"; fi
 if mode_kept; then
   if [ -n "$(find "$SC" -maxdepth 0 -perm 700 2>/dev/null)" ] && [ -n "$(find "$SAIDF" -perm 600 2>/dev/null)" ]; then ok "said once: its directory is made at 700, the memory at 600"; else bad "said once: its directory is made at 700, the memory at 600" "$(ls -ld "$SC" "$SAIDF" 2>&1)"; fi
 fi
@@ -668,6 +669,57 @@ if touch -d '40 days ago' "$SC/ctx-old" "$SC/said-old" 2>/dev/null; then
 else
   na "said once: a ctx-* memory older than 30 days is removed" "touch -d is not available here"
 fi
+# The removal stays within the cache entry (CR-500-11): it runs only when
+# the memory is named ctx-* as session-start.sh names it, only at the top of
+# its directory, and only on regular files. Each case is a guard that, taken
+# away, removes the file it keeps.
+rm -rf "$SC"; mkdir -p "$SC/sub"; chmod 700 "$SC"
+: > "$SC/ctx-old"; : > "$SC/sub/ctx-old"
+if touch -d '40 days ago' "$SC/ctx-old" "$SC/sub/ctx-old" 2>/dev/null; then
+  once "$SC/said-p"
+  if [ -e "$SC/ctx-old" ] && [ -f "$SC/said-p" ]; then ok "said once: a memory not named ctx-* removes no ctx-* file beside it"; else bad "said once: a memory not named ctx-* removes no ctx-* file beside it" "$(ls -la "$SC" 2>&1)"; fi
+  rm -f "$SC/said-p"
+  once
+  if [ ! -e "$SC/ctx-old" ] && [ -e "$SC/sub/ctx-old" ] && [ -f "$SAIDF" ]; then ok "said once: an old ctx-* file in a subdirectory is left"; else bad "said once: an old ctx-* file in a subdirectory is left" "$(ls -laR "$SC" 2>&1)"; fi
+else
+  na "said once: the removal stays at the top of its directory, for a ctx-* memory" "touch -d is not available here"
+fi
+if can_link; then
+  rm -rf "$SC"; mkdir -p "$SC"; chmod 700 "$SC"
+  : > "$T/said-ltarget"
+  MSYS=winsymlinks:sys ln -s "$T/said-ltarget" "$SC/ctx-link"
+  if touch -h -d '40 days ago' "$SC/ctx-link" 2>/dev/null && [ -n "$(find "$SC/ctx-link" -mtime +30 2>/dev/null)" ]; then
+    once
+    if [ -L "$SC/ctx-link" ] && [ -e "$T/said-ltarget" ] && [ -f "$SAIDF" ]; then ok "said once: an old ctx-* link is left, and its target"; else bad "said once: an old ctx-* link is left, and its target" "$(ls -la "$SC" "$T/said-ltarget" 2>&1)"; fi
+  else
+    na "said once: an old ctx-* link is left" "a link's own time cannot be set here"
+  fi
+  rm -f "$SC/ctx-link" "$T/said-ltarget"
+else
+  na "said once: an old ctx-* link is left" "no symbolic links here"
+fi
+# Without lib.sh to tell who else can write the directory, nothing is
+# written: the line is said at every start (CR-500-10).
+rm -rf "$SC" "$T/nolib"; mkdir -p "$SC" "$T/nolib"; chmod 700 "$SC"
+cp "$AL" "$HOOKS/context-thresholds.sh" "$T/nolib/"
+AL_NOLIB_KEPT="$AL"; AL="$T/nolib/context-alert.sh"
+RUN_ENV=()
+for i in 1 2; do
+  once
+  says "said once: with no lib.sh beside the hook, the line is said at every start ($i)" text "the last call (70 %)"
+done
+AL="$AL_NOLIB_KEPT"
+if [ ! -e "$SAIDF" ]; then ok "said once: ... and no memory is written"; else bad "said once: ... and no memory is written" "$(ls -la "$SC" 2>&1)"; fi
+rm -rf "$T/nolib"
+# Something other than a regular file at the memory's path (a directory)
+# is not written: the line is said at every start, and no new file is left
+# in it or beside it (CR-500-12).
+rm -rf "$SC"; mkdir -p "$SAIDF"; chmod 700 "$SC"
+for i in 1 2; do
+  once
+  says "said once: a directory at the memory's path, the line is said at every start ($i)" text "the last call (70 %)"
+done
+if [ -z "$(ls -A "$SAIDF" 2>/dev/null)" ] && [ "$(ls -A "$SC" 2>/dev/null)" = "ctx-p" ]; then ok "said once: ... and no file is left in it or beside it"; else bad "said once: ... and no file is left in it or beside it" "$(ls -laR "$SC" 2>&1)"; fi
 # A memory that holds the line, but a link, is not read and not written
 # through: the line is said at every start, and the link's target is left.
 if can_link; then
