@@ -12274,6 +12274,26 @@ section "release.sh and clean-worktrees.sh — main held by another worktree, me
 # wt_501 <dir> — the path git lists for the worktree in directory <dir>.
 wt_501() { git worktree list --porcelain | strip_eol_cr | sed -n "s|^worktree \(.*/$1\)\$|\1|p"; }
 
+# Two git shims, first on PATH, that hand every other command to git itself.
+# SHIM_501_LIST runs git worktree list, then exits 128 as a git cut short
+# would: a listing git says failed is never trusted, even with records in it.
+# SHIM_501_REMOVE refuses every git worktree remove.
+REAL_GIT501="$(command -v git)"
+SHIM_501_LIST="$WORK/shim-501-list"
+SHIM_501_REMOVE="$WORK/shim-501-remove"
+mkdir -p "$SHIM_501_LIST" "$SHIM_501_REMOVE"
+cat > "$SHIM_501_LIST/git" <<SHIM
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-}" = "worktree list" ]; then "$REAL_GIT501" "\$@"; exit 128; fi
+exec "$REAL_GIT501" "\$@"
+SHIM
+cat > "$SHIM_501_REMOVE/git" <<SHIM
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-}" = "worktree remove" ]; then echo "error: refused by the test" >&2; exit 128; fi
+exec "$REAL_GIT501" "\$@"
+SHIM
+chmod +x "$SHIM_501_LIST/git" "$SHIM_501_REMOVE/git"
+
 adopter_447 rel-501
 rel_447_first_changelog
 git worktree add -q -b feat/rel-501 "$WORK/rel-501-feat" develop 2>/dev/null
@@ -12281,6 +12301,10 @@ REL_501_FEAT="$(wt_501 rel-501-feat)"
 expect 0 "D2: no other worktree on main, one on another branch: Step 1 passes" -- \
   bash ./ia-engineering/Adapters/scripts/release.sh check
 expect_line "   ok    main is not checked out in another worktree (2 worktree(s) listed)"
+expect 1 "D2: git cannot list the worktrees: Step 1 fails, and never reports main free" -- \
+  env PATH="$SHIM_501_LIST:$PATH" bash ./ia-engineering/Adapters/scripts/release.sh check
+expect_line "   FAIL  could not list this repository's worktrees (git worktree list)"
+expect_output_absent "main is not checked out in another worktree"
 git worktree add -q "$WORK/rel-501-main" main 2>/dev/null
 REL_501_HELD="$(wt_501 rel-501-main)"
 expect 1 "D2: a worktree that has main checked out fails Step 1" -- \
@@ -12404,7 +12428,7 @@ expect_line "   removed       $CW_501_merged (branch feat/merged)"
 expect_line "                 with its ignored files: notes.log"
 expect_line "   removed       $CW_501_hotfix (branch fix/hotfix)"
 expect_line "   kept          $CW_501_dirty (branch feat/dirty): 1 uncommitted or untracked change(s)"
-expect_line "2 removed. Their branches are kept: git branch -d deletes a merged one (Workflows/FEATURE_DEVELOPMENT.md Step 8 item 6)."
+expect_line "2 removed, 0 refused by git. Their branches are kept: git branch -d deletes a merged one (Workflows/FEATURE_DEVELOPMENT.md Step 8 item 6)."
 expect 0 "D3: the removed worktree's directory is gone" -- test ! -e "$WORK/cw501-merged"
 expect 0 "D3: the dirty worktree keeps its change" -- grep -qx changed "$WORK/cw501-dirty/cw501-dirty.txt"
 expect 0 "D3: the untracked file is kept" -- test -f "$WORK/cw501-untracked/new.txt"
@@ -12425,6 +12449,68 @@ expect 0 "D3: --remove left the record of the gone worktree" -- \
 git remote set-url origin "$WORK/cw-501-no-such.git"
 expect 1 "D3: origin cannot be fetched: compared with the last fetch" -- bash "$CLEAN_501"
 expect_line "could not fetch origin: compared with the remote-tracking branches as last fetched"
+
+# A second repository, for what git itself lets through or cannot do: a
+# worktree nested in a merged one under a path it ignores, which git worktree
+# remove deletes with its uncommitted file; an embedded repository committed
+# as a gitlink, with no modules/ directory; a worktree whose .git file is
+# corrupt; a listing and a removal that git fails.
+cw_501 cw-501-b
+CW_501B="$PWD"
+cw_501_wt feat/merged cw501b-merged merge
+cw_501_wt feat/outer cw501b-outer
+echo nested/ >> "$WORK/cw501b-outer/.gitignore"
+git -C "$WORK/cw501b-outer" commit -q -am "ignore nested/"
+git merge -q --ff-only feat/outer && git push -q origin develop 2>/dev/null
+git worktree add -q -b feat/inner "$WORK/cw501b-outer/nested" develop 2>/dev/null
+echo wip > "$WORK/cw501b-outer/nested/wip.txt"
+cw_501_wt feat/unread cw501b-unread merge
+cw_501_wt feat/gitlink cw501b-gitlink
+new_repo cw501b-gitlink/emb
+cd "$CW_501B" || exit 1
+git -C "$WORK/cw501b-gitlink" add emb 2>/dev/null
+git -C "$WORK/cw501b-gitlink" commit -q -m "an embedded repository"
+git merge -q --ff-only feat/gitlink && git push -q origin develop 2>/dev/null
+CW_501B_merged="$(wt_501 cw501b-merged)"
+CW_501B_outer="$(wt_501 cw501b-outer)"
+CW_501B_inner="$(wt_501 cw501b-outer/nested)"
+CW_501B_unread="$(wt_501 cw501b-unread)"
+CW_501B_gitlink="$(wt_501 cw501b-gitlink)"
+
+expect 2 "D3: a listing git says failed is never evaluated, even with records in it" -- \
+  env PATH="$SHIM_501_LIST:$PATH" bash "$CLEAN_501"
+expect_output "clean-worktrees.sh: git worktree list failed."
+expect_output_absent "worktree(s) listed"
+
+cp "$WORK/cw501b-unread/.git" "$WORK/cw501b-unread.gitfile"
+echo "gitdir: $WORK/cw-501-no-such-gitdir" > "$WORK/cw501b-unread/.git"
+expect 2 "D3: a worktree git cannot read is kept, the others are still reported, and the run exits 2" -- \
+  bash "$CLEAN_501"
+expect_line "   kept          $CW_501B_unread (branch feat/unread): git could not read it"
+expect_line "   would remove  $CW_501B_merged (branch feat/merged)"
+mv "$WORK/cw501b-unread.gitfile" "$WORK/cw501b-unread/.git"
+
+expect 1 "D3: a merged worktree that holds another worktree, or an embedded repository, is kept" -- \
+  bash "$CLEAN_501"
+expect_line "   kept          $CW_501B_outer (branch feat/outer): the worktree $CW_501B_inner lies inside it"
+expect_line "   kept          $CW_501B_inner (branch feat/inner): 1 uncommitted or untracked change(s)"
+expect_line "   kept          $CW_501B_gitlink (branch feat/gitlink): it holds an initialised submodule (emb), which git removes only with --force"
+expect_line "   would remove  $CW_501B_unread (branch feat/unread)"
+expect_line "6 worktree(s) listed: 2 merged and clean, 4 kept."
+
+expect 1 "D3: a worktree git refuses to remove is reported refused, counted once, and the run exits 1" -- \
+  env PATH="$SHIM_501_REMOVE:$PATH" bash "$CLEAN_501" --remove
+expect_line "   refused       $CW_501B_merged (branch feat/merged): git refused to remove it: error: refused by the test"
+expect_line "6 worktree(s) listed: 2 merged and clean, 4 kept."
+expect_line "0 removed, 2 refused by git. Their branches are kept: git branch -d deletes a merged one (Workflows/FEATURE_DEVELOPMENT.md Step 8 item 6)."
+expect 0 "D3: the refused worktree is still there" -- test -f "$WORK/cw501b-merged/cw501b-merged.txt"
+
+expect 0 "D3: --remove keeps a worktree that holds another, and the inner one's uncommitted file" -- \
+  bash "$CLEAN_501" --remove
+expect_line "   kept          $CW_501B_outer (branch feat/outer): the worktree $CW_501B_inner lies inside it"
+expect_line "2 removed, 0 refused by git. Their branches are kept: git branch -d deletes a merged one (Workflows/FEATURE_DEVELOPMENT.md Step 8 item 6)."
+expect 0 "D3: the nested worktree's uncommitted file is still on disk" -- grep -qx wip "$WORK/cw501b-outer/nested/wip.txt"
+expect 0 "D3: the worktree holding an embedded repository is still there" -- test -d "$WORK/cw501b-gitlink/emb/.git"
 
 expect 2 "D3: an unknown argument is a usage error" -- bash "$CLEAN_501" --force
 expect_output "Usage: "

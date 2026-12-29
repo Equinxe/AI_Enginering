@@ -126,6 +126,10 @@ if [ "${#PATHS[@]}" -eq 0 ]; then
   exit 2
 fi
 
+# Every worktree listed is counted once: listed = merged and clean + kept,
+# and, under --remove, merged and clean = removed + refused (Check
+# Convention rule 3). One git refuses to remove stays in place, and is
+# reported refused, not counted again as kept.
 REMOVED=0 CANDIDATES=0 KEPT=0 REFUSED=0 GONE=0 UNREAD=0
 
 kept() { KEPT=$((KEPT + 1)); printf '   kept          %s%s: %s\n' "$1" "$2" "$3"; }
@@ -196,7 +200,7 @@ for i in "${!PATHS[@]}"; do
     printf '   removed       %s%s\n' "$wt" "$label"
   else
     REFUSED=$((REFUSED + 1))
-    kept "$wt" "$label" "git refused to remove it: ${err//$'\n'/ }"
+    printf '   refused       %s%s: git refused to remove it: %s\n' "$wt" "$label" "${err//$'\n'/ }"
     continue
   fi
   [ -z "$ignored" ] || printf '                 with its ignored files: %s\n' "${ignored% }"
@@ -208,7 +212,7 @@ if [ "$REMOVE" -eq 0 ]; then
   [ "$CANDIDATES" -eq 0 ] \
     || echo "Nothing was removed. Move out any ignored file still needed, then run again with --remove."
 else
-  echo "$REMOVED removed. Their branches are kept: git branch -d deletes a merged one (Workflows/FEATURE_DEVELOPMENT.md Step 8 item 6)."
+  echo "$REMOVED removed, $REFUSED refused by git. Their branches are kept: git branch -d deletes a merged one (Workflows/FEATURE_DEVELOPMENT.md Step 8 item 6)."
 fi
 [ "$UNREAD" -eq 0 ] || exit 2
 [ "$GONE" -eq 0 ] || exit 1
