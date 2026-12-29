@@ -1015,6 +1015,26 @@ block	git-stash "-m a b" list	git stash sets work aside
 block	git -C "a b" stash "x y" list	git stash sets work aside
 allow	git stash list "--format=%gd %s"
 allow	git stash show "stash@{1}"
+# A word of more than 16 bytes is judged by a summary, not by the whole word
+# (issue #523, WU-IAENG-488): a long -…c flag is a command context, a long
+# path ending in /printf a decode context, a long path ending in /git-stash a
+# value context. Each block row is allowed if its term is dropped. The first
+# three allow rows are refused if the flag's letters test, or the / before
+# printf, is loosened; the last two are words no summary term reads.
+block	bash -xvxvxvxvxvxvxvxvxc 'git push --force'	force-push or mirror-push
+block	bash -xvxvxvxvxvxvxvx"v"c 'git push --force'	force-push or mirror-push
+block	sh -xvxvxvxvxvxvxvxvxvxvxvc "git commit --no-verify"	--no-verify disables
+block	git push "$(/usr/local/opt/coreutils/printf '\x2d\x2dforce')"	force-push or mirror-push
+block	git push $(/usr/local/opt/coreutils/printf '\055\055force')	force-push or mirror-push
+block	git push $(/usr/local/bin/printf '\x2d\x2dforce')	force-push or mirror-push
+block	/usr/lib/git-core/git-stash "-m a b" list	git stash sets work aside
+block	/usr/lib/git-core/git-stash.exe "-m a b" list	git stash sets work aside
+block	C:/Program/Git/mingw64/libexec/git-core/git-stash.exe '-m a b' list	git stash sets work aside
+allow	bash -xvxvxvxvxvxvxvx'1'c 'git push --force'
+allow	bash -xvxvxvxvxvxvxvx"1"c 'git push --force'
+allow	git push $(a-long-wrapper-name-printf '\x2d\x2dforce')
+allow	git push $(/usr/local/opt/coreutils/xprintf '\x2d\x2dforce')
+allow	/usr/lib/git-core/git-stash.ex1 "-m a b" list
 block	git.cmd push --force	force-push or mirror-push
 block	git.com push --force	force-push or mirror-push
 block	GIT.CMD reset --hard	git reset --hard discards
@@ -1161,7 +1181,8 @@ block	printf `true` 'git push \x2d\x2dforce' | sh	force-push or mirror-push
 # path starts with one reads as a removal of the root, which the shell runs
 # when the substitution prints nothing. The verdict stands until the Director
 # decides; the reason names the substitution (issue #521, WU-IAENG-488). A
-# root named as a word of its own keeps the root reason.
+# root named as its own word right after the substitution keeps the root
+# reason.
 block	rm -rf "$(pwd)"/*	removal whose path starts with a command substitution
 block	rm -rf "$(pwd)/"*	removal whose path starts with a command substitution
 block	rm -rf $(mktemp -d)/*	removal whose path starts with a command substitution

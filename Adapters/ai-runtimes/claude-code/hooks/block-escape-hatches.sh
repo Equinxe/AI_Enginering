@@ -505,7 +505,10 @@ READ_OPT="(--(global|system|local|worktree|show-origin|show-scope|includes|no-in
 # git after directories made of path characters only (GPATH): letters,
 # digits, _ . ~ + : @ and -, each ending in /. No $, quote, backslash, =,
 # brace, glob or parenthesis is one, so a directory the shell would expand
-# never is: such a read stays refused, as before.
+# is none, and such a read stays refused, as before. The one exception is a
+# leading ~, which the shell expands to a home directory: it is accepted
+# because `~/git` still expands to a path that ends in /git, so the read is
+# still a read.
 #
 # The third reading reads a substitution as empty and joins the text around
 # it (strip-quotes.awk, close_sub), so `a$(true)/git` reads `a/git` there, a
